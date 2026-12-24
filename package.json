@@ -1,6 +1,13 @@
 {
 	"name": "js-call-flow-tracing-proxy",
+	"version": "0.0.0",
+	"private": true,
 	"description": "JavaScript Call Flow Tracing Proxy — instruments client-side JavaScript and generates a function call flow trace.",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/IgorMinar/js-call-flow-tracing-proxy.git"
+	},
 	"type": "module",
 	"exports": {
 		".": {
@@ -14,16 +21,13 @@
 			}
 		}
 	},
-	"version": "0.0.0",
 	"files": [
 		"dist"
 	],
 	"scripts": {
-		"dev": "nodemon --exec 'pnpm vite-node src/index.ts' --watch src/** --watch vite.config.ts --watch ../../pnpm-lock.yaml",
+		"dev": "nodemon --exec 'pnpm vite-node src/index.ts' --watch src/** --watch vite.config.ts --watch pnpm-lock.yaml",
 		"build": "tsc --build && vite build",
 		"test": "vitest",
-		"changeset": "pnpm -C ../../ exec changeset",
-		"prepare": "pnpm build",
 		"browser": "/Applications/Google\\ Chrome\\ Beta.app/Contents/MacOS/Google\\ Chrome\\ Beta --user-data-dir=/tmp/chrome-trace-profile3 --no-default-browser-check --disable-extensions --disable-plugins --disable-default-apps --no-first-run --proxy-server='http=localhost:8081;https=localhost:8081' --proxy-bypass-list=\"<-loopback>\""
 	},
 	"dependencies": {
@@ -31,13 +35,13 @@
 		"recast": "0.23.11"
 	},
 	"devDependencies": {
-		"@types/node": "catalog:",
-		"typescript": "catalog:",
-		"vite": "catalog:",
-		"vite-node": "catalog:",
-		"vitest": "catalog:",
+		"@types/node": "20.14.10",
+		"typescript": "5.5.4",
+		"vite": "6.0.7",
+		"vite-node": "3.2.4",
+		"vitest": "^3.0.5",
 		"nodemon": "3.1.10"
 	},
-	"author": "Igor Minar<i@igor.dev>",
-	"contributors": []
+	"author": "Igor Minar <i@igor.dev> (https://igor.dev)",
+	"packageManager": "pnpm@12.28.0"
 }

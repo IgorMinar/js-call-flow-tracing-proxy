@@ -1,7 +1,28 @@
-# ✨ JavaScript Call Flow Tracing Proxy — JSCFTP 🕵
+# JavaScript Call Flow Tracing Proxy
 
-JSCFTP is a proxy server that instruments client-side JavaScript and generates a function call flow trace.
+A proxy server that instruments client-side JavaScript on the fly and records the flow of function calls, so that people and AI agents can see how an application really executes.
 
-Function call flow trace is useful when debugging applications and understanding the flow of execution.
+Unlike most tracing tools, it needs no changes to the application. Because the code is instrumented on its way to the browser, it also works on production code that is delivered over HTTPS and protected with a Content Security Policy.
 
-Unlike existing tracing tools, JSCFTP is focused on transparent instrumentation of client-side JavaScript and does not require any changes to the application code. Even production code delivered to the browser over HTTPS and protected with CSP can be traced without any changes due to the browser proxy design.
+> [!WARNING]
+> This is an early prototype and isn't ready to use. It only traces function declarations, it can't parse some modern JavaScript yet, and the site it instruments is hardcoded.
+
+## Where this is going
+
+The goal is to record an application's execution as a tree of tasks, microtasks and nested function calls, and to compare two recordings of the same application. The comparison should point to the place where the executions diverge, and leave out differences that only come from network latency or timing.
+
+## Development
+
+```sh
+pnpm install
+pnpm test --run
+pnpm dev # starts the proxy on port 8081
+```
+
+## History
+
+The prototype started as [a pull request to Web Fragments](https://github.com/web-fragments/web-fragments/pull/275).
+
+## License
+
+[MIT](./LICENSE)
