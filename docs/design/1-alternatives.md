@@ -26,9 +26,18 @@ Mostly, yes. This is what we found:
 Yes, but there are two useful trees:
 
 - The **execution tree** is what the browser did: tasks, which contain microtasks, which contain nested function calls. It's a good way to look at one recording. It's useless for comparing two, because it was different in all 30 of 30 recordings of an unchanged test application.
-- The **causal tree** puts each callback under the call that scheduled it, no matter when it ran. A `fetch().then(render)` always sits in the same place, however long the response took. With loops folded, this tree was identical in 30 of 30 recordings, in all three browsers.
+- The **causal tree** puts each callback under the call that scheduled it, no matter when it ran. A `fetch().then(render)` always sits in the same place, however long the response took. With loops folded, this tree was identical in 30 of 30 recordings, in all three browsers. Folding hides how often a loop ran, so the counts have to be compared separately.
 
 We record one stream of events and build both trees from it. We show the first and compare the second.
+
+## Does it work with Web Fragments?
+
+We tried the idea on `web-fragments` 0.8.2, the released version, with a prototype and two small applications. Each one ran on its own, as a pierced fragment, and as a fragment loaded by a soft navigation.
+
+- **A React page with about 66,000 calls** gave exactly the same causal tree in all three modes and all three browsers.
+- **A page that uses many browser APIs** gave the same tree in Chromium and WebKit. In Firefox, everything after a `requestAnimationFrame()` call was missing when the page ran as a fragment. That's a real bug: Firefox doesn't run animation frames in hidden iframes. [It's already fixed](https://github.com/web-fragments/web-fragments/commit/23a2cf25c532f617b42fa037d28f92bc363bafea) in the Web Fragments repository, and we didn't tell the prototype about it.
+
+We also learned that Web Fragments' own functions have to be left out of the comparison. When they were traced too, the trees differed by thousands of lines. Without them, they were identical again.
 
 ## Three alternatives
 
@@ -86,7 +95,9 @@ The instrumentation is a separate module with a small interface, so the other tw
 | SWC                         | 2,829 ms, without rewriting               | 225                             | no                      |
 | `recast`                    | 3,223 ms                                  | depends on its parser           | mostly                  |
 
-Oxc and Rolldown have no public API for custom JavaScript transforms yet. So we parse with `oxc-parser`, and insert short pieces of text at the right offsets ourselves. Nothing is printed from the syntax tree, so the application's code stays exactly as it was between the insertions. `meriyah` is the fallback, and it also handles code created in the page with `eval()` or `new Function()`, because it's small and written in JavaScript.
+Oxc has no plugin API for custom JavaScript transforms yet. It's possible to change the syntax tree and print it with `oxc-codegen`, but that reformats the whole file. So we parse with `oxc-parser`, and insert short pieces of text at the right offsets ourselves. Nothing is printed from the syntax tree, so the application's code stays exactly as it was between the insertions. `meriyah` is the fallback, and it also handles code created in the page with `eval()` or `new Function()`, because it's small and written in JavaScript.
+
+`yuku`, a newer native parser, was about as fast as `oxc-parser`. We chose `oxc-parser` because it rejected fewer valid programs, 7 instead of 30.
 
 Each function body is wrapped in `try { … } finally { … }`. Wrapping return values instead looks simpler, but it records the exit too early when a `finally` block still has work to do.
 
@@ -116,10 +127,12 @@ Compare the causal trees from the top, skip identical parts, and align the rest.
 | `@jridgewell/trace-mapping`    | MIT        | Reading the application's source maps         |
 | `playwright-core`              | Apache-2.0 | Starting browsers                             |
 
-Development only: TypeScript, Vitest, tsdown, Oxfmt, Oxlint, cspell and changesets, as in Web Fragments where it has them, and `fast-check` for property tests.
+Development only: TypeScript, Vitest, tsdown, cspell and changesets, as in Web Fragments, Oxfmt and Oxlint, and `fast-check` for property tests.
 
 ## Known limits
 
 - Instrumented code runs slower: 1.1 to 1.8 times on React benchmarks, and up to 3.8 times on tight numeric loops.
-- Code that depends on very deep recursion can run out of stack sooner.
-- We haven't tested a real Web Fragments application, Safari itself, or a regular Firefox release yet.
+- Code that depends on very deep recursion can run out of stack sooner. In one test, 5,000 nested calls still worked and 7,000 didn't.
+- An application that inspects itself can notice the instrumentation, for example through extra lines in `Error.stack`.
+- With `yield*`, `await using`, and default values in the head of a `for await` loop, some calls are shown under the wrong parent. It's the same in every recording, so it doesn't cause false differences.
+- We haven't tested a production site that uses Web Fragments, Safari itself, or a regular Firefox release yet.
