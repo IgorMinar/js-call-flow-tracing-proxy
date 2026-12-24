@@ -1,0 +1,15 @@
+{
+	"version": "0.2",
+	"ignorePaths": ["pnpm-lock.yaml", "/test/fixtures/**"],
+	"useGitignore": true,
+	"dictionaryDefinitions": [
+		{
+			"name": "project-dictionary",
+			"path": "./.cspell/project-dictionary.txt",
+			"addWords": true
+		}
+	],
+	"dictionaries": ["project-dictionary"],
+	"ignoreWords": [],
+	"import": []
+}

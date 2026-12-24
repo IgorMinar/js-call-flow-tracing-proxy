@@ -1,3 +1,5 @@
+// cspell:ignore jcftp
+
 import { Proxy } from 'http-mitm-proxy';
 import path from 'path';
 import { transform } from './transform.ts';

@@ -58,7 +58,7 @@ export interface Finding {
 }
 
 export interface Reordering {
-	/** `moved`: the same calls under another parent, such as shared initialisation. `scripts`: scripts ran in another order. */
+	/** `moved`: the same calls under another parent, such as shared initialization. `scripts`: scripts ran in another order. */
 	kind: 'moved' | 'scripts';
 	description: string;
 	a: PathStep[];

@@ -1,2 +1,3 @@
-allowBuilds:
-  esbuild: true
+# Fail when a package's `engines` field doesn't match the Node.js or pnpm version in use.
+# pnpm 11+ reads this setting only from this file, not from .npmrc.
+engineStrict: true

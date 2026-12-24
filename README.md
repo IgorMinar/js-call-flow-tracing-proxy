@@ -15,9 +15,11 @@ The goal is to record an application's execution as a tree of tasks, microtasks 
 
 ```sh
 pnpm install
-pnpm check # formatting, lint, types, tests and build
+pnpm check # formatting, spelling, types, build and tests
 pnpm dev   # starts the proxy on port 8081, and restarts it when the code changes
 ```
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) to contribute, and [AGENTS.md](./AGENTS.md) for the setup that AI coding agents need.
 
 ## Design notes
 

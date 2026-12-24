@@ -63,7 +63,7 @@ Function ids are numbers. The recorder gives each script a block of ids, startin
 ## Comparing
 
 1. Build the causal tree of each recording. A callback is a child of the call that registered it. Code after an `await` stays in its own function.
-2. Match the functions of both modes by content: script hash and index first, then the text of the function, then its shape, then its neighbours. Never by URL or position.
+2. Match the functions of both modes by content: script hash and index first, then the text of the function, then its shape, then its neighbors. Never by URL or position.
 3. Remove transparent functions, such as a framework that only one mode uses, and attach their children to the parent.
 4. Fold loops, hash the subtrees, skip equal ones and align the rest.
 5. Compare the recordings of the same mode with each other. What differs there is noise.
