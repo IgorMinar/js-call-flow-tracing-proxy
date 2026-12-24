@@ -15,7 +15,7 @@ The goal is to record an application's execution as a tree of tasks, microtasks 
 
 ```sh
 pnpm install
-pnpm check # formatting, spelling, types, build and tests
+pnpm check # formatting, linting, spelling, types, build and tests
 pnpm dev   # starts the proxy on port 8081, and restarts it when the code changes
 ```
 

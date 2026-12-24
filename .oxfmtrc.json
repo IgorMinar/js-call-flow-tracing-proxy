@@ -1,0 +1,9 @@
+{
+	"singleQuote": true,
+	"semi": true,
+	"trailingComma": "all",
+	"useTabs": true,
+	"printWidth": 120,
+	"sortPackageJson": false,
+	"ignorePatterns": ["pnpm-lock.yaml", "dist", ".research", "test/fixtures"]
+}

@@ -21,7 +21,7 @@ You need pnpm 12 and a Node.js version that the `engines` field of [`package.jso
 
 ```sh
 pnpm install
-pnpm check # formatting, spelling, types, build and tests
+pnpm check # formatting, linting, spelling, types, build and tests
 ```
 
 [AGENTS.md](./AGENTS.md#setup-and-commands) lists the separate commands.
@@ -41,7 +41,7 @@ If we ask for changes, push fixup commits (`git commit --fixup <commit>`), so th
 - All features and bug fixes **must be tested**.
 - All public API **must be documented**.
 - New public API and changes to existing public API **must be signed off** by Igor Minar ([@IgorMinar](https://github.com/IgorMinar)). That includes command-line options, exit codes, the recording format and the reports.
-- Prettier formats the code, and cspell checks the spelling.
+- Oxfmt formats the code, Oxlint checks it for mistakes, and cspell checks the spelling.
 
 ## Commit message guidelines
 

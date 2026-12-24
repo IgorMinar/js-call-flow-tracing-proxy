@@ -1,6 +1,6 @@
 # JavaScript Call Flow Tracing Proxy: guide for AI coding agents
 
-This file gives AI coding agents (Claude Code, Codex, Copilot, Cursor and others) the context a new contributor would need. Humans should read [CONTRIBUTING.md](./CONTRIBUTING.md) first; everything here is consistent with it. The standards are the same as in [Web Fragments](https://github.com/web-fragments/web-fragments), where this project started.
+This file gives AI coding agents (Claude Code, Codex, Copilot, Cursor and others) the context a new contributor would need. Humans should read [CONTRIBUTING.md](./CONTRIBUTING.md) first; everything here is consistent with it. The standards are the same as in [Web Fragments](https://github.com/web-fragments/web-fragments), where this project started, except that this project uses Oxfmt and Oxlint.
 
 ## What this project is
 
@@ -15,7 +15,8 @@ Requires pnpm 12 and a Node.js version that the `engines` field of [`package.jso
 ```sh
 pnpm install
 pnpm check                 # everything below, as in CI
-pnpm prettier:check        # or prettier:fix
+pnpm format:check          # Oxfmt; or format:fix
+pnpm lint:check            # Oxlint, with type information; or lint:fix
 pnpm cspell:check          # spelling; add real words to .cspell/project-dictionary.txt
 pnpm types:check
 pnpm build
@@ -26,7 +27,8 @@ Servers in tests listen on port 0, so that several checkouts can run the tests a
 
 ## Code conventions
 
-- TypeScript, ES modules. Tabs, single quotes, semicolons, trailing commas, 120 columns (`.editorconfig`, `.prettierrc`). Prettier formats everything.
+- TypeScript, ES modules. Tabs, single quotes, semicolons, trailing commas, 120 columns (`.editorconfig`, `.oxfmtrc.json`). Oxfmt formats everything.
+- Oxlint checks the code, including its use of promises (`.oxlintrc.json`). Fix what it finds. Disable a rule only on the line that needs it, with a comment that says why.
 - American English spelling, checked by cspell.
 - TypeScript `lib` and `target` are pinned to ES2024, the newest edition that the oldest Node.js we support fully implements. Don't use `ESNext`. When the Node.js floor goes up, bump the pin in the same change.
 - Unit tests live next to the source as `*.spec.ts`. Every feature or bug fix needs a test.

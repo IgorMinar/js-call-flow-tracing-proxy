@@ -22,11 +22,12 @@ export function transform(code: string, sourceFileName: string): { code: string;
 function instrument(program: types.ASTNode, sourceFileName: string) {
 	types.visit(program, {
 		visitFunctionDeclaration(path) {
+			const name = path.node.id?.name as string | undefined;
 			const functionEntryLog = types.builders.callStatement.from({
 				callee: types.builders.identifier.from({ name: 'console.debug' }),
 				arguments: [
 					types.builders.literal.from({
-						value: `${sourceFileName}: → ${path.node.id?.name}@${path.node.loc?.start.line}:${path.node.loc?.start.column}`,
+						value: `${sourceFileName}: → ${name}@${path.node.loc?.start.line}:${path.node.loc?.start.column}`,
 					}),
 				],
 			});
