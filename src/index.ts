@@ -1,6 +1,6 @@
 import { Proxy } from 'http-mitm-proxy';
 import path from 'path';
-import { transform } from './transform';
+import { transform } from './transform.ts';
 
 const PORT = 8081;
 const proxy = new Proxy();

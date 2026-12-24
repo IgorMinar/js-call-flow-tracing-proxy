@@ -4,44 +4,45 @@
 	"private": true,
 	"description": "JavaScript Call Flow Tracing Proxy — instruments client-side JavaScript and generates a function call flow trace.",
 	"license": "MIT",
+	"author": "Igor Minar <i@igor.dev> (https://igor.dev)",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/IgorMinar/js-call-flow-tracing-proxy.git"
 	},
-	"type": "module",
-	"exports": {
-		".": {
-			"import": "./src/index.ts"
-		}
-	},
-	"publishConfig": {
-		"exports": {
-			".": {
-				"import": "./dist/index.js"
-			}
-		}
-	},
 	"files": [
 		"dist"
 	],
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
 	"scripts": {
-		"dev": "nodemon --exec 'pnpm vite-node src/index.ts' --watch src/** --watch vite.config.ts --watch pnpm-lock.yaml",
-		"build": "tsc --build && vite build",
-		"test": "vitest",
-		"browser": "/Applications/Google\\ Chrome\\ Beta.app/Contents/MacOS/Google\\ Chrome\\ Beta --user-data-dir=/tmp/chrome-trace-profile3 --no-default-browser-check --disable-extensions --disable-plugins --disable-default-apps --no-first-run --proxy-server='http=localhost:8081;https=localhost:8081' --proxy-bypass-list=\"<-loopback>\""
+		"dev": "node --watch src/index.ts",
+		"build": "tsdown",
+		"test": "vitest run",
+		"types:check": "tsc --noEmit",
+		"lint": "oxlint",
+		"format": "oxfmt",
+		"format:check": "oxfmt --check",
+		"check": "pnpm format:check && pnpm lint && pnpm types:check && pnpm test && pnpm build"
 	},
 	"dependencies": {
 		"http-mitm-proxy": "1.1.0",
 		"recast": "0.23.11"
 	},
 	"devDependencies": {
-		"@types/node": "20.14.10",
-		"typescript": "5.5.4",
-		"vite": "6.0.7",
-		"vite-node": "3.2.4",
-		"vitest": "^3.0.5",
-		"nodemon": "3.1.10"
+		"@types/node": "^22.20.8",
+		"oxfmt": "^0.84.0",
+		"oxlint": "^1.99.0",
+		"tsdown": "^0.23.12",
+		"typescript": "^7.1.2",
+		"vitest": "^5.1.2"
 	},
-	"author": "Igor Minar <i@igor.dev> (https://igor.dev)",
+	"engines": {
+		"node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+	},
 	"packageManager": "pnpm@12.28.0"
 }

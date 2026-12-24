@@ -15,9 +15,13 @@ The goal is to record an application's execution as a tree of tasks, microtasks 
 
 ```sh
 pnpm install
-pnpm test --run
-pnpm dev # starts the proxy on port 8081
+pnpm check # formatting, lint, types, tests and build
+pnpm dev   # starts the proxy on port 8081, and restarts it when the code changes
 ```
+
+## Design notes
+
+- [The original prototype](./docs/design/0-original-prototype.md): how it works and where it falls short
 
 ## History
 

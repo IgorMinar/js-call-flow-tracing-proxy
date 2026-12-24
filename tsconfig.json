@@ -1,4 +1,19 @@
 {
-	"files": [],
-	"references": [{ "path": "./tsconfig.vite.json" }, { "path": "./src/tsconfig.json" }]
+	"compilerOptions": {
+		"target": "ES2024",
+		"lib": ["ES2024"],
+		"types": ["node"],
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"strict": true,
+		"noUncheckedIndexedAccess": true,
+		"isolatedDeclarations": true,
+		"declaration": true,
+		"erasableSyntaxOnly": true,
+		"verbatimModuleSyntax": true,
+		"allowImportingTsExtensions": true,
+		"noEmit": true,
+		"skipLibCheck": true
+	},
+	"include": ["src", "test", "*.config.ts"]
 }

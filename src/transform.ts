@@ -6,8 +6,7 @@ export function transform(code: string, sourceFileName: string): { code: string;
 		sourceFileName: sourceFileName,
 	});
 
-	//appendHelloWorld(ast.program.body, sourceFileName);
-	instrument(ast.program.body, sourceFileName);
+	instrument(ast.program, sourceFileName);
 
 	const transformed = print(ast, {
 		sourceMapName: sourceFileName,
@@ -20,8 +19,8 @@ export function transform(code: string, sourceFileName: string): { code: string;
 	};
 }
 
-function instrument(astBody: types.ASTNode[], sourceFileName: string) {
-	types.visit(astBody, {
+function instrument(program: types.ASTNode, sourceFileName: string) {
+	types.visit(program, {
 		visitFunctionDeclaration(path) {
 			const functionEntryLog = types.builders.callStatement.from({
 				callee: types.builders.identifier.from({ name: 'console.debug' }),
@@ -38,12 +37,4 @@ function instrument(astBody: types.ASTNode[], sourceFileName: string) {
 			this.traverse(path);
 		},
 	});
-}
-
-function appendHelloWorld(astBody: types.ASTNode[], sourceFileName: string) {
-	const helloWorldConsoleLog = types.builders.callStatement.from({
-		callee: types.builders.identifier.from({ name: 'console.log' }),
-		arguments: [types.builders.literal.from({ value: `Hello World!! (from ${sourceFileName})` })],
-	});
-	astBody.push(helloWorldConsoleLog);
 }

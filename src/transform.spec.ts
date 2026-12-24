@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { transform } from './transform';
+import { describe, expect, it } from 'vitest';
+import { transform } from './transform.ts';
 
 describe('transform', () => {
 	it('should transform a simple function', () => {
