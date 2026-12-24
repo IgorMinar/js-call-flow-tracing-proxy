@@ -1,0 +1,75 @@
+/**
+ * The protocol between the runtime in the page and the recorder. This file runs in both places, so it can't import
+ * anything that only exists in one of them.
+ *
+ * The runtime opens one WebSocket per agent, to `<reserved path>/ws` on the page's own origin. The reserved path starts
+ * with `/__ft_` and is random for each proxy. Every event batch is a binary frame, and everything else is a JSON text
+ * frame. The order of the frames is the order of the events.
+ */
+
+/** Prefix of every global name that instrumented code uses. It starts with `_` so that Vue's `with` proxies skip it. */
+export const HOOK_PREFIX = '__ft';
+
+/**
+ * Ids of functions in code that the page creates itself, with `eval()` and similar. The runtime assigns them from this
+ * number up, per agent. The recorder assigns the ids below it.
+ */
+export const DYNAMIC_BASE = 0x40000000;
+
+/** Event codes. A binary frame is a sequence of these in an Int32Array, each followed by its operands. */
+export const Op = {
+	/** fn */
+	Enter: 1,
+	/** fn, activation */
+	EnterAsync: 2,
+	Exit: 3,
+	/** value string id */
+	ExitValue: 4,
+	/** activation */
+	ExitAsync: 5,
+	/** activation, value string id */
+	ExitAsyncValue: 6,
+	Caught: 7,
+	/** activation */
+	Suspend: 8,
+	/** activation */
+	Resume: 9,
+	/** reg, kind string id */
+	Register: 10,
+	/** reg */
+	Cancel: 11,
+	/** kind string id, reg, realm, task, time in ms since the agent started, label string id or 0 */
+	Turn: 12,
+	TurnEnd: 13,
+	/** count */
+	Repeat: 14,
+} as const;
+
+/** Number of operands after each code. Indexed by code. */
+export const OP_LENGTH: readonly number[] = [0, 1, 2, 0, 1, 1, 2, 0, 1, 1, 2, 1, 6, 0, 1];
+
+export type ControlMessage =
+	/** First message on a connection. */
+	| { type: 'agent'; kind: 'window' | 'worker' | 'sharedworker' | 'serviceworker'; url: string }
+	| { type: 'realm'; id: number; kind: 'window' | 'iframe' | 'worker'; url: string }
+	/** Defines string ids. Sent before the first batch that uses them. Id 0 is never used. */
+	| { type: 'strings'; first: number; values: string[] }
+	/** Code that the page instrumented itself. The recorder computes the same function table from the source. */
+	| { type: 'dynamic'; baseId: number; kind: 'eval' | 'function' | 'handler'; source: string; skipped?: string }
+	| { type: 'warning'; message: string }
+	/** The runtime dropped events, for example because the connection was lost. */
+	| { type: 'incomplete'; reason: string }
+	/** Answer to a flush request. Everything recorded before the request has been sent. */
+	| { type: 'flushed'; id: number };
+
+export type RecorderMessage = { type: 'flush'; id: number };
+
+/** Set by the proxy in front of the runtime's code, as `globalThis.__ftConfig`. */
+export interface RuntimeConfig {
+	/** The reserved path, without a trailing slash. */
+	path: string;
+	virtualClock: boolean;
+	values: boolean;
+	/** In a worker, the worker's kind. */
+	agent: 'window' | 'worker' | 'sharedworker' | 'serviceworker';
+}
