@@ -73,8 +73,11 @@ export function difference(finding: Finding): Phrase {
 		case 'extra':
 			if (b && isRepeat(finding)) return phrase`B ${verb(b)} ${b} more often than A`;
 			return b ? phrase`only B ${verb(b)} ${b}` : ["B does something that A doesn't"];
-		case 'replaced':
-			return a && b ? phrase`A ${verb(a)} ${a}, but B ${verb(b)} ${b}` : ['A and B continue in different ways'];
+		case 'replaced': {
+			if (!a || !b) return ['A and B continue in different ways'];
+			const { a: actionA, b: actionB } = actions(finding, a, b);
+			return phrase`A ${actionA}, but B ${actionB}`;
+		}
 		case 'count':
 			return fn && counts
 				? phrase`A ${verb(fn)} ${fn} ${times(counts.a)}, but B ${times(counts.b)}`
@@ -108,6 +111,16 @@ export function difference(finding: Finding): Phrase {
 /** Whether both versions make the call, but one of them once more in a row, for example in a loop. */
 function isRepeat({ kind, after, a, b }: Finding): boolean {
 	return (kind === 'missing' || kind === 'extra') && isSameFunction(after, a ?? b);
+}
+
+/** What both versions do with the functions of a `replaced` finding. */
+function actions({ scheduledAs }: Finding, a: FunctionRef, b: FunctionRef): { a: Phrase; b: Phrase } {
+	const isSame = isSameFunction(a, b);
+	const act = (fn: FunctionRef, cause: string | undefined): Phrase => {
+		if (cause) return phrase`${cause.startsWith('on:') ? 'adds' : 'schedules'} ${fn} as a ${describeCause(cause)}`;
+		return phrase`${verb(fn)} ${fn}${isSame ? ' directly' : ''}`;
+	};
+	return { a: act(a, scheduledAs?.a), b: act(b, scheduledAs?.b) };
 }
 
 /** The function that an error came from, if it isn't the one that caught it. */
@@ -175,10 +188,9 @@ export function sides(finding: Finding): { a: Phrase; b: Phrase } {
 	switch (kind) {
 		case 'missing':
 		case 'extra':
+			return { a: calls(a, b), b: calls(b, a) };
 		case 'replaced':
-			return kind === 'replaced'
-				? { a: calls(a, undefined), b: calls(b, undefined) }
-				: { a: calls(a, b), b: calls(b, a) };
+			return a && b ? actions(finding, a, b) : { a: calls(a, undefined), b: calls(b, undefined) };
 		case 'count':
 			return {
 				a: phrase`calls ${fn} ${counts ? times(counts.a) : ''}`,
@@ -252,6 +264,7 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 				: phrase`Open ${line}, and find out why ${other} doesn't get there.`;
 		}
 		case 'replaced':
+			if (isSameFunction(a, b)) return phrase`Open ${line}, and find out what decides how ${a!} is called.`;
 			return a && b
 				? phrase`Open ${line}, and find out what decides between ${a} and ${b}.`
 				: phrase`Open ${line}, and find out why A and B continue differently from there.`;

@@ -136,6 +136,23 @@ describe('formatText', () => {
 		expect(what({ kind: 'replaced', a })).toBe('A and B continue in different ways');
 	});
 
+	it('says how each version runs a function, if one of them schedules it', () => {
+		const a = named('parse');
+		const load = { ...a, name: 'load', location: { ...a.location, column: 9 } };
+		const text = (finding: Partial<Finding>): string =>
+			formatText(reportWith({ kind: 'replaced', a, b: a, ...finding }));
+		expect(text({ scheduledAs: { b: 'then' } })).toContain(
+			'  what: A calls `parse` directly, but B schedules `parse` as a promise callback\n',
+		);
+		expect(text({ scheduledAs: { a: 'timeout', b: 'then' } })).toContain(
+			'  what: A schedules `parse` as a setTimeout callback, but B schedules `parse` as a promise callback\n',
+		);
+		expect(text({ scheduledAs: { a: 'on:click' }, b: load })).toContain(
+			'  what: A adds `parse` as a click listener, but B calls `load`\n',
+		);
+		expect(text({ scheduledAs: { b: 'then' } })).toContain('find out what decides how `parse` is called.');
+	});
+
 	describe('about a script that only one version loads', () => {
 		const url = 'https://shop.example/shell/index.js?v=2';
 		const map = JSON.stringify({ version: 3, sources: ['/src/shell/index.js'], names: [], mappings: 'AAAA' });

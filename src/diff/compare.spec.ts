@@ -535,6 +535,13 @@ describe('compareRecordings', () => {
 		expect(report.findings[0]!.waitsIn).toBe('a');
 	});
 
+	it('says that a mode schedules a function instead of calling it', () => {
+		const scheduled = ['+1 then', ...call('load'), 'T then 1 0 2 9', ...call('show'), '.'];
+		const { findings } = compareMain([...call('show'), ...call('load')], scheduled);
+		expect(findings.map(findingText)).toEqual(['replaced in main, a: show, b: show']);
+		expect(findings[0]!.scheduledAs).toEqual({ b: 'then' });
+	});
+
 	it('finds a missing await in a loop', () => {
 		const wait = ['|1', '.', ...resume];
 		/** `await load(); await sleep();` in a loop, or the same without the second `await`. */

@@ -113,7 +113,7 @@ function calledLabel(tree: CausalTree, node: number): string {
 	return `${tree.type[node]} ${tree.label[node]} ${tree.callback[node]}`;
 }
 
-type Description = Pick<Finding, 'kind' | 'in' | 'after' | 'a' | 'b' | 'path' | 'waitsIn'>;
+type Description = Pick<Finding, 'kind' | 'in' | 'after' | 'a' | 'b' | 'path' | 'waitsIn' | 'scheduledAs'>;
 
 function describeDifference(a: ComparedMode, b: ComparedMode, difference: PlacedDifference): Description {
 	const { operation, a: nodeA, b: nodeB } = difference;
@@ -141,6 +141,12 @@ function describeDifference(a: ComparedMode, b: ComparedMode, difference: Placed
 	const last = lastCommon === -1 ? undefined : describer.functionOf(lastCommon);
 	if (last) description.after = last;
 	if (difference.waitsIn) description.waitsIn = difference.waitsIn;
+	if (operation === 'replaced') {
+		const causes = { a: causeOf(a, nodeA), b: causeOf(b, nodeB) };
+		if (causes.a ?? causes.b) {
+			description.scheduledAs = { ...(causes.a && { a: causes.a }), ...(causes.b && { b: causes.b }) };
+		}
+	}
 	// For `not-fired`, the registration whose callback didn't run has no function.
 	const fnA = nodeA === -1 ? undefined : a.describer.functionOf(nodeA);
 	const fnB = nodeB === -1 ? undefined : b.describer.functionOf(nodeB);
@@ -149,6 +155,12 @@ function describeDifference(a: ComparedMode, b: ComparedMode, difference: Placed
 	if (operation === 'canceled' && description.in.type === 'call')
 		description[nodeA === -1 ? 'b' : 'a'] = description.in.fn;
 	return description;
+}
+
+/** What a callback waits for, or `undefined` for a call. */
+function causeOf({ tree, describer }: ComparedMode, node: number): string | undefined {
+	const step = tree.type[node] === NodeType.Registration ? describer.stepOf(node) : undefined;
+	return step?.type === 'async' ? step.cause : undefined;
 }
 
 /**
