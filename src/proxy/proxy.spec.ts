@@ -174,7 +174,7 @@ describe('a proxy with a password', () => {
 		browser.write(`GET /data HTTP/1.1\r\nHost: app.test:${origin.port}\r\n\r\n`);
 		expect(String(await once(browser, 'data'))).toMatch(/^HTTP\/1\.1 200 /);
 
-		const other = net.connect({ port: proxy.port, host: '::1', localPort: browser.localPort! });
+		const other = net.connect({ port: proxy.port, host: '::1', localAddress: '::1', localPort: browser.localPort! });
 		cleanups.push(() => other.destroy());
 		other.write(`GET ${plain}/data HTTP/1.1\r\nHost: app.test:${origin.port}\r\n\r\n`);
 		expect(String(await once(other, 'data'))).toMatch(/^HTTP\/1\.1 407 /);
