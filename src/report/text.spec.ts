@@ -200,6 +200,32 @@ describe('formatText', () => {
 		expect(details(undefined, 0, 0)).toContain('of B. 2 of them are probably results of others.');
 	});
 
+	it('says which version the source code is from', () => {
+		const url = (name: string): string => `https://${name}.example/`;
+		const source = (name: string): string => `function run() {\n\t${name}();\n}\nfunction ${name}() {}`;
+		const recording = testRecording(['a', 'b'].map((name) => ({ url: url(name), source: source(name) })));
+		const fnIn = (version: string, name: string): FunctionRef =>
+			functionRef(recording, url(version), `function ${name}`);
+		const code = (finding: Partial<Finding>): string[] => {
+			const report = reportWith({ path: [], a: undefined, b: undefined, ...finding });
+			const text = formatText(report, { recordings: [recording] });
+			return [...text.matchAll(/^ {2}(source .*)$|^ {2}> +\d+ \|\s+(.*)$/gm)].map(([, file, line]) => file ?? line!);
+		};
+		expect(code({ kind: 'missing', side: 'a', in: call(fnIn('a', 'run')), a: fnIn('a', 'a') })).toEqual([
+			'source in a: a.example/',
+			'a();',
+		]);
+		expect(code({ kind: 'extra', side: 'b', in: call(fnIn('b', 'run')), b: fnIn('b', 'b') })).toEqual([
+			'source in b: b.example/',
+			'b();',
+		]);
+		// Both versions schedule this callback, but only B knows it.
+		expect(code({ kind: 'not-fired', side: 'a', in: call(fnIn('a', 'run')), b: fnIn('b', 'b') })).toEqual([
+			'source in b: b.example/',
+			'function b() {}',
+		]);
+	});
+
 	describe('about a script that only one version loads', () => {
 		const url = 'https://shop.example/shell/index.js?v=2';
 		const map = JSON.stringify({ version: 3, sources: ['/src/shell/index.js'], names: [], mappings: 'AAAA' });

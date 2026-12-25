@@ -29,6 +29,12 @@ export interface PlaceSource {
 	definition?: FunctionRef;
 }
 
+/** The source code to look at for a finding. The same function can have other code in the other version. */
+export interface FindingSource extends PlaceSource {
+	/** The version that the code is from. */
+	side: 'a' | 'b';
+}
+
 /** The path of a script file. The characters are harmless in a shell, which people copy the path to. */
 const SCRIPT_PATH = /^\/[\w@.+~/-]+\.[cm]?[jt]sx?$/;
 
@@ -135,17 +141,21 @@ export class ReportView {
 	 * The source code to look at for a finding: the calls that differ, or else the start of the function they're in.
 	 * The recording doesn't say where in a function a call is, so this looks for the names.
 	 */
-	findingSource(finding: Finding): PlaceSource | undefined {
+	findingSource(finding: Finding): FindingSource | undefined {
+		const { side } = finding;
 		const caller = [finding.in, ...finding.path].find((step) => step.type === 'call')?.fn;
-		const callee = finding.a ?? finding.b;
+		const callee = finding[side] ?? finding.a ?? finding.b;
 		const calls = caller && this.#differentCalls(finding, caller);
-		if (calls) return calls;
+		if (calls) return { ...calls, side };
 		// The start of a script says nothing, a callback is usually written where it's scheduled, and an error happens in
 		// the function that it comes from.
 		const { kind } = finding;
 		const prefersCallee = !caller || kind === 'not-fired' || kind === 'outcome' || this.isTopLevel(caller);
 		const fn = prefersCallee ? (callee ?? caller) : caller;
-		return fn && this.source(fn);
+		const source = fn && this.source(fn);
+		// A callback that only ran in B is from there, even if both versions scheduled it.
+		const isFromOther = fn === callee && callee !== undefined && !finding[side];
+		return source && { ...source, side: isFromOther ? (finding.a ? 'a' : 'b') : side };
 	}
 
 	#differentCalls(finding: Finding, caller: FunctionRef): PlaceSource | undefined {
@@ -220,7 +230,10 @@ export class ReportView {
 	}
 
 	/** The lines to show for a finding. */
-	findingExcerpt(finding: Finding, options: ExcerptOptions): { source: PlaceSource; lines: ExcerptLine[] } | undefined {
+	findingExcerpt(
+		finding: Finding,
+		options: ExcerptOptions,
+	): { source: FindingSource; lines: ExcerptLine[] } | undefined {
 		const source = this.findingSource(finding);
 		if (!source) return undefined;
 		const lines = excerpt(source.text, source.ranges, options);

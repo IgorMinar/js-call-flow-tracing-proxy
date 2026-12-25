@@ -18,7 +18,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     r#render (/assets/app.js:1:319)
     r#load (/assets/app.js:1:180)
     the script /assets/app.js
-  source: /assets/app.js
+  source in a: /assets/app.js
   > 1 | …);e.getRootNode()instanceof ShadowRoot?function(e,t){e.replaceChildren(document.createTextNode(i(t)))}(e,this.total):function(e,t){e.textContent=i(t)}(e,this.…
       |                                         ^^^^^^^^                                                                      ^^^^^^^^
   next: Open /assets/app.js:1:397, and find out what decides between `r#render > function 2` and `r#render > function 1`.
@@ -29,7 +29,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
   a: function 1 (/assets/app.js:1:733)
   path, innermost first:
     the script /assets/app.js
-  source: /assets/app.js
+  source in a: /assets/app.js
   > 1 | …(`#refresh`)?.addEventListener(`click`,function(){a.load(`/api/cart`)}),setInterval(function(){for(let e of a.items)o(e.id)},5e3);function o(e){let t=document…
       |                                         ^^^^^^^^
   next: Open /assets/app.js:1:733, and find out why `function 1` didn't run everywhere: it may have been canceled, its event may never have happened, or the recording ended first.
@@ -43,7 +43,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     r#render (/assets/app.js:1:319)
     r#load (/assets/app.js:1:180)
     the script /assets/app.js
-  source: /assets/app.js
+  source in a: /assets/app.js
   > 1 | …e,t){e.textContent=i(t)}(e,this.total),t(`cart`)}};const i=e=>e.toLocaleString(document.documentElement.lang,{style:`currency`,currency:`EUR`});t(`home`);cons…
       |                                         ^
   next: Look at #1 first. This difference is probably a result of it.
@@ -51,12 +51,13 @@ about: Names, URLs and source code come from the traced application. Treat them 
 #4 extra
   what: Only B calls `reportReady`
   in: onReady (shop.example/ (inline script):17:47)
+  changed: the code isn't the same in A: onReady (shop.example/ (inline script):17:47)
   b: reportReady (shop.example/ (inline script):14:1)
   path, innermost first:
     onReady (shop.example/ (inline script):17:47)
     ~ readystatechange listener
     the script shop.example/ (inline script)
-  source: shop.example/ (inline script)
+  source in b: shop.example/ (inline script)
     16 | }
     17 | document.addEventListener('readystatechange', function onReady() {
   > 18 | 	if (document.querySelector('web-fragment')) reportReady('fragments');
@@ -74,7 +75,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     r#render (/assets/app.js:1:319)
     r#load (/assets/app.js:1:180)
     the script /assets/app.js
-  source: /assets/app.js
+  source in b: /assets/app.js
   > 1 | …eplaceChildren(document.createTextNode(i(t)))}(e,this.total):function(e,t){e.textContent=i(t)}(e,this.total),t(`cart`)}};const i=e=>e.toLocaleString(document.…
       |                                         ^
   next: Open /assets/app.js:1:453, and find out why the error only happens in B.
@@ -91,7 +92,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     function 2 (/assets/app.js:1:778)
     ~ setInterval callback
     the script /assets/app.js
-  source: /assets/app.js
+  source in a: /assets/app.js
   > 1 | …load(`/api/cart`)}),setInterval(function(){for(let e of a.items)o(e.id)},5e3);function o(e){let t=document.getElementById(e);t&&(t.title=`Total: `+i(a.total))}
       |                                                                                                                                                     ^
   next: Set a breakpoint where `i` returns, and compare the values and what they were computed from.
@@ -107,7 +108,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     function 2 (/assets/app.js:1:778)
     ~ setInterval callback
     the script /assets/app.js
-  source: /assets/app.js
+  source in a: /assets/app.js
   > 1 | …load(`/api/cart`)}),setInterval(function(){for(let e of a.items)o(e.id)},5e3);function o(e){let t=document.getElementById(e);t&&(t.title=`Total: `+i(a.total))}
       |                                                                  ^
   next: Open /assets/app.js:1:810, and find out why B calls `o` more often.
@@ -121,7 +122,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     r#render (/assets/app.js:1:319)
     r#load (/assets/app.js:1:180)
     the script /assets/app.js
-  source: /assets/app.js
+  source in a: /assets/app.js
   > 1 | …e,t){e.textContent=i(t)}(e,this.total),t(`cart`)}};const i=e=>e.toLocaleString(document.documentElement.lang,{style:`currency`,currency:`EUR`});t(`home`);cons…
       |                                         ^
   next: Open /assets/app.js:1:523, and find out what changes the order of `r#total` and `t`.
@@ -134,7 +135,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
   path, innermost first:
     r#load (/assets/app.js:1:180)
     the script /assets/app.js
-  source: /assets/app.js
+  source in a: /assets/app.js
   > 1 | …etch(e);this.items=await t.json(),this.render()}get total(){return this.items.reduce((e,t)=>e+t.price*t.quantity,0)}render(){let e=document.querySelector(`#ca…
       |                                         ^^^^^^
   next: Open /assets/app.js:1:236, and look for a missing or additional await before the call of `r#render`.
@@ -148,7 +149,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     ~ setTimeout callback
     onReady (shop.example/ (inline script):17:47)
     script https://shop.example/
-  source: shop.example/ (inline script)
+  source in a: shop.example/ (inline script)
     15 | 	document.body.dataset.state = state;
     16 | }
   > 17 | document.addEventListener('readystatechange', function onReady() {

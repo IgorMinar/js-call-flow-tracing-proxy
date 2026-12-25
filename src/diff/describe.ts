@@ -84,6 +84,11 @@ export class NodeDescriber {
 		return this.#reference(label);
 	}
 
+	/** Where the code of the function with a label is, if this mode has it. */
+	sourceOf(label: number): FunctionSource | undefined {
+		return this.#sources.get(label);
+	}
+
 	#reference(label: number): FunctionRef | undefined {
 		const entry = this.#sources.get(label) ?? this.#tree.labels.labels[label];
 		if (!entry || !('script' in entry)) return undefined;

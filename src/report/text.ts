@@ -20,6 +20,7 @@
  *                                                                  the probable results of others last)
  *   what: the difference in one sentence
  *   in: the function in which the versions diverge
+ *   changed: where it is in the other version                     (only when it has other code there)
  *   after: the last call that both versions made there            (only when there's one)
  *   a: what A calls                                               (only when it calls something)
  *   b: what B calls                                               (the same)
@@ -31,7 +32,7 @@
  *   result of: #N                                                 (only when an earlier finding probably caused it)
  *   path, innermost first:
  *     one line for each caller. `~` starts a callback, which the lines below it scheduled
- *   source: file
+ *   source in a: file                                             (or `in b`)
  *   > 20 | lines of source code. `>` marks a line to look at, and `^` below it the exact place
  *   next: what to look at
  *
@@ -143,7 +144,7 @@ class TextReport {
 	}
 
 	#finding(finding: Finding, index: number): void {
-		const { kind, a, b, after, error, counts, contexts, consequenceOf } = finding;
+		const { kind, side, a, b, changed, after, error, counts, contexts, consequenceOf } = finding;
 		const report = this.#report;
 		const later = errorAfter(report.findings, index);
 		this.#lines.push(
@@ -151,6 +152,7 @@ class TextReport {
 			`#${index + 1} ${kind}${index === 0 && report.verdict === 'diverged' ? ', start here' : ''}`,
 			`  what: ${this.#sentence(difference(finding))}`,
 			`  in: ${this.#step(finding.in)}`,
+			...(changed ? [`  changed: the code isn't the same in ${side === 'a' ? 'B' : 'A'}: ${this.#fn(changed)}`] : []),
 			...(after ? [`  after: ${this.#fn(after)}`] : []),
 			...(a ? [`  a: ${this.#fn(a)}`] : []),
 			...(b ? [`  b: ${this.#fn(b)}`] : []),
@@ -166,7 +168,7 @@ class TextReport {
 
 		const source = this.#view.findingExcerpt(finding, { before: 2, after: 3, width: 160 });
 		if (source) {
-			this.#lines.push(`  source: ${source.source.file}`, ...this.#excerpt(source.lines));
+			this.#lines.push(`  source in ${source.source.side}: ${source.source.file}`, ...this.#excerpt(source.lines));
 		}
 		this.#lines.push(
 			`  next: ${this.#sentence(nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding)))}`,

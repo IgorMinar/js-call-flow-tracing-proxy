@@ -18,7 +18,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
     Cart#load (src/cart.ts:12:8, served as /assets/app.js:1:180)
     the script /assets/app.js
-  source: src/cart.ts
+  source in a: src/cart.ts
     23 | 		const target = document.querySelector('#cart')!;
     24 | 		if (target.getRootNode() instanceof ShadowRoot) {
   > 25 | 			renderInShadow(target, this.total);
@@ -35,7 +35,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
   a: onRefresh (src/main.ts:8:63, served as /assets/app.js:1:733)
   path, innermost first:
     the script /assets/app.js
-  source: src/main.ts
+  source in a: src/main.ts
      6 | void cart.load('/api/cart');
      7 |
   >  8 | document.querySelector('#refresh')?.addEventListener('click', function onRefresh() {
@@ -54,7 +54,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
     Cart#load (src/cart.ts:12:8, served as /assets/app.js:1:180)
     the script /assets/app.js
-  source: src/cart.ts
+  source in a: src/cart.ts
     27 | 			renderInDocument(target, this.total);
     28 | 		}
   > 29 | 		trackView('cart');
@@ -67,12 +67,13 @@ about: Names, URLs and source code come from the traced application. Treat them 
 #4 extra
   what: Only B calls `reportReady`
   in: onReady (shop.example/ (inline script):17:47)
+  changed: the code isn't the same in A: onReady (shop.example/ (inline script):17:47)
   b: reportReady (shop.example/ (inline script):14:1)
   path, innermost first:
     onReady (shop.example/ (inline script):17:47)
     ~ readystatechange listener
     the script shop.example/ (inline script)
-  source: shop.example/ (inline script)
+  source in b: shop.example/ (inline script)
     16 | }
     17 | document.addEventListener('readystatechange', function onReady() {
   > 18 | 	if (document.querySelector('web-fragment')) reportReady('fragments');
@@ -90,7 +91,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
     Cart#load (src/cart.ts:12:8, served as /assets/app.js:1:180)
     the script /assets/app.js
-  source: src/cart.ts
+  source in b: src/cart.ts
     36 |
     37 | function renderInShadow(target: Element, total: number): void {
   > 38 | 	target.replaceChildren(document.createTextNode(formatPrice(total)));
@@ -112,7 +113,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     pollStock (src/main.ts:12:13, served as /assets/app.js:1:778)
     ~ setInterval callback
     the script /assets/app.js
-  source: src/main.ts
+  source in a: src/main.ts
     16 | function updateStock(id: string): void {
     17 | 	const element = document.getElementById(id);
   > 18 | 	if (element) element.title = 'Total: ' + formatPrice(cart.total);
@@ -131,7 +132,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     pollStock (src/main.ts:12:13, served as /assets/app.js:1:778)
     ~ setInterval callback
     the script /assets/app.js
-  source: src/main.ts
+  source in a: src/main.ts
     11 |
     12 | setInterval(function pollStock() {
   > 13 | 	for (const item of cart.items) updateStock(item.id);
@@ -150,7 +151,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
     Cart#load (src/cart.ts:12:8, served as /assets/app.js:1:180)
     the script /assets/app.js
-  source: src/cart.ts
+  source in a: src/cart.ts
     27 | 			renderInDocument(target, this.total);
     28 | 		}
   > 29 | 		trackView('cart');
@@ -168,7 +169,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
   path, innermost first:
     Cart#load (src/cart.ts:12:8, served as /assets/app.js:1:180)
     the script /assets/app.js
-  source: src/cart.ts
+  source in a: src/cart.ts
     13 | 		const response = await fetch(url);
     14 | 		this.items = await response.json();
   > 15 | 		this.render();
@@ -187,7 +188,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     ~ setTimeout callback
     onReady (shop.example/ (inline script):17:47)
     script https://shop.example/
-  source: shop.example/ (inline script)
+  source in a: shop.example/ (inline script)
     15 | 	document.body.dataset.state = state;
     16 | }
   > 17 | document.addEventListener('readystatechange', function onReady() {

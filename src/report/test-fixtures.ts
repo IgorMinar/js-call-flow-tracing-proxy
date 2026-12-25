@@ -282,7 +282,7 @@ export function divergedReport(): DiffReport {
 	const load = [call(app('load(')), call(app()), script(APP_URL)];
 	const render = [call(app('render(){')), ...load];
 	const formatPrice = app('i=e=>');
-	const common = { inLoop: false, contexts: 1 };
+	const common = { side: 'a' as const, inLoop: false, contexts: 1 };
 	const timer = { inLoop: true, loop: 'timer' as const };
 
 	return {
@@ -318,7 +318,9 @@ export function divergedReport(): DiffReport {
 			{
 				...common,
 				kind: 'extra',
+				side: 'b',
 				in: call(inline('function onReady')),
+				changed: inline('function onReady'),
 				b: inline('function reportReady'),
 				path: [
 					call(inline('function onReady')),
@@ -330,6 +332,7 @@ export function divergedReport(): DiffReport {
 			{
 				...common,
 				kind: 'outcome',
+				side: 'b',
 				in: call(app('function(e,t){e.replaceChildren')),
 				b: formatPrice,
 				error: "TypeError: Cannot read properties of undefined (reading 'toFixed')",

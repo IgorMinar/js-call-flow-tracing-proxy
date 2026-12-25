@@ -209,7 +209,7 @@ export function* functionsIn(report: DiffReport): Generator<FunctionRef> {
 	}
 	for (const finding of report.findings) {
 		yield* inSteps([finding.in, ...finding.path]);
-		for (const fn of [finding.after, finding.a, finding.b]) if (fn) yield fn;
+		for (const fn of [finding.changed, finding.after, finding.a, finding.b]) if (fn) yield fn;
 	}
 	for (const { a, b } of report.reorderings) yield* inSteps([...a, ...b]);
 	for (const repeat of report.repeats) yield* [...inSteps([repeat.in]), repeat.fn];

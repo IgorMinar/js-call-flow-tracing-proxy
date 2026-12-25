@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { describeScript } from '../trace/testing/function-table.ts';
 import { createFault, createProgram, isFramework, runProgram, type RunOptions } from '../trace/testing/simulator.ts';
 import {
 	isTransparent,
@@ -684,6 +685,33 @@ describe('compareRecordings', () => {
 		const { findings } = compareMain([...call('show'), ...call('load')], scheduled);
 		expect(findings.map(findingText)).toEqual(['replaced in main, a: show, b: show']);
 		expect(findings[0]!.scheduledAs).toEqual({ b: 'then' });
+	});
+
+	describe('the code of the function with the difference', () => {
+		/** `load` calls `show` in A only. */
+		const compareCode = (codeA: string, codeB: string): Finding => {
+			const record = (code: string, ...calls: string[]): Recording => {
+				const lines = ['T script 0 0 1 0', '>app.js', ...call('load', ...calls), '<', '.'];
+				const recording = writeTraceWith({ scripts: [{ functions: ['show', 'load'] }] }, ...lines);
+				const source = `function show() {}\n${code}`;
+				return { ...recording, scripts: [describeScript(source, 'https://example.test/app.js')] };
+			};
+			const { findings } = compareRecordings(repeat(record(codeA, ...call('show'))), repeat(record(codeB)));
+			expect(findings.map(findingText)).toEqual(['missing in load, a: show']);
+			return findings[0]!;
+		};
+
+		it('is mentioned if it changed', () => {
+			const [before, after] = ['function load(id) { show(id); }', '\nfunction load(id) { if (id) show(id); }'];
+			expect(compareCode(before, after).changed).toMatchObject({ name: 'load', location: { line: 3 } });
+		});
+
+		it("isn't mentioned if only a function inside of it changed, or the names of variables", () => {
+			const load = (inside: string): string => `function load(id) { const view = () => ${inside}; show(id); }`;
+			for (const other of [load('id'), load('id + 1'), load('id').replaceAll('id', 'e')]) {
+				expect(compareCode(load('id'), other).changed).toBeUndefined();
+			}
+		});
 	});
 
 	it('finds a missing await in a loop', () => {

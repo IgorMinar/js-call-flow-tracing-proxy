@@ -69,6 +69,8 @@ export interface FindingData {
 	kind: FindingKind;
 	title: RichText;
 	in: RichText;
+	/** The same function in the other version, if it has other code there. */
+	changed?: { side: 'a' | 'b'; fn: number };
 	after?: number;
 	a: RichText;
 	b: RichText;
@@ -87,6 +89,7 @@ export interface FindingData {
 	/** An exception that it probably led to, and the index of the finding about it. */
 	leadsTo?: { finding: number; error: string };
 	source?: {
+		side: 'a' | 'b';
 		place: string;
 		embedded: { file: number; line: number; column: number };
 		editor?: string;
@@ -194,7 +197,7 @@ export class ReportDataBuilder {
 	#finding(finding: Finding, index: number): FindingData {
 		const withFiles = index < FINDINGS_WITH_FILES;
 		const embed = { withFiles };
-		const { kind, after, counts, contexts, consequenceOf, error } = finding;
+		const { kind, changed, after, counts, contexts, consequenceOf, error } = finding;
 		const leadsTo = errorAfter(this.#report.findings, index);
 		const loop = describeLoop(finding);
 		const { a, b } = sides(finding);
@@ -209,6 +212,7 @@ export class ReportDataBuilder {
 			kind,
 			title: this.#text(difference(finding), embed),
 			in: [this.#step(finding.in, embed)],
+			...(changed ? { changed: { side: finding.side === 'a' ? 'b' : 'a', fn: this.#fn(changed, embed) } } : {}),
 			...(after ? { after: this.#fn(after, embed) } : {}),
 			a: this.#text(a, embed),
 			b: this.#text(b, embed),
@@ -224,6 +228,7 @@ export class ReportDataBuilder {
 			...(excerpt && place && withFiles
 				? {
 						source: {
+							side: excerpt.source.side,
 							place: formatPlace(place),
 							embedded: this.#embed(excerpt.source, range!.offset),
 							...this.#editorLink(place.file, place.line, place.column, excerpt.source.isAuthored),

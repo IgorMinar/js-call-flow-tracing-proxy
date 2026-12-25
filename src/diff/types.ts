@@ -57,8 +57,15 @@ export type CountRange = [min: number, max: number];
 
 export interface Finding {
 	kind: FindingKind;
+	/** The mode that `in`, `after` and `path` are from. In the other one, the same functions can be at other positions. */
+	side: 'a' | 'b';
 	/** The function in which the executions diverge. */
 	in: PathStep;
+	/**
+	 * The same function as `in` in the other mode, if its code isn't the same there. The names of variables don't count,
+	 * and the functions inside of it don't either.
+	 */
+	changed?: FunctionRef;
 	/** The last call that both modes made before they diverged. */
 	after?: FunctionRef;
 	a?: FunctionRef;

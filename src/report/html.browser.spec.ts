@@ -124,6 +124,19 @@ describe.each([
 		expect(problems).toEqual([]);
 	});
 
+	it('says which version the code is from, and whether the other one has the same', async () => {
+		const page = await open(divergedReport());
+		expect(await page.locator('#finding-1 figcaption').innerText()).toMatch(/^A src\/cart\.ts/);
+		expect(await page.locator('#finding-1').getByText("isn't the same").count()).toBe(0);
+		await page.locator('#finding-4 summary').click();
+		expect(await page.locator('#finding-4 figcaption').innerText()).toMatch(/^B shop\.example/);
+		await page
+			.locator('#finding-4')
+			.getByText("The code of this function isn't the same in A: onReady shop.example/ (inline script):17:47")
+			.waitFor();
+		expect(problems).toEqual([]);
+	});
+
 	it('is short when nothing differs, and explains when there is no clear answer', async () => {
 		let page = await open(equivalentReport(), {});
 		expect(await headings(page)).toEqual([

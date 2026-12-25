@@ -6,7 +6,7 @@ import { calleeOf, enclosingLabel, pairOf, type CallPair } from './call-graph.ts
 import type { NodeDescriber } from './describe.ts';
 import type { PlacedDifference } from './noise.ts';
 import { childBefore, isInside, LoopKind, type Operation } from './tree-diff.ts';
-import type { CountRange, Finding, FindingKind } from './types.ts';
+import type { CountRange, Finding, FindingKind, FunctionRef } from './types.ts';
 
 const KINDS: Record<Exclude<Operation, 'moved'>, FindingKind> = {
 	missing: 'missing',
@@ -155,13 +155,23 @@ function calledLabel(tree: CausalTree, node: number): string {
 	return `${tree.type[node]} ${tree.label[node]} ${tree.callback[node]}`;
 }
 
-type Description = Pick<Finding, 'kind' | 'in' | 'after' | 'a' | 'b' | 'path' | 'waitsIn' | 'scheduledAs'>;
+/**
+ * The same function in the other mode, if its code is different there. The code of the functions inside of it and the
+ * names of variables don't count, because every build of the same code can have other names.
+ */
+function changedFunction(mode: ComparedMode, other: ComparedMode, label: number): FunctionRef | undefined {
+	const [source, otherSource] = [mode.describer.sourceOf(label), other.describer.sourceOf(label)];
+	if (!source || !otherSource || source.fn.shapeHash === otherSource.fn.shapeHash) return undefined;
+	return other.describer.functionWith(label);
+}
+
+type Description = Omit<Finding, 'seen' | 'inLoop' | 'contexts'>;
 
 function describeDifference(a: ComparedMode, b: ComparedMode, difference: PlacedDifference): Description {
 	const { operation, a: nodeA, b: nodeB } = difference;
-	const [mode, node, parent, after] = isInA(difference)
-		? [a, nodeA, difference.parentA, difference.afterA]
-		: [b, nodeB, difference.parentB, difference.afterB];
+	const [side, mode, other, node, parent, after] = isInA(difference)
+		? (['a', a, b, nodeA, difference.parentA, difference.afterA] as const)
+		: (['b', b, a, nodeB, difference.parentB, difference.afterB] as const);
 	const { tree, describer } = mode;
 	const { caught } = difference;
 	// An exception is described where it was caught.
@@ -175,9 +185,12 @@ function describeDifference(a: ComparedMode, b: ComparedMode, difference: Placed
 	}
 	const description: Description = {
 		kind: KINDS[operation as Exclude<Operation, 'moved'>],
+		side,
 		in: describer.placeOf(place),
 		path,
 	};
+	const changed = changedFunction(mode, other, enclosingLabel(tree, place));
+	if (changed) description.changed = changed;
 	const last = lastCommon === -1 ? undefined : describer.functionOf(lastCommon);
 	if (last) description.after = last;
 	if (difference.waitsIn) description.waitsIn = difference.waitsIn;

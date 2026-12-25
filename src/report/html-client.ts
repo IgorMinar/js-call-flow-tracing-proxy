@@ -145,7 +145,13 @@ export function renderReport(data: ReportData): void {
 		return el('span', { class: `badge ${name}` }, name.toUpperCase());
 	}
 
-	function sourceExcerpt({ place: where, embedded, editor, lines }: NonNullable<FindingData['source']>): HTMLElement {
+	function sourceExcerpt({
+		side: name,
+		place: where,
+		embedded,
+		editor,
+		lines,
+	}: NonNullable<FindingData['source']>): HTMLElement {
 		const rows = lines.map(({ line, parts }) => {
 			const isMarked = parts.length > 1;
 			return el(
@@ -162,13 +168,20 @@ export function renderReport(data: ReportData): void {
 		return el(
 			'figure',
 			{},
-			el('figcaption', {}, sourceLink(where, embedded), editor && [' ', el('a', { href: editor }, 'Open in editor')]),
+			el(
+				'figcaption',
+				{},
+				badge(name),
+				' ',
+				sourceLink(where, embedded),
+				editor && [' ', el('a', { href: editor }, 'Open in editor')],
+			),
 			el('div', { class: 'source' }, rows),
 		);
 	}
 
 	function findingBody(finding: FindingData, level: 'h3' | 'h4'): Child[] {
-		const { contexts, loop, counts } = finding;
+		const { changed, contexts, loop, counts } = finding;
 		const notes = [
 			contexts > 1 && `The same difference shows up in ${contexts} places.`,
 			loop !== undefined && `It's in ${loop}.`,
@@ -182,6 +195,13 @@ export function renderReport(data: ReportData): void {
 				sentence(finding.in, true),
 				finding.after === undefined ? ':' : [', after both versions called ', sentence([finding.after], true), ':'],
 			),
+			changed &&
+				el(
+					'p',
+					{},
+					`The code of this function isn't the same in ${changed.side.toUpperCase()}: `,
+					sentence([changed.fn], true),
+				),
 			el('div', { class: 'sides' }, side('a', finding.a, finding.hasPlace.a), side('b', finding.b, finding.hasPlace.b)),
 			finding.error !== undefined && el('p', {}, 'The error is ', el('code', {}, finding.error)),
 			finding.leadsTo &&
