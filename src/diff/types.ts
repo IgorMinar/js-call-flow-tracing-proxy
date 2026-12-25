@@ -47,8 +47,8 @@ export type FindingKind =
 	/** A callback was registered in both modes and only ran in one. */
 	| 'not-fired'
 	/**
-	 * Only one mode, which is `side`, cancels a callback that `in` scheduled, for example with `clearTimeout()`. The
-	 * recordings don't know the callback itself.
+	 * Only one mode, which is `side`, cancels a callback that `in` scheduled, for example with `clearTimeout()`. `a` or
+	 * `b` is the callback. The recordings only know it if it ran in one of the modes.
 	 */
 	| 'canceled'
 	/**

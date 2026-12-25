@@ -1057,7 +1057,7 @@ describe('compareRecordings', () => {
 			const lines = [`+1 ${kind}`, '+2 on:load', ...run(kind, 'tick'), ...run(kind, 'tick')];
 			const { verdict, findings } = compareMain([...lines, ...stop('-1')], [...lines, ...stop()]);
 			expect(verdict).toBe('diverged');
-			expect(findings.map(findingText)).toEqual(['canceled in main']);
+			expect(findings.map(findingText)).toEqual(['canceled in main, a: tick']);
 			expect(compareMain([...lines, ...stop('-1')], [...lines, ...stop('-1')]).verdict).toBe('equivalent');
 		});
 
@@ -1078,7 +1078,10 @@ describe('compareRecordings', () => {
 			const close = (isClosing: boolean): string[] =>
 				call('onLoad', ...(isClosing ? [...call('close'), '-1'] : call('wait')));
 			const { findings } = compareMain([...lines, ...close(true), '.'], [...lines, ...close(false), '.']);
-			expect(findings.map(findingText)).toEqual(['replaced in onLoad, a: close, b: wait', 'canceled in main']);
+			expect(findings.map(findingText)).toEqual([
+				'replaced in onLoad, a: close, b: wait',
+				'canceled in main, a: onClick',
+			]);
 		});
 
 		it("don't change when the call after them happened", () => {

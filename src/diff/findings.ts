@@ -2,6 +2,7 @@
 
 import { NodeType, type CausalTree } from '../trace/causal.ts';
 import type { Recording } from '../trace/types.ts';
+import { findCanceledCallback } from './canceled-callbacks.ts';
 import { calleeOf, enclosingLabel } from './call-graph.ts';
 import type { NodeDescriber } from './describe.ts';
 import type { PlacedDifference } from './noise.ts';
@@ -197,7 +198,11 @@ function describeDifference(a: ComparedMode, b: ComparedMode, difference: Placed
 			description.scheduledAs = { ...(causes.a && { a: causes.a }), ...(causes.b && { b: causes.b }) };
 		}
 	}
-	if (operation === 'canceled') return description;
+	if (operation === 'canceled') {
+		const callback = describer.functionWith(findCanceledCallback(tree, other.tree, node));
+		if (callback) description[side] = callback;
+		return description;
+	}
 	// For `not-fired`, the registration whose callback didn't run has no function.
 	const fnA = nodeA === -1 ? undefined : a.describer.functionOf(nodeA);
 	const fnB = nodeB === -1 ? undefined : b.describer.functionOf(nodeB);

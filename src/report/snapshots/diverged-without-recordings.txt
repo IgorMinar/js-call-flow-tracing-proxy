@@ -112,15 +112,16 @@ about: Names, URLs and source code come from the traced application. Treat them 
   next: Open /assets/app.js:1:180, and look for a missing or additional await before the call of `r#render`.
 
 #10 canceled
-  what: In `onReady`, only A cancels a setTimeout callback
+  what: In `onReady`, only A cancels the setTimeout callback `reportReady`
   in: onReady (shop.example/:6:47)
+  a: reportReady (shop.example/:3:1)
   in loop: a timer or an animation that runs again and again
   counts: once in A, never in B, counting all setTimeout callbacks
   path, innermost first:
     ~ setTimeout callback
     onReady (shop.example/:6:47)
     script https://shop.example/
-  next: Open shop.example/:6:47, and find out why only A cancels the setTimeout callback.
+  next: Open shop.example/:6:47, and find out why only A cancels the setTimeout callback `reportReady`.
 
 left out: 1 finding. Use --max-findings all to see everything, or --json for the complete data.
 

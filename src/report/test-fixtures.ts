@@ -388,6 +388,7 @@ export function divergedReport(): DiffReport {
 				...timer,
 				kind: 'canceled',
 				in: call(inline('function onReady')),
+				a: inline('function reportReady'),
 				counts: { a: [1, 1], b: [0, 0] },
 				path: [{ type: 'async', cause: 'timeout' }, call(inline('function onReady')), script(INLINE_URL)],
 			},

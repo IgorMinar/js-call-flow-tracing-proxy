@@ -131,7 +131,7 @@ function difference(finding: Finding): Phrase {
 				? phrase`A and B both schedule ${fn}, but it runs ${onlyIn(a, b)}`
 				: [`A and B both schedule a callback, but it runs ${onlyIn(a, b)}`];
 		case 'canceled':
-			return [`only ${side.toUpperCase()} ${cancelVerb(finding)}s ${withArticle(callbackName(finding))}`];
+			return phrase`only ${side.toUpperCase()} ${cancelVerb(finding)}s ${canceledCallback(finding)}`;
 		case 'nested': {
 			const [version, other] = side === 'a' ? ['A', 'B'] : ['B', 'A'];
 			return phrase`${version} runs ${listener(finding)} during the call, but ${other} runs it on its own`;
@@ -147,8 +147,8 @@ function listener({ a, b, scheduledAs }: Finding): Phrase {
 }
 
 /**
- * How often each version does what a finding is about, wherever in the function it is. The recordings don't know which
- * callback was canceled, and not always where an error came from, so these are counted together.
+ * How often each version does what a finding is about, wherever in the function it is. The recordings don't always know
+ * which callback was canceled or where an error came from, so these are counted together.
  */
 export function describeCounts(finding: Finding): string | undefined {
 	const { kind, counts } = finding;
@@ -189,6 +189,12 @@ function isSameFunction(x: FunctionRef | undefined, y: FunctionRef | undefined):
 	if (!x || !y) return false;
 	const [place, other] = [x.location, y.location];
 	return place.script === other.script && place.line === other.line && place.column === other.column;
+}
+
+/** For example "the keydown listener `onKey`", or "a keydown listener" if nobody knows its function. */
+function canceledCallback(finding: Finding): Phrase {
+	const fn = finding.a ?? finding.b;
+	return fn ? phrase`the ${callbackName(finding)} ${fn}` : [withArticle(callbackName(finding))];
 }
 
 /** What a canceled callback waits for, for example `setTimeout callback`. */
@@ -269,8 +275,8 @@ export function sides(finding: Finding): { a: Phrase; b: Phrase } {
 			return side === 'a' ? { a: catches, b: succeeds } : { a: succeeds, b: catches };
 		}
 		case 'canceled': {
-			const cancels = [`${cancelVerb(finding)}s ${withArticle(callbackName(finding))}`];
-			const keeps = [`doesn't ${cancelVerb(finding)} ${withArticle(callbackName(finding))}`];
+			const cancels = phrase`${cancelVerb(finding)}s ${canceledCallback(finding)}`;
+			const keeps = phrase`doesn't ${cancelVerb(finding)} ${canceledCallback(finding)}`;
 			return side === 'a' ? { a: cancels, b: keeps } : { a: keeps, b: cancels };
 		}
 		case 'value':
@@ -345,7 +351,7 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 				return phrase`Open ${line}, and find out why${sometimes} the error only happens in ${side.toUpperCase()}.`;
 			return phrase`Turn on "Pause on caught exceptions" in the browser\'s debugger, and see which error ${placeName(finding.in)} catches.`;
 		case 'canceled':
-			return phrase`Open ${line}, and find out why${sometimes} only ${side.toUpperCase()} ${cancelVerb(finding)}s the ${callbackName(finding)}.`;
+			return phrase`Open ${line}, and find out why${sometimes} only ${side.toUpperCase()} ${cancelVerb(finding)}s the ${callbackName(finding)}${fn ? [' ', fn] : ''}.`;
 		case 'value':
 			return phrase`Set a breakpoint where ${fn ?? 'the function'} returns, and compare the values and what they were computed from.`;
 		case 'not-fired':

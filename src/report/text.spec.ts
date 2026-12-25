@@ -158,7 +158,9 @@ describe('formatText', () => {
 			['In `load`, `parse` returns different values', { kind: 'value', a: parse, b: parse }],
 			['In `load`, A and B both schedule `parse`, but it runs only in B', { ...inB, kind: 'not-fired' }],
 			['In `load`, only B cancels a setTimeout callback', { ...canceled('timeout'), side: 'b' }],
+			['In `load`, only B cancels the setTimeout callback `parse`', { ...canceled('timeout'), ...inB }],
 			['In `load`, only A removes an input listener', { ...canceled('on:input'), side: 'a' }],
+			['In `load`, only A removes the click listener `parse`', { ...canceled('on:click'), ...inA }],
 			[
 				'In `load`, A runs the load listener `parse` during the call, but B runs it on its own',
 				{ ...toLoad, side: 'a', scheduledAs: { b: 'on:load' } },
@@ -252,9 +254,9 @@ describe('formatText', () => {
 			],
 			[
 				{ a: [7, 7], b: [1, 1] },
-				{ ...canceled('on:click'), scope: 'some-point' },
+				{ ...canceled('on:click'), ...inA, scope: 'some-point' },
 				'7 times in A, once in B, counting all click listeners',
-				'find out why, at some point, only A removes the click listener.',
+				'find out why, at some point, only A removes the click listener `parse`.',
 			],
 			[
 				{ a: [0, 0], b: [7, 7] },

@@ -198,9 +198,11 @@ export class ReportView {
 		const source = this.#sourceOf(caller);
 		const body = source && this.#bodyOf(caller, source);
 		if (!body) return undefined;
-		const callsTo = (callee: FunctionRef | undefined): SourceRange[] => {
+		const callsTo = (callee: FunctionRef | undefined, isCallback: boolean): SourceRange[] => {
 			if (!callee) return [];
-			const calls = findCalls(source.text.content, body.start, body.end, this.#nameIn(caller, callee));
+			const name = this.#nameIn(caller, callee);
+			// A direct call of a function that the finding is about as a callback is something else.
+			const calls = isCallback ? [] : findCalls(source.text.content, body.start, body.end, name);
 			if (calls.length > 0) return calls;
 			// A function that is written inside of its caller is often called or passed on right there.
 			const own = this.#sourceOf(callee);
@@ -208,10 +210,11 @@ export class ReportView {
 				? own.ranges.filter(({ offset }) => body.start <= offset && offset < body.end)
 				: [];
 		};
-		const [lastCommonCall] = callsTo(finding.after);
+		const [lastCommonCall] = callsTo(finding.after, false);
+		const isCallback = finding.kind === 'canceled' || finding.kind === 'not-fired';
 		const calls = [finding.a, finding.b]
 			.map((callee) => {
-				const found = callsTo(callee);
+				const found = callsTo(callee, isCallback);
 				const later = found.filter(({ offset }) => offset > (lastCommonCall?.offset ?? -1));
 				return later.length > 0 ? later : found;
 			})
