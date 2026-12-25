@@ -27,6 +27,12 @@ const INSERTIONS: Record<string, string> = {
 		const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
 		svg.append(script);
 		document.body.append(svg);`,
+	'a script that a range inserts': `
+		const script = document.createElement('script');
+		script.text = CODE;
+		const range = document.createRange();
+		range.selectNodeContents(document.body);
+		range.insertNode(script);`,
 	'document.write()': `document.write('<p>text</p><script>' + CODE + '<' + '/script>');`,
 	'a blob URL': `
 		const script = document.createElement('script');

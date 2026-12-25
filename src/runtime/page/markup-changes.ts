@@ -3,7 +3,7 @@ import type { Dom } from './dom.ts';
 import { warnAboutJavaScriptUrl, type FrameElements } from './frame-elements.ts';
 import type { HandlerAttributes } from './handler-attributes.ts';
 import { instrumentMarkup, mayHaveHandlers } from './markup.ts';
-import { getterOf, replaceGetter, replaceMethod, replaceSetter } from './patching.ts';
+import { findOwner, getterOf, replaceGetter, replaceMethod, replaceSetter } from './patching.ts';
 import type { ScriptElements } from './script-elements.ts';
 import { prepareDocument, prepareEmptyFrames } from './windows.ts';
 import {
@@ -55,7 +55,7 @@ export function installMarkupChanges(
 			for (const name of ['before', 'after', 'replaceWith']) replaceInsertion(prototype, name);
 		}
 		replaceInsertion(Element.prototype, 'insertAdjacentElement');
-		const startContainerOf = getterOf(Range.prototype, 'startContainer')!;
+		const startContainerOf = getterOf(findOwner(Range.prototype, 'startContainer'), 'startContainer')!;
 		for (const name of ['insertNode', 'surroundContents']) replaceInsertion(Range.prototype, name, startContainerOf);
 	}
 
