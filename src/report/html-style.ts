@@ -310,6 +310,9 @@ section > details,
 	gap: 0.6rem 1rem;
 	margin-bottom: 0.6rem;
 }
+.filters > div {
+	max-width: 100%;
+}
 .filters > div > label {
 	display: block;
 	font-size: 0.9rem;

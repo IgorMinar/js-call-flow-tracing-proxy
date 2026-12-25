@@ -143,7 +143,13 @@ describe.each([
 	] as const)('fits on the screen of %s, with readable colors', async (_screen, viewport, colorScheme) => {
 		const page = await open(divergedReport(), undefined, viewport, colorScheme);
 		for (const summary of await page.locator('summary').all()) await summary.click();
-		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+		for (const fontSize of ['100%', '130%']) {
+			const overflow = await page.evaluate((size) => {
+				document.documentElement.style.fontSize = size;
+				return document.documentElement.scrollWidth - innerWidth;
+			}, fontSize);
+			expect(overflow, `with a font size of ${fontSize}`).toBeLessThanOrEqual(0);
+		}
 		expect(await page.evaluate(lowContrastTexts)).toEqual([]);
 		expect(problems).toEqual([]);
 	});
