@@ -177,6 +177,33 @@ describe('matchFunctions', () => {
 		expect(matchedNames(recordingOf(data(1)), recordingOf(data(2), data(3)))).toEqual([]);
 	});
 
+	it('does not match scripts that only have a tiny function in common', () => {
+		const library = (names: string[]): string =>
+			names.map((name) => `export function ${name}(node) { return node.${name}() ?? "${name}" }`).join('\n');
+		const noop = 'export const noop = () => {};\n';
+		const a = script('fragment.js', noop + library(['append', 'before', 'clone', 'detach']));
+		const b = script('shell.js', noop + library(['push', 'replace', 'go']));
+		expect(matchedNames(recordingOf(a), recordingOf(b))).toEqual([['noop', 'noop']]);
+
+		const changed = script('shell.js', noop + library(['append', 'before', 'replace', 'go']));
+		expect(matchedNames(recordingOf(a), recordingOf(changed))).toContainEqual(['fragment.js#0', 'shell.js#0']);
+	});
+
+	it('matches small scripts with other names, even if most of the code is a function that changed', () => {
+		const widget = (file: string, version: number): ScriptRecord => {
+			const start = Array.from({ length: 50 }, (_, index) => `add("label ${index}");`).join(' ');
+			return script(
+				file,
+				`run(${version}); function stop() { list.clear() } function start() { ${start} go(${version}) }`,
+			);
+		};
+		expect(matchedNames(recordingOf(widget('widget.js', 1)), recordingOf(widget('main.js', 2)))).toEqual([
+			['widget.js#0', 'main.js#0'],
+			['stop', 'stop'],
+			['start', 'start'],
+		]);
+	});
+
 	it('matches an inline script that is different for each request in any number of recordings', () => {
 		const request = (id: string, mode: string): Recording =>
 			recordingOf(

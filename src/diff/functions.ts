@@ -231,16 +231,26 @@ class TableMatcher {
 
 	/** Matches the top levels of scripts, starting with the pair that has the most functions in common. */
 	#matchScriptsByFunctions(): void {
-		const common = new Map<string, { a: number; b: number; count: number }>();
+		const common = new Map<string, { a: number; b: number; count: number; size: number }>();
 		this.#a.partners.forEach((b, a) => {
 			if (b === -1) return;
-			const pair = { a: this.#a.scriptOf[a]!, b: this.#b.scriptOf[b]!, count: 0 };
+			const pair = { a: this.#a.scriptOf[a]!, b: this.#b.scriptOf[b]!, count: 0, size: 0 };
 			const key = `${pair.a} ${pair.b}`;
 			const known = common.get(key) ?? pair;
 			known.count++;
+			known.size += sizeInScript(this.#a.functions[a]!);
 			common.set(key, known);
 		});
-		for (const { a, b } of [...common.values()].sort((x, y) => y.count - x.count)) this.#matchTopLevels(a, b);
+		const sizeOf = (table: FunctionTable, script: number): number =>
+			table.scripts[script]!.script.functions.reduce((size, fn) => size + sizeInScript(fn), 0);
+		// Without the top level.
+		const countOf = (table: FunctionTable, script: number): number =>
+			table.scripts[script]!.script.functions.length - 1;
+		for (const { a, b, count, size } of [...common.values()].sort((x, y) => y.count - x.count)) {
+			const smaller = Math.min(sizeOf(this.#a, a), sizeOf(this.#b, b));
+			const fewer = Math.min(countOf(this.#a, a), countOf(this.#b, b));
+			if (size >= smaller * MIN_COMMON_CODE || count >= fewer * MIN_COMMON_FUNCTIONS) this.#matchTopLevels(a, b);
+		}
 	}
 
 	/**
@@ -409,6 +419,16 @@ class TableMatcher {
 		});
 		return hasChanged;
 	}
+}
+
+/** Below this share of the functions' code, it's a coincidence that two scripts have a function in common, like `() => {}`. */
+const MIN_COMMON_CODE = 0.05;
+/** The same for their number, because in a small script, the only function that changed can be most of the code. */
+const MIN_COMMON_FUNCTIONS = 0.5;
+
+/** The length of a function. The top level has none, because it's the whole script. */
+function sizeInScript({ parent, start, end }: FunctionRecord): number {
+	return parent === -1 ? 0 : end - start;
 }
 
 /** Below this share, equal names are a coincidence: minifiers use the same few names in every build. */
