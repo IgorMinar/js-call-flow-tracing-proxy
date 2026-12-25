@@ -25,6 +25,13 @@ const NAMES = new RegExp(
 const TEXTS =
 	/Cannot add the same private member more than once|["'`](?:read from|write to) private field["'`]|["'`]access private method["'`]|\.has\(\w+\) ?\|\| ?\w+\(["'`]Cannot ["'`]|enumerable: ?(?:!0|true), ?configurable: ?(?:!0|true), ?writable: ?(?:!0|true), ?value(?:: ?\w+)? ?\}\) ?: ?\w+\[|^\(?(\w+)\)? ?=> ?\{\s*throw TypeError\(\1\);?\s*\}$|typeof (\w+) ?!=(?:=)? ?["'`]symbol["'`] ?\? ?\2 ?\+/;
 
+/** Creates the namespace object of a module, with a getter for each export. */
+const NAMESPACE =
+	/\bfor ?\((?:var|let|const) ([\w$]+) in ([\w$]+)\)[^;]*\{\s*get: ?\2\[\1\],\s*enumerable: ?(?:!0|true)\s*\}/;
+
+/** The wrapper that runs the code of an ES module when it's needed for the first time, for example by an `import()`. */
+const LAZY_MODULE = /(?<![\w$])([\w$]+) ?&& ?\(([\w$]+) ?= ?\1\(\1 ?= ?0\)\)/;
+
 /** The wrapper that runs the function of a CommonJS module when it's needed for the first time. */
 const MODULE_WRAPPER = /\(\w+ ?= ?\{ ?exports: ?\{ ?\} ?\}\)\.exports, ?\w+\)/;
 
@@ -60,7 +67,7 @@ export function isBundlerHelper({ functions }: ScriptRecord, fn: FunctionRecord,
 		if (NAMES.test(outer.name)) return true;
 		if (outer.end - outer.start > MAX_HELPER_LENGTH) return false;
 		const text = startOf(outer);
-		if (TEXTS.test(text) || MODULE_WRAPPER.test(text)) return true;
+		if ([TEXTS, NAMESPACE, LAZY_MODULE, MODULE_WRAPPER].some((helper) => helper.test(text))) return true;
 	}
 	return false;
 }

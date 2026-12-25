@@ -16,17 +16,14 @@ function split(source: string): { helpers: string[]; others: string[] } {
 }
 
 /** Bundles the module `app`. */
-async function bundle(
-	modules: Record<string, string>,
-	{ plugin, minify = false }: BundleOptions = {},
-): Promise<string> {
+async function bundle(modules: Record<string, string>, { plugin, ...options }: BundleOptions = {}): Promise<string> {
 	const files: Plugin = {
 		name: 'files',
 		resolveId: (id) => (id in modules ? `\0${id}` : null),
 		load: (id) => modules[id.slice(1)] ?? null,
 	};
 	const build = await rolldown({ input: 'app', plugins: [plugin, files] });
-	const { output } = await build.generate({ minify });
+	const { output } = await build.generate(options);
 	await build.close();
 	return output[0].code;
 }
@@ -34,6 +31,7 @@ async function bundle(
 interface BundleOptions {
 	plugin?: Plugin;
 	minify?: boolean;
+	format?: 'iife';
 }
 
 describe('isBundlerHelper', () => {
@@ -49,6 +47,19 @@ describe('isBundlerHelper', () => {
 		expect(wrappers).toHaveLength(2);
 		expect(helpers.length).toBeGreaterThan(wrappers.length);
 		expect(others.filter((text) => text.includes('own'))).toHaveLength(2);
+	});
+
+	it.each([false, true])('recognizes what Rolldown adds around lazy modules (minified: %s)', async (minify) => {
+		const app = `const load = () => import('lazy').then(({ show }) => show('own')); load();`;
+		const lazy = `export const show = (text) => alert('own' + text);`;
+		const { helpers, others } = split(await bundle({ app, lazy }, { minify, format: 'iife' }));
+		// It runs the module when it's needed, and creates its namespace object.
+		expect(helpers).toHaveLength(3);
+		expect(helpers.filter((text) => /own|show/.test(text))).toEqual([]);
+		// The function of the IIFE has all of them.
+		expect(others.slice(1).filter((text) => /enumerable|= ?0\)\)/.test(text))).toEqual([]);
+		// cspell:disable-next-line
+		expect(split('var y=(e,t)=>()=>(e&&(t=e(e=0)),t),z=($,t)=>()=>($&&(t=$($=0)),t);').others).toEqual([]);
 	});
 
 	it('recognizes what esbuild adds to classes, also when it is minified', () => {
@@ -77,6 +88,8 @@ describe('isBundlerHelper', () => {
 		const own = `
 			const assertUser = (user) => { if (!user) throw new TypeError('No user'); };
 			const exportAll = (exports) => exports.map((name) => name);
+			const run = (task) => { let result; if (task) result = task(0); return task && (result = task()); };
+			const share = (key) => Object.defineProperty(window, key, { get: stores[key], enumerable: true });
 			class Store { #items = new Set(); has(item) { return this.#items.has(item) || this.add(item); } add(item) {} }
 			function require(name) { return name; }
 			function preload(url) {
