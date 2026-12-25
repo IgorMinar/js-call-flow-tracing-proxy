@@ -305,6 +305,30 @@ describe('compareRecordings', () => {
 			]);
 		});
 
+		it('is not called another place, if the same code makes the call in another turn', () => {
+			const turns = (first: 1 | 2): string[] =>
+				[1, 2].flatMap((widget) => [
+					`T on:load ${widget} 0 ${widget + 1} 9`,
+					...call('load', ...(widget === first ? call('init') : []), ...call('show')),
+					'.',
+				]);
+			const record = (first: 1 | 2): Recording =>
+				writeTraceWith(
+					{ scripts: [{ functions: ['main', 'load', 'init', 'show'] }] },
+					'T script 0 0 1 0',
+					'>app.js',
+					...call('main', '+1 on:load', '+2 on:load'),
+					'<',
+					'.',
+					...turns(first),
+				);
+			const { verdict, reorderings } = compareRecordings(repeat(record(1)), repeat(record(2)));
+			expect(verdict).toBe('equivalent');
+			expect(reorderings.map(({ description }) => description)).toEqual([
+				'init is called by the same code, but at another time',
+			]);
+		});
+
 		describe('in one of three widgets', () => {
 			const functions = ['main', 'load', 'init', 'build', 'show', 'fail'];
 			/** The first widget that is ready has to initialize something. */

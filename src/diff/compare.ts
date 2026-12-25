@@ -344,9 +344,11 @@ function describeMoves(a: ComparedMode, b: ComparedMode, moves: PlacedDifference
 	for (const move of moves) {
 		if (reorderings.has(move.signature)) continue;
 		const fn = a.describer.functionOf(move.a) ?? b.describer.functionOf(move.b);
+		// For example, another firing of the same listener.
+		const isSamePlace = a.tree.path[move.a] === b.tree.path[move.b];
 		reorderings.set(move.signature, {
 			kind: 'moved',
-			description: `${fn?.name ?? 'a callback'} is called at another place`,
+			description: `${fn?.name ?? 'a callback'} is called ${isSamePlace ? 'by the same code, but at another time' : 'at another place'}`,
 			a: a.describer.pathFrom(move.a),
 			b: b.describer.pathFrom(move.b),
 		});
