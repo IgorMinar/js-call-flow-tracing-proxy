@@ -33,6 +33,14 @@ const INSERTIONS: Record<string, string> = {
 		const range = document.createRange();
 		range.selectNodeContents(document.body);
 		range.insertNode(script);`,
+	'a script that the browser refused to insert at first': `
+		const script = document.createElement('script');
+		script.text = CODE;
+		try {
+			document.body.insertBefore(script, document.createElement('p'));
+		} catch {
+			document.body.append(script);
+		}`,
 	'document.write()': `document.write('<p>text</p><script>' + CODE + '<' + '/script>');`,
 	'a blob URL': `
 		const script = document.createElement('script');
@@ -206,6 +214,35 @@ describeInBrowsers('code that the application inserts', (open) => {
 			removedHandler: null,
 			module: '<script type="module">let e = () => {};</script>',
 		});
+	});
+
+	it('only runs once a script with a new type moves', async () => {
+		const { page, finish, problems } = await open({
+			files: pageWith(
+				`
+				const ran = [];
+				function run() { ran.push(document.currentScript.id + ' in ' + document.currentScript.parentNode.id); }
+				const [box, moved, replaced] = ['box', 'moved', 'replaced'].map((id) => document.getElementById(id));
+				moved.type = replaced.type = 'text/javascript';
+				const copy = replaced.cloneNode(true);
+				copy.id = 'copy';
+				replaced.parentNode.replaceChild(copy, replaced);
+				moved.parentNode.insertBefore(document.createElement('p'), moved);
+				ran.push('move');
+				box.append(moved);
+				document.documentElement.dataset.result = JSON.stringify(ran);
+				${DONE}
+			`,
+				['moved', 'replaced'].map((id) => `<script type="x" id="${id}">run()</script>`).join('') + '<p id="box"></p>',
+			),
+		});
+		await finish();
+		expect(problems).toEqual([]);
+		expect(JSON.parse((await page.locator('html').getAttribute('data-result'))!)).toEqual([
+			'copy in ',
+			'move',
+			'moved in box',
+		]);
 	});
 
 	it('keeps its text when it contains names of the tool', async () => {

@@ -41,12 +41,16 @@ export function installMarkupChanges(
 	warnAboutLinks();
 
 	function installInsertions(): void {
-		const replaceInsertion = (owner: object, name: string, targetOf?: (self: unknown) => unknown): void =>
+		const replaceInsertion = (owner: object, name: string, targetOf?: (self: unknown) => unknown): void => {
+			// Their second argument is a child that the target already has.
+			const insertsOne = name === 'insertBefore' || name === 'replaceChild' || name === 'moveBefore';
 			replaceMethod(originals, owner, name, (native) => ({
 				insert(this: unknown, ...args: unknown[]) {
-					return insert(native, this, args, targetOf ? targetOf(this) : this);
+					const nodes = keepNodes(insertsOne ? [args[0]] : args);
+					return insert(() => apply(native, this, args), nodes, targetOf ? targetOf(this) : this);
 				},
 			}));
+		};
 		for (const name of ['appendChild', 'insertBefore', 'replaceChild']) replaceInsertion(Node.prototype, name);
 		for (const { prototype } of [Element, Document, DocumentFragment]) {
 			for (const name of ['append', 'prepend', 'replaceChildren', 'moveBefore']) replaceInsertion(prototype, name);
@@ -60,10 +64,10 @@ export function installMarkupChanges(
 	}
 
 	/** @param target A node of the document that the nodes are going to be in. */
-	function insert(native: Callable, self: unknown, args: unknown[], target: unknown): unknown {
-		const late = handlers.areUsed() && isFinalTarget(target) ? adoptHandlers(keepNodes(args)) : [];
+	function insert(insertThem: () => unknown, nodes: unknown[], target: unknown): unknown {
+		const late = handlers.areUsed() && isFinalTarget(target) ? adoptHandlers(nodes) : [];
 		try {
-			return insertScripts(native, self, args, target);
+			return insertScripts(insertThem, nodes, target);
 		} finally {
 			for (let i = 0; i < late.length; i++) handlers.adopt(late[i]!);
 		}
@@ -87,17 +91,19 @@ export function installMarkupChanges(
 		return late;
 	}
 
-	function insertScripts(native: Callable, self: unknown, args: unknown[], target: unknown): unknown {
-		if (!isInDocument(target)) return apply(native, self, args);
-		const nodes = args.length > 0 ? keepNodes(args) : args;
+	function insertScripts(insertThem: () => unknown, nodes: unknown[], target: unknown): unknown {
+		if (!isInDocument(target)) return insertThem();
 		const found = parts.scripts.find(nodes);
 		const isEmpty = found.scripts.length === 0 && found.iframes.length === 0;
-		if (isEmpty || !prepareDocument(agent, realm, target)) return apply(native, self, args);
+		if (isEmpty || !prepareDocument(agent, realm, target)) return insertThem();
 		const undo = parts.scripts.prepare(found.scripts);
+		let isRefused = true;
 		try {
-			return apply(native, self, args);
+			const result = insertThem();
+			isRefused = false;
+			return result;
 		} finally {
-			undo();
+			undo(isRefused);
 			prepareEmptyFrames(agent, realm, found.iframes);
 		}
 	}

@@ -3,10 +3,14 @@ import type { Agent, Realm } from './agent.ts';
 import { isCodeUrl, type CodeUrls } from './code-urls.ts';
 import type { Dom } from './dom.ts';
 import { scriptKindOf } from './markup.ts';
-import { append, isObject, methodOf, weakMapGet, weakMapSet } from './intrinsics.ts';
+import { append, isObject, methodOf, weakMapDelete, weakMapGet, weakMapSet } from './intrinsics.ts';
 
-/** Undoes changes that only the browser should see. */
-export type Undo = () => void;
+/**
+ * Undoes changes that only the browser should see.
+ *
+ * @param isRefused Whether the browser threw an error, and so didn't look at the elements.
+ */
+export type Undo = (isRefused?: boolean) => void;
 
 /** Elements that load code. */
 export interface FoundElements {
@@ -48,16 +52,16 @@ export function createScriptElements(
 	const kindOf = (script: Element): 'script' | 'module' | undefined =>
 		log.quietly(() => scriptKindOf(dom.getAttribute(script, 'type'), dom.getAttribute(script, 'language')));
 
-	function change(element: Element, name: string, value: string | undefined, steps: Undo[]): void {
-		const original = dom.getAttribute(element, name)!;
-		const trusted = (text: string): string => (name === 'integrity' ? text : trust.scriptUrl(text));
-		dom.ownChanges.hideAttributes(element, () => {
-			if (value === undefined) dom.removeAttribute(element, name);
-			else dom.setAttribute(element, name, trusted(value));
-		});
-		append(steps, () =>
-			dom.ownChanges.hideAttributes(element, () => dom.setAttribute(element, name, trusted(original))),
-		);
+	function change(element: Element, name: string, value: string | null, steps: Undo[]): void {
+		const original = dom.getAttribute(element, name);
+		const isUrl = name !== 'integrity' && name !== 'type';
+		const set = (newValue: string | null): void =>
+			dom.ownChanges.hideAttributes(element, () => {
+				if (newValue === null) dom.removeAttribute(element, name);
+				else dom.setAttribute(element, name, isUrl ? trust.scriptUrl(newValue) : newValue);
+			});
+		set(value);
+		append(steps, () => set(original));
 	}
 
 	/** The browser would refuse the instrumented code. The proxy compares the original with the hashes instead. */
@@ -65,7 +69,7 @@ export function createScriptElements(
 		const integrity = dom.getAttribute(element, 'integrity');
 		if (!integrity) return;
 		connection.reportIntegrity(url, integrity);
-		change(element, 'integrity', undefined, steps);
+		change(element, 'integrity', null, steps);
 	}
 
 	function prepareLink(link: Element, steps: Undo[]): void {
@@ -80,6 +84,9 @@ export function createScriptElements(
 	function prepareScript(script: Element, steps: Undo[]): void {
 		const kind = kindOf(script);
 		if (!kind || weakMapGet(startedScripts, script)) return;
+		append(steps, (isRefused) => {
+			if (isRefused) weakMapDelete(startedScripts, script);
+		});
 		for (let i = 0; i < URL_ATTRIBUTES.length; i++) {
 			const name = URL_ATTRIBUTES[i]!;
 			const url = dom.getAttribute(script, name);
@@ -97,7 +104,22 @@ export function createScriptElements(
 		// The proxy already instrumented it if the application moves a script from HTML to another document.
 		if (originalOf(text) !== text) return append(steps, () => restoreText(script));
 		const code = dynamicCode.instrumentInline(text, kind);
-		if (code !== text) append(steps, dom.replaceText(script, trust.script(code)));
+		if (code === text) return;
+		if (!dom.isConnected(script)) return append(steps, dom.replaceText(script, trust.script(code)));
+		// The application moves a script that didn't run before, for example because it had another type.
+		const undo = whileInert(script, () => dom.replaceText(script, trust.script(code)));
+		append(steps, () => whileInert(script, undo));
+	}
+
+	/** Runs a function that changes the children of a script in a document, without starting the script. */
+	function whileInert<T>(script: Element, run: () => T): T {
+		const steps: Undo[] = [];
+		change(script, 'type', 'text/plain', steps);
+		try {
+			return run();
+		} finally {
+			undoAll(steps)();
+		}
 	}
 
 	function restoreText(script: Element): void {
@@ -127,8 +149,8 @@ export function createScriptElements(
 	}
 
 	const undoAll = (steps: Undo[]): Undo => {
-		return () => {
-			for (let i = steps.length - 1; i >= 0; i--) steps[i]!();
+		return (isRefused) => {
+			for (let i = steps.length - 1; i >= 0; i--) steps[i]!(isRefused);
 		};
 	};
 	const addTo = ({ scripts, iframes }: FoundElements, element: Element): void => {
