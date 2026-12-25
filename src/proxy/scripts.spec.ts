@@ -110,6 +110,12 @@ describe('the encoding of a script', () => {
 		expect(output?.toString('latin1')).toBe(`${guard}/*I*/a("\xcf")`);
 	});
 
+	test('keeps bytes that Node.js and browsers decode differently, or that are invalid', async () => {
+		const contentType = 'text/javascript; charset=euc-kr';
+		const { output } = await instrumentFile(Buffer.from('a("\x8c\x63 \xff")', 'latin1'), { contentType });
+		expect(output?.toString('latin1')).toBe(`${guard}/*I*/a("\x8c\x63 \xff")`);
+	});
+
 	test('is always UTF-8 for modules and workers', async () => {
 		for (const file of [{ kind: 'module' }, { treatment: 'worker' }] as const) {
 			const { requests } = await instrumentFile('a("é")', { ...file, contentType: 'text/javascript; charset=latin1' });

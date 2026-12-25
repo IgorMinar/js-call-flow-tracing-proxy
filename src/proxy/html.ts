@@ -8,12 +8,14 @@ import { RewritingStream } from 'parse5-html-rewriting-stream';
 import { MARKER_ATTRIBUTE } from '../runtime/protocol.ts';
 import type { ScriptKind } from '../trace/types.ts';
 import {
-	decodeUndeclared,
-	encodeText,
+	canBeEscaped,
+	decodeText,
+	encodeChanged,
 	encodingFromByteOrderMark,
 	encodingFromContentType,
 	isAsciiCompatible,
 	normalizeEncoding,
+	type DecodedText,
 } from './charset.ts';
 import {
 	allowsChangedEventHandlers,
@@ -166,6 +168,9 @@ type Attributes = Partial<Record<string, string>>;
 /** New attribute values. `null` removes the attribute. */
 type AttributeEdits = Record<string, string | null>;
 
+/** Tags that can load or contain code, or change what other tags mean. */
+const CHANGED_TAGS = new Set(['base', 'iframe', 'link', 'meta', 'script']);
+
 class HtmlRewriter {
 	readonly #context: HtmlContext;
 	readonly #stream = new TokenStream();
@@ -246,7 +251,11 @@ class HtmlRewriter {
 	}
 
 	#rewriteStartTag(tag: StartTag, raw: string): void {
-		const attributes: Attributes = Object.fromEntries(tag.attrs.map(({ name, value }) => [name, value]));
+		const handlers = tag.attrs.filter(({ name, value }) => EVENT_HANDLERS.has(name) && value.trim() !== '');
+		if (handlers.length === 0 && !CHANGED_TAGS.has(tag.tagName)) return this.#emit(raw);
+		const attributes: Attributes = Object.fromEntries(
+			tag.attrs.map((attribute) => [attribute.name, this.#attributeText(tag, raw, attribute)]),
+		);
 		const edits: AttributeEdits = {};
 		switch (tag.tagName) {
 			case 'base':
@@ -263,8 +272,16 @@ class HtmlRewriter {
 				break;
 		}
 
-		const changes = this.#instrumentEventHandlers(tag, raw);
-		if (tag.tagName === 'iframe' && attributes.srcdoc) changes.push(this.#rewriteSrcdoc(tag, raw));
+		const changes: Promise<AttributeEdits>[] = [];
+		if (handlers.length > 0 && this.#policies.every(allowsChangedEventHandlers)) {
+			for (const { name } of handlers) {
+				if (this.#canChange(tag, raw, name)) changes.push(this.#instrumentHandler(tag, name, attributes[name]!));
+			}
+		}
+		const { srcdoc } = attributes;
+		if (tag.tagName === 'iframe' && srcdoc && this.#canChange(tag, raw, 'srcdoc')) {
+			changes.push(this.#rewriteSrcdoc(srcdoc));
+		}
 		if (changes.length === 0) {
 			this.#emit(editTag(tag, raw, edits));
 		} else {
@@ -371,7 +388,8 @@ class HtmlRewriter {
 
 	#instrumentInlineScript(script: PendingScript): Segment {
 		const original = script.rawTag + script.body;
-		const { text, encoding } = this.#decode(script.body);
+		const decoded = this.#decode(script.body);
+		const { text } = decoded;
 		if (text.trim() === '' || script.kind === 'importmap') return original;
 		const verdicts = this.#policies.map((policy) => this.#judge(policy, script, text));
 		// A script that the browser is going to block stays as it is, so that its violation report does, too. Web Fragments
@@ -387,9 +405,9 @@ class HtmlRewriter {
 			.then((code) => {
 				if (code === undefined) return original;
 				const isRealmKnown = this.#context.type === 'document' && !script.isInert;
-				const bytes = encodeText(isRealmKnown ? code : prependToScript(this.#context.guard, code, kind), encoding);
+				const bytes = encodeChanged(isRealmKnown ? code : prependToScript(this.#context.guard, code, kind), decoded);
 				if (!bytes) {
-					this.#context.warn(`An inline script in ${this.#context.url} can't be changed in ${encoding}.`);
+					this.#context.warn(`An inline script in ${this.#context.url} can't be changed in ${decoded.encoding}.`);
 					return original;
 				}
 				// The runtime knows when a classic script runs, but it can't recognize the element of a module.
@@ -434,25 +452,16 @@ class HtmlRewriter {
 		return editTag(tag, rawTag, needsNonce ? { ...edits, nonce: this.#context.document.nonce } : edits);
 	}
 
-	#instrumentEventHandlers(tag: StartTag, raw: string): Promise<AttributeEdits>[] {
-		const handlers = tag.attrs.filter(({ name, value }) => EVENT_HANDLERS.has(name) && value.trim() !== '');
-		if (handlers.length === 0 || !this.#policies.every(allowsChangedEventHandlers)) return [];
-		const marker: AttributeEdits = this.#context.type === 'document' ? { [MARKER_ATTRIBUTE]: '' } : {};
-		return handlers.map(async ({ name }) => {
-			const { startLine: line, startCol: column } = attributeLocation(tag, name) ?? { startLine: 1, startCol: 1 };
-			const code = await this.#context.instrument({
-				source: this.#attributeText(tag, raw, name),
-				kind: 'handler',
-				url: this.#context.url,
-				inline: { line, column },
-			});
-			return code === undefined ? {} : { [name]: code, ...marker };
-		});
+	async #instrumentHandler(tag: StartTag, name: string, source: string): Promise<AttributeEdits> {
+		const { startLine: line, startCol: column } = attributeLocation(tag, name) ?? { startLine: 1, startCol: 1 };
+		const { url, type } = this.#context;
+		const code = await this.#context.instrument({ source, kind: 'handler', url, inline: { line, column } });
+		if (code === undefined) return {};
+		return type === 'document' ? { [name]: code, [MARKER_ATTRIBUTE]: '' } : { [name]: code };
 	}
 
 	/** A `srcdoc` document inherits the policies of its parent, and needs its own runtime. */
-	async #rewriteSrcdoc(tag: StartTag, raw: string): Promise<AttributeEdits> {
-		const html = this.#attributeText(tag, raw, 'srcdoc');
+	async #rewriteSrcdoc(html: string): Promise<AttributeEdits> {
 		const context: HtmlContext = { ...this.#context, url: 'about:srcdoc', type: 'document', encoding: 'utf-8' };
 		const rewriter = new HtmlRewriter(context, [...this.#policies]);
 		rewriter.#baseUrl = this.#baseUrl;
@@ -461,26 +470,36 @@ class HtmlRewriter {
 		return { srcdoc: Buffer.from(latin1, 'latin1').toString() };
 	}
 
-	#decode(latin1: string): { text: string; encoding: string } {
-		const bytes = Buffer.from(latin1, 'latin1');
-		if (!this.#encoding) return decodeUndeclared(bytes);
-		return { text: new TextDecoder(this.#encoding).decode(bytes), encoding: this.#encoding };
+	#decode(latin1: string): DecodedText {
+		return decodeText(Buffer.from(latin1, 'latin1'), this.#encoding);
 	}
 
 	/** Returns the value of an attribute as text. The parser only sees bytes, so it's right about ASCII alone. */
-	#attributeText(tag: StartTag, raw: string, name: string): string {
-		const parsed = tag.attrs.find((attribute) => attribute.name === name)?.value ?? '';
-		const range = attributeRange(tag, name);
-		if (!range) return parsed;
-		const source = raw.slice(range.start, range.end);
-		if (/^[\0-\x7f]*$/.test(source)) return parsed;
+	#attributeText(tag: StartTag, raw: string, { name, value }: StartTag['attrs'][number]): string {
+		const source = attributeSource(tag, raw, name);
+		if (/^[\0-\x7f]*$/.test(source)) return value;
 
 		// Decode the bytes, and then parse the attribute again.
-		let value = parsed;
+		let text = value;
 		const parser = new TokenStream();
-		parser.on('startTag', ({ attrs }) => (value = attrs[0]?.value ?? value));
+		parser.on('startTag', ({ attrs }) => (text = attrs[0]?.value ?? text));
 		parser.parse(`<a ${this.#decode(source).text}>`);
-		return value;
+		return text;
+	}
+
+	/**
+	 * Whether an attribute can get a new value. That doesn't depend on the document's encoding, so the text has to be what a
+	 * browser reads.
+	 */
+	#canChange(tag: StartTag, raw: string, name: string): boolean {
+		const source = attributeSource(tag, raw, name);
+		if (/^[\0-\x7f]*$/.test(source)) return true;
+		if (this.#encoding && canBeEscaped(this.#decode(source))) return true;
+		const reason = this.#encoding
+			? `it can't be changed in ${this.#encoding}`
+			: "the document doesn't declare its encoding";
+		this.#context.warn(`An ${name} attribute in ${this.#context.url} isn't recorded, because ${reason}.`);
+		return false;
 	}
 
 	#resolve(url: string): string | undefined {
@@ -516,6 +535,11 @@ function attributeRange(tag: StartTag, name: string): { start: number; end: numb
 	const tagStart = tag.sourceCodeLocation?.startOffset ?? 0;
 	const location = attributeLocation(tag, name);
 	return location && { start: location.startOffset - tagStart, end: location.endOffset - tagStart };
+}
+
+function attributeSource(tag: StartTag, raw: string, name: string): string {
+	const { start, end } = attributeRange(tag, name) ?? { start: 0, end: 0 };
+	return raw.slice(start, end);
 }
 
 /** Changes attributes in the text of a tag, and leaves the rest of the text alone. */

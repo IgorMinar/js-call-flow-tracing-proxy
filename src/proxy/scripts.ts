@@ -1,11 +1,13 @@
 /** Instruments scripts: finds out what they are, and puts the right code in front of them. */
 import type { ScriptKind } from '../trace/types.ts';
 import {
-	decodeUndeclared,
-	encodeText,
+	decodeText,
+	encodeChanged,
 	encodingFromByteOrderMark,
 	encodingFromContentType,
+	isAsciiCompatible,
 	normalizeEncoding,
+	type DecodedText,
 } from './charset.ts';
 import type { Treatment } from './classify.ts';
 import { prependToScript, type PageScripts } from './page-scripts.ts';
@@ -57,7 +59,8 @@ export class ScriptInstrumenter {
 	/** Instruments a file. Returns undefined when the original has to be used. */
 	async instrumentFile(file: ScriptFile): Promise<Buffer | undefined> {
 		const markedEncoding = encodingFromByteOrderMark(file.bytes);
-		const { text, encoding } = decodeScript(file, markedEncoding);
+		const decoded = decodeScript(file, markedEncoding);
+		const { text, encoding } = decoded;
 		if (text.trim() === '' || isJson(text)) return undefined;
 
 		const { url, sourceMapUrl } = file;
@@ -65,9 +68,13 @@ export class ScriptInstrumenter {
 		const result = await this.#instrument(request, possibleKinds(file, text));
 		if (!result) return undefined;
 		const code = this.#addPrefix(result.code, result.kind, file.treatment);
-		const bytes = encodeText(code, encoding);
 		// A mark overrides all other declarations, so it works for any script that can't keep its encoding.
-		if (!bytes) return Buffer.concat([BYTE_ORDER_MARK, Buffer.from(code)]);
+		if (!isAsciiCompatible(encoding)) return Buffer.concat([BYTE_ORDER_MARK, Buffer.from(code)]);
+		const bytes = encodeChanged(code, decoded);
+		if (!bytes) {
+			this.#warn(`${url} runs without instrumentation: it can't be changed in ${encoding}`);
+			return undefined;
+		}
 		return markedEncoding ? Buffer.concat([BYTE_ORDER_MARK, bytes]) : bytes;
 	}
 
@@ -104,13 +111,13 @@ export class ScriptInstrumenter {
 	}
 }
 
-function decodeScript(file: ScriptFile, markedEncoding: string | undefined): { text: string; encoding: string } {
+function decodeScript(file: ScriptFile, markedEncoding: string | undefined): DecodedText {
 	const isAlwaysUtf8 = file.kind === 'module' || file.treatment !== 'script';
 	const encoding =
 		markedEncoding ??
 		(isAlwaysUtf8 ? 'utf-8' : (encodingFromContentType(file.contentType) ?? normalizeEncoding(file.fallbackEncoding)));
-	if (!encoding) return decodeUndeclared(file.bytes);
-	return { text: new TextDecoder(encoding).decode(file.bytes), encoding };
+	const markLength = markedEncoding === undefined ? 0 : markedEncoding === 'utf-8' ? 3 : 2;
+	return decodeText(file.bytes.subarray(markLength), encoding);
 }
 
 /**

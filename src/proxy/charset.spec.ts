@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import {
-	decodeUndeclared,
-	encodeText,
+	canBeEscaped,
+	decodeText,
+	encodeChanged,
 	encodingFromByteOrderMark,
 	encodingFromContentType,
 	normalizeEncoding,
@@ -17,16 +18,40 @@ test.each([
 	['euc-kr', [0xc7, 0xd1, 0xb1, 0xdb]],
 	['euc-jp', [0xc6, 0xfc, 0xcb, 0xdc]],
 	['utf-8', [0xc3, 0xa9, 0xf0, 0x9f, 0x98, 0x80]],
-])('%s text is encoded back to the same bytes', (encoding, bytes) => {
-	const text = new TextDecoder(encoding).decode(Uint8Array.from(bytes));
-	expect([...(encodeText(text, encoding) ?? [])]).toEqual(bytes);
+	['gb18030', [0x81, 0x30, 0x81, 0x30, 0x94, 0x39, 0xda, 0x33, 0x41]],
+	// Node.js has no characters for these, but browsers do.
+	['euc-kr', [0x8c, 0x63, 0xb9, 0xe6, 0x41]],
+	['big5', [0x87, 0x40, 0x88, 0x62, 0x41]],
+	// Invalid
+	['utf-8', [0xf0, 0x9f, 0x22, 0xe9, 0xe9, 0x41, 0xed, 0xa0, 0x80, 0xc3]],
+	['shift_jis', [0x95, 0x22, 0x85, 0x40, 0xff, 0x41, 0x95]],
+	['gbk', [0xd0, 0x33, 0x8e, 0x99, 0x38, 0x81]],
+	['euc-jp', [0x8f, 0xa1, 0x22, 0x8e, 0x41]],
+])('characters in %s keep their bytes when text is inserted', (encoding, bytes) => {
+	const decoded = decodeText(Buffer.from(bytes), encoding);
+	expect([...encodeChanged(decoded.text, decoded)!]).toEqual(bytes);
+	const code = decoded.text.replace(/[^]/gu, '($&)');
+	const changed = encodeChanged(code, decoded)!.toString('latin1');
+	expect([...Buffer.from(changed.replace(/\(([^]+?)\)/g, '$1'), 'latin1')]).toEqual(bytes);
+	expect(new TextDecoder(encoding, { ignoreBOM: true }).decode(Buffer.from(changed, 'latin1'))).toBe(code);
 });
 
-test('refuses text that the encoding cannot represent', () => {
-	expect(encodeText('😀', 'windows-1252')).toBeUndefined();
-	expect(encodeText('ж', 'windows-1252')).toBeUndefined();
-	expect(encodeText('a', 'utf-16le')).toBeUndefined();
-	expect(encodeText('a', 'iso-2022-jp')).toBeUndefined();
+test('refuses changes that it cannot make', () => {
+	const change = (code: string, bytes: number[], encoding: string) =>
+		encodeChanged(code, decodeText(Buffer.from(bytes), encoding));
+	expect(change('é😀', [0xe9], 'windows-1252')).toBeUndefined();
+	expect(change('ж', [0xe9], 'windows-1252')).toBeUndefined();
+	expect(change('a', [0x61, 0xe9], 'windows-1252')).toBeUndefined();
+	expect(change('a', [0x61, 0], 'utf-16le')).toBeUndefined();
+	expect(change('a', [0x61], 'iso-2022-jp')).toBeUndefined();
+});
+
+test('only escapes text that browsers read in the same way', () => {
+	const isEscapable = (bytes: number[], encoding: string) => canBeEscaped(decodeText(Buffer.from(bytes), encoding));
+	expect(isEscapable([0xc7, 0xd1], 'euc-kr')).toBe(true);
+	expect(isEscapable([0x8c, 0x63], 'euc-kr')).toBe(false);
+	expect(isEscapable([0xc3, 0xa9, 0xff], 'utf-8')).toBe(true);
+	expect(isEscapable([0xc2, 0x80], 'utf-8')).toBe(false); // `&#x80;` is `€`.
 });
 
 test('finds the encoding of a resource', () => {
@@ -39,7 +64,7 @@ test('finds the encoding of a resource', () => {
 	expect(normalizeEncoding('no-such-encoding')).toBeUndefined();
 });
 
-test('undeclared text is UTF-8 when it is valid, and keeps its bytes otherwise', () => {
-	expect(decodeUndeclared(Buffer.from('é'))).toEqual({ text: 'é', encoding: 'utf-8' });
-	expect(decodeUndeclared(Uint8Array.of(0xe9))).toEqual({ text: 'é', encoding: 'windows-1252' });
+test('undeclared text is UTF-8 when it is valid', () => {
+	expect(decodeText(Buffer.from('é'), undefined)).toMatchObject({ text: 'é', encoding: 'utf-8' });
+	expect(decodeText(Buffer.of(0xe9), undefined)).toMatchObject({ text: 'é', encoding: 'windows-1252' });
 });

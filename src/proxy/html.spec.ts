@@ -185,6 +185,18 @@ describe('inline scripts', () => {
 		expect(bytes.toString('latin1')).toContain('<script>/*I*/a("\xcf")</script>');
 	});
 
+	test('keep bytes that Node.js and browsers decode differently, or that are invalid', async () => {
+		const page = Buffer.from('<script>a("\x8c\x63 \xff")</script>', 'latin1');
+		const { bytes, warnings } = await rewrite(page, { encoding: 'euc-kr' });
+		expect(bytes.toString('latin1')).toBe(`${RUNTIME}<script>/*I*/a("\x8c\x63 \xff")</script>`);
+		expect(warnings).toEqual([]);
+	});
+
+	test('keep a byte order mark', async () => {
+		const { html } = await rewrite('<script>\ufeffa()</script>', { instrument: ({ source }) => `${source};b()` });
+		expect(html).toBe(`${RUNTIME}<script>\ufeffa();b()</script>`);
+	});
+
 	test('stay as they are when they cannot be instrumented, or have no end tag', async () => {
 		expect((await rewrite('<script>a(</script>', { instrument: () => undefined })).html).toBe(
 			`${RUNTIME}<script>a(</script>`,
@@ -265,6 +277,12 @@ describe('external scripts', () => {
 		expect(detachedScripts.get('https://app.test/f.js')).toMatchObject({ kind: 'script' });
 	});
 
+	test('can have any characters in their URL', async () => {
+		const page = Buffer.from('<script src="/\xe9&#x20ac;.js"></script>', 'latin1');
+		const { document } = await rewrite(page, { encoding: 'windows-1251' });
+		expect(document.scripts.get('https://app.test/%D0%B9%E2%82%AC.js')).toMatchObject({ kind: 'script' });
+	});
+
 	const PAGE = '<script src=/a.js integrity="sha256-a="></script><script src=/b.js integrity="sha256-b="></script>';
 
 	test('get a nonce when a policy allowed them by their integrity', async () => {
@@ -309,6 +327,27 @@ describe('event handlers', () => {
 		const page = Buffer.from('<p onclick="a(&quot;\xcf&eacute;&quot;)">', 'latin1');
 		const { scripts } = await rewrite(page, { encoding: 'windows-1251' });
 		expect(scripts[0]?.source).toBe('a("Пé")');
+	});
+
+	test('stay as they are when the browser could read something else', async () => {
+		const change = async (value: string, encoding: string | undefined) => {
+			const page = Buffer.from(`<p onclick="a('${value}')">`, 'latin1');
+			const { bytes, warnings } = await rewrite(page, { type: 'fragment', encoding });
+			return { isChanged: bytes.toString('latin1') !== page.toString('latin1'), warnings };
+		};
+		expect(await change('\xc7\xd1', 'euc-kr')).toEqual({ isChanged: true, warnings: [] });
+		expect(await change('\x8c\x63', 'euc-kr')).toEqual({
+			isChanged: false,
+			warnings: [
+				"An onclick attribute in https://app.test/dir/page isn't recorded, because it can't be changed in euc-kr.",
+			],
+		});
+		expect(await change('\xe9', undefined)).toEqual({
+			isChanged: false,
+			warnings: [
+				"An onclick attribute in https://app.test/dir/page isn't recorded, because the document doesn't declare its encoding.",
+			],
+		});
 	});
 
 	test('stay as they are when a policy lists hashes or nonces', async () => {

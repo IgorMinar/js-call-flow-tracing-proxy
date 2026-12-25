@@ -4,9 +4,12 @@
  * Scripts and documents keep their original encoding. Most of the time that means the proxy doesn't have to be right
  * about the encoding: the bytes it didn't change are the same, so the browser reads them as it would have anyway.
  */
+import { isAscii, isUtf8 } from 'node:buffer';
 
-/** Decodes any bytes without losing information, and leaves ASCII alone. It's what browsers use as a last resort. */
-export const FALLBACK_ENCODING = 'windows-1252';
+/** Decodes any bytes, and leaves ASCII alone. It's what browsers use as a last resort. */
+const FALLBACK_ENCODING = 'windows-1252';
+
+const REPLACEMENT = '\ufffd';
 
 /** Returns the encoding's canonical name, or undefined when browsers don't know the label either. */
 export function normalizeEncoding(label: string | undefined): string | undefined {
@@ -35,62 +38,73 @@ export function isAsciiCompatible(encoding: string): boolean {
 	return !/^(utf-16|iso-2022-jp|replacement)/.test(encoding);
 }
 
-/** Decodes text whose encoding wasn't declared. */
-export function decodeUndeclared(bytes: Uint8Array): { text: string; encoding: string } {
-	try {
-		return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), encoding: 'utf-8' };
-	} catch {
-		return { text: new TextDecoder(FALLBACK_ENCODING).decode(bytes), encoding: FALLBACK_ENCODING };
-	}
+/** Text with the bytes that it was read from. */
+export interface DecodedText {
+	text: string;
+	bytes: Buffer;
+	encoding: string;
+}
+
+/** Decodes a part of a file. If it starts with a byte order mark, that's a character like any other. */
+export function decodeText(bytes: Buffer, encoding: string | undefined): DecodedText {
+	if (encoding) return { text: new TextDecoder(encoding, { ignoreBOM: true }).decode(bytes), bytes, encoding };
+	return decodeText(bytes, isUtf8(bytes) ? 'utf-8' : FALLBACK_ENCODING);
 }
 
 /**
- * Encodes text so that a browser that uses `encoding` reads exactly this text. Returns undefined when that isn't
- * possible. Unlike a form submission, it never replaces characters.
+ * Returns the bytes of code that was made from the original by inserting ASCII text. All characters of the original keep
+ * their bytes, so the browser reads them as it would have anyway: when they're invalid, when the encoding was only a
+ * guess, and when Node.js decodes them differently, as it does for some characters in the encodings of East Asia.
+ *
+ * Returns undefined when the bytes can't stay, because ASCII text would have other bytes in this encoding.
  */
-export function encodeText(text: string, encoding: string): Buffer | undefined {
-	if (encoding === 'utf-8') return Buffer.from(text);
+export function encodeChanged(code: string, { text, bytes, encoding }: DecodedText): Buffer | undefined {
 	if (!isAsciiCompatible(encoding)) return undefined;
-	if (/^[\0-\x7f]*$/.test(text)) return Buffer.from(text, 'latin1');
+	if (encoding === 'utf-8' && isUtf8(bytes)) return Buffer.from(code);
 
-	const bytesByCharacter = encodingTable(encoding);
-	const chunks: number[] = [];
-	for (const character of text) {
-		const code = character.charCodeAt(0);
-		const bytes = code < 0x80 ? [code] : bytesByCharacter.get(character);
-		if (!bytes) return undefined;
-		for (const byte of bytes) chunks.push(byte);
-	}
-	const encoded = Buffer.from(chunks);
-	return new TextDecoder(encoding).decode(encoded) === text ? encoded : undefined;
-}
-
-const encodingTables = new Map<string, Map<string, number[]>>();
-
-/** The platform has decoders for all encodings, but only a UTF-8 encoder. So decode every byte sequence once. */
-function encodingTable(encoding: string): Map<string, number[]> {
-	const cached = encodingTables.get(encoding);
-	if (cached) return cached;
-
-	const table = new Map<string, number[]>();
-	const decoder = new TextDecoder(encoding);
-	for (let lead = 0x80; lead <= 0xff; lead++) {
-		const pairs: number[] = [];
-		for (let trail = 0x40; trail <= 0xff; trail++) pairs.push(lead, trail, 0x0a);
-		const characters = decoder.decode(Uint8Array.from(pairs)).split('\n');
-		for (const [index, decoded] of characters.entries()) {
-			if (isOneCharacter(decoded) && !table.has(decoded)) table.set(decoded, [lead, 0x40 + index]);
+	const decoder = new TextDecoder(encoding, { ignoreBOM: true });
+	const chunks: Buffer[] = [];
+	let position = 0; // in the text
+	let copied = 0; // in the code
+	for (let offset = 0; offset < bytes.length;) {
+		if (bytes[offset]! < 0x80) {
+			if (text.charCodeAt(position++) !== bytes[offset++]) return undefined;
+			continue;
 		}
+		const { character, length } = readCharacter(decoder, bytes, offset);
+		let end = copied;
+		while (code.charCodeAt(end) < 0x80) end++;
+		if (!text.startsWith(character, position) || !code.startsWith(character, end)) return undefined;
+		chunks.push(Buffer.from(code.slice(copied, end), 'latin1'), bytes.subarray(offset, offset + length));
+		copied = end + character.length;
+		position += character.length;
+		offset += length;
 	}
-	// Single bytes go last because they win over a longer sequence for the same character.
-	for (let byte = 0x80; byte <= 0xff; byte++) {
-		const decoded = decoder.decode(Uint8Array.of(byte));
-		if (isOneCharacter(decoded) && (decoded !== '\ufffd' || !table.has(decoded))) table.set(decoded, [byte]);
-	}
-	encodingTables.set(encoding, table);
-	return table;
+	const rest = Buffer.from(code.slice(copied));
+	return position === text.length && isAscii(rest) ? Buffer.concat([...chunks, rest]) : undefined;
 }
 
-function isOneCharacter(text: string): boolean {
-	return /^.$/su.test(text);
+/** Reads a character that isn't ASCII. For invalid bytes, it's the replacement character. */
+function readCharacter(decoder: TextDecoder, bytes: Buffer, offset: number): { character: string; length: number } {
+	const decode = (start: number, end: number): string => decoder.decode(bytes.subarray(offset + start, offset + end));
+	const available = Math.min(4, bytes.length - offset);
+	for (let end = 1; end <= available; end++) {
+		const text = decode(0, end);
+		if (text === REPLACEMENT) continue; // Maybe there are more bytes.
+		if (!text.startsWith(REPLACEMENT)) return { character: text, length: end };
+		// Decoders go back, and read some of the bytes again.
+		let length = 1;
+		while (length < end - 1 && decode(length, end) !== text.slice(1)) length++;
+		return { character: REPLACEMENT, length };
+	}
+	return { character: REPLACEMENT, length: available };
+}
+
+/**
+ * Whether text can be written with character references instead of its bytes, so that a browser reads the same. It can't
+ * when the text has characters that Node.js decodes differently than browsers, or control characters that references have
+ * another meaning for: `&#x80;` is `€`.
+ */
+export function canBeEscaped({ text, encoding }: DecodedText): boolean {
+	return !(encoding === 'utf-8' ? /[\x80-\x9f]/ : /[\x80-\x9f\ue000-\uf8ff\ufffd]/).test(text);
 }
