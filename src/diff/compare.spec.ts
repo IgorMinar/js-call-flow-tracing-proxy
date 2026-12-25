@@ -62,6 +62,9 @@ function split(lines: string[]): number {
 
 const call = (name: string, ...inside: string[]): string[] => [`>${name}`, ...inside, '<'];
 
+/** An async function goes on after an `await`. */
+const resume = ['T await 0 0 2 9', '^1'];
+
 /** A script that calls some functions, one after the other. */
 const script = (...names: string[]): string[] => [
 	'T script 0 0 1 0',
@@ -530,6 +533,76 @@ describe('compareRecordings', () => {
 		expect(report.verdict).toBe('diverged');
 		expect(report.findings.map(findingText)).toEqual(['await in submit after save, a: close, b: close']);
 		expect(report.findings[0]!.waitsIn).toBe('a');
+	});
+
+	it('finds a missing await in a loop', () => {
+		const wait = ['|1', '.', ...resume];
+		/** `await load(); await sleep();` in a loop, or the same without the second `await`. */
+		const retry = (...afterSleep: string[]): string[] => {
+			const again = [...call('sleep'), ...afterSleep, ...call('load')];
+			return ['>retry~1', ...call('load'), '|1', '<', ...resume, ...again, ...wait, ...again, '<~1', '.'];
+		};
+		const { findings } = compareMain(retry(...wait), retry());
+		expect(findings.map(findingText)).toEqual(['await in retry after sleep, a: load, b: load, in a loop']);
+	});
+
+	describe('loops around an await', () => {
+		/** `*2` repeats the call before it two more times. */
+		const callAll = (names: string[]): string[] =>
+			names.flatMap((name) => (name.startsWith('*') ? [name] : call(name)));
+		/** An async function that makes the first calls at once, and the others each time after an `await`. */
+		const main = ([first, ...others]: string[][]): string[] => [
+			'>run~1',
+			...callAll(first!),
+			...others.flatMap((names, index) => ['|1', index === 0 ? '<' : '.', ...resume, ...callAll(names)]),
+			'<~1',
+			others.length === 0 ? '<' : '.',
+		];
+		const compareLoops = (a: string[][], b: string[][]): DiffReport => compareMain(main(a), main(b), { recordings: 5 });
+		// `for (const id of ids) await save(id); done();`
+		const save = [['save'], ['save'], ['save'], ['done']];
+		const twice = [['save', 'save'], ['save', 'save'], ['save', 'save'], ['done']];
+
+		it.each<[string, string[][], string[][], string[]]>([
+			['makes the next call without waiting', save, [['save', '*2', 'done']], ['save']],
+			// `for (const id of ids) show(await load(id));` and `(await Promise.all(ids.map(load))).forEach(show);`
+			[
+				'makes all its calls at the start',
+				[['load'], ['show', 'load'], ['show', 'load'], ['show']],
+				[
+					['load', 'load', 'load'],
+					['show', 'show', 'show'],
+				],
+				['load', 'show'],
+			],
+		])('are found if one %s', (_, a, b, names) => {
+			const expected = names.map((name) => `await in run after ${name}, a: ${name}, b: ${name}, in a loop`);
+			for (const [report, waitsIn] of [[compareLoops(a, b), 'a'] as const, [compareLoops(b, a), 'b'] as const]) {
+				expect(report.verdict).toBe('diverged');
+				expect(report.findings.map(findingText)).toEqual(expected);
+				expect(report.findings.map((finding) => finding.waitsIn)).toEqual(names.map(() => waitsIn));
+			}
+		});
+
+		it.each<[string, string[][], string[][], string[]]>([
+			['makes more calls in each iteration', save, twice, ['count in run after save, a: save, b: save, in a loop']],
+			['makes more calls at once', save, [twice.flat()], ['extra in run after save, b: save']],
+			[
+				'sometimes waits',
+				twice,
+				[['save'], ['save', 'save', 'save', 'save', 'save'], ['done']],
+				['await in run after save, a: save, b: save, in a loop', 'extra in run after save, b: save'],
+			],
+		])('are not only about the await if the other one %s', (_, a, b, expected) => {
+			expect(compareLoops(a, b).findings.map(findingText)).toEqual(expected);
+		});
+	});
+
+	it('ignores whether a loop starts with an await, because each iteration can have one or not', () => {
+		const start = ['>poll~1', '|1', '<', ...resume, ...call('load'), '|1', '.'];
+		const startWithoutAwait = ['>poll~1', ...call('load'), '|1', '<'];
+		const again = [...resume, ...call('load'), '<~1', '.'];
+		expect(compareMain([...start, ...again], [...startWithoutAwait, ...again]).verdict).toBe('equivalent');
 	});
 
 	describe('callbacks that are no longer canceled', () => {

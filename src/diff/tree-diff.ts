@@ -55,6 +55,8 @@ export interface Difference {
 	positionB: number;
 	/** The loop around it. If there are several, the one that says the least. */
 	loop: LoopKind;
+	/** For `await`, the tree in which the function waited. */
+	waitsIn?: 'a' | 'b';
 	/** For `exception`, the node of the catch block. */
 	caught?: number;
 	/** For `exception`, the first call that didn't happen because of it, in the tree without the exception. */
@@ -166,7 +168,7 @@ class TreeDiff {
 		operation: Operation,
 		a: number,
 		b: number,
-		place: Pick<Difference, 'parentA' | 'parentB' | 'afterA' | 'afterB' | 'loop'>,
+		place: Pick<Difference, 'parentA' | 'parentB' | 'afterA' | 'afterB' | 'loop' | 'waitsIn'>,
 	): void {
 		const { parentA, parentB, afterA, afterB } = place;
 		this.#differences.push({
@@ -316,10 +318,13 @@ class TreeDiff {
 			const b = childrenB[indexB]!;
 			this.#addGap(childrenA.slice(nextA, indexA), childrenB.slice(nextB, indexB), a, b, place);
 			const innerLoop = this.#loopAround(a, b);
-			// Only the first one is interesting. An iteration of a loop can have an `await` before it or not.
 			const isNext = nextA === indexA && nextB === indexB;
-			if (hasSameAwaits && isNext && innerLoop === LoopKind.None && this.#isAwaitDifferent(a, b)) {
-				this.#add('await', a, b, place);
+			// The first iteration of a loop often has no `await` before it. But what follows another call always has one or not.
+			const isComparable = isNext && (innerLoop === LoopKind.None || indexA > 0);
+			// Only the first one is interesting.
+			if (hasSameAwaits && isComparable && this.#isAwaitDifferent(a, b)) {
+				const waitsIn = this.#a.isAfterAwait[a] === 1 ? 'a' : 'b';
+				this.#add('await', a, b, { ...place, loop: outermost(loop, innerLoop), waitsIn });
 				hasSameAwaits = false;
 			}
 			if (!this.#isEqual(a, b)) this.#compareLater(a, b, outermost(loop, innerLoop));
@@ -662,7 +667,7 @@ export function endOf(tree: CausalTree, node: number): number {
 }
 
 /** The loop that says less about the program. */
-function outermost(a: LoopKind, b: LoopKind): LoopKind {
+export function outermost(a: LoopKind, b: LoopKind): LoopKind {
 	return a > b ? a : b;
 }
 

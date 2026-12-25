@@ -28,7 +28,19 @@ import type { ComparedMode } from './findings.ts';
 import type { FunctionCatalog } from './functions.ts';
 import { NoiseModel, placeDifferences, siteOfNode, type PlacedDifference } from './noise.ts';
 import type { ScriptOrder } from './script-order.ts';
-import { callbackLoop, childBefore, diffTrees, endOf, isFolded, labelKey, lastChildOf, LoopKind } from './tree-diff.ts';
+import {
+	callbackLoop,
+	childBefore,
+	childrenOf,
+	diffTrees,
+	endOf,
+	isFolded,
+	labelKey,
+	lastChildOf,
+	LoopKind,
+	outermost,
+	type Difference,
+} from './tree-diff.ts';
 import type { DiffReport } from './types.ts';
 
 /** With this many recordings of each mode, a call that always happens 5 times in A and 6 times in B is no coincidence. */
@@ -177,7 +189,7 @@ export function compareTrees(
 	const covered = new Set(placed.flatMap((difference) => pairsOf(difference, treeA, treeB).map(keyOf)));
 	const others = certainPairs
 		.filter((pair) => !covered.has(keyOf(pair)))
-		.flatMap((pair) => differenceForPair(pair, treeA, treeB) ?? [])
+		.flatMap((pair) => differenceForPair(pair, graph.countsOf(pair), treeA, treeB) ?? [])
 		.map((difference) => withThrower(difference, treeA, treeB, isLibraryLabel));
 	const ofApplication = others.filter((difference) => rank(difference) < CodeRank.Library);
 	real.push(...ofApplication);
@@ -379,10 +391,19 @@ function withCertainSides(
 	return isCertainA ? { ...counted, operation: 'missing', b: -1 } : { ...counted, operation: 'extra', a: -1 };
 }
 
-/** Finds a place in the trees for a difference that is only known from the number of calls. */
-function differenceForPair(pair: PairDifference, treeA: CausalTree, treeB: CausalTree): PlacedDifference | undefined {
+/**
+ * Finds a place in the trees for a difference that is only known from the number of calls. `total` is their number with
+ * all iterations of loops around an `await`, which `pair` counts as one.
+ */
+function differenceForPair(
+	pair: PairDifference,
+	total: PairDifference['counts'],
+	treeA: CausalTree,
+	treeB: CausalTree,
+): PlacedDifference | undefined {
 	const { a: rangeA, b: rangeB } = pair.counts;
 	const isMoreInA = rangeA[0] > rangeB[1];
+	const hasMoreCalls = isMoreInA ? total.a[0] > total.b[1] : total.b[0] > total.a[1];
 	const [tree, other, limit] = isMoreInA ? [treeA, treeB, rangeB[1]] : [treeB, treeA, rangeA[1]];
 	// The first call that the other mode doesn't have.
 	const node = findCall(tree, pair, limit);
@@ -401,9 +422,11 @@ function differenceForPair(pair: PairDifference, treeA: CausalTree, treeB: Causa
 			: endOf(other, otherAfter)
 		: (position / tree.lastEvent[0]!) * other.lastEvent[0]!;
 	const loop = loopAround(tree, node);
-	const place = isMoreInA
-		? { parentA: parent, parentB: otherParent, afterA: after, afterB: otherAfter }
-		: { parentA: otherParent, parentB: parent, afterA: otherAfter, afterB: after };
+	const signature = `pair:${siteOfNode(tree, parent, node)}`;
+	const [parentA, parentB] = isMoreInA ? [parent, otherParent] : [otherParent, parent];
+	const missingAwait = hasMoreCalls ? undefined : findMissingAwait(treeA, treeB, parentA, parentB, tree.label[node]!);
+	if (missingAwait) return { ...missingAwait, isCounted: true, sites: [], signature };
+	const [afterA, afterB] = isMoreInA ? [after, otherAfter] : [otherAfter, after];
 	const [positionA, positionB] = isMoreInA ? [position, otherPosition] : [otherPosition, position];
 	const isCaught = tree.type[node] === NodeType.Caught;
 	const shown = isCaught ? parent : node;
@@ -412,14 +435,67 @@ function differenceForPair(pair: PairDifference, treeA: CausalTree, treeB: Causa
 		a: isMoreInA ? shown : -1,
 		b: isMoreInA ? -1 : shown,
 		...(isCaught && { caught: node }),
-		...place,
+		parentA,
+		parentB,
+		afterA,
+		afterB,
 		positionA,
 		positionB,
 		loop,
 		isCounted: true,
 		sites: [],
-		signature: `pair:${siteOfNode(tree, parent, node)}`,
+		signature,
 	};
+}
+
+/**
+ * The iterations of a loop count as one if the function waits between them. So if it doesn't wait anymore, it seems to
+ * make more calls than before, although their number is the same.
+ */
+function findMissingAwait(
+	treeA: CausalTree,
+	treeB: CausalTree,
+	parentA: number,
+	parentB: number,
+	label: number,
+): Difference | undefined {
+	const a = findRepeatedCalls(treeA, parentA, label);
+	const b = findRepeatedCalls(treeB, parentB, label);
+	if (!a || !b || a.waits === b.waits) return undefined;
+	return {
+		operation: 'await',
+		a: a.next,
+		b: b.next,
+		parentA,
+		parentB,
+		afterA: a.first,
+		afterB: b.first,
+		positionA: endOf(treeA, a.first),
+		positionB: endOf(treeB, b.first),
+		loop: outermost(loopAround(treeA, a.next), loopAround(treeB, b.next)),
+		waitsIn: a.waits ? 'a' : 'b',
+	};
+}
+
+/**
+ * Finds out whether a function waits before it calls another one again, or makes all these calls in one stretch. Returns
+ * `undefined` if it's neither of them.
+ */
+function findRepeatedCalls(
+	tree: CausalTree,
+	parent: number,
+	label: number,
+): { first: number; next: number; waits: boolean } | undefined {
+	const children = childrenOf(tree, parent);
+	const calls = children.filter((child) => tree.type[child] === NodeType.Call && tree.label[child] === label);
+	const [first, second] = calls;
+	if (first === undefined) return undefined;
+	const folded = calls.find((call) => isFolded(tree, call));
+	if (folded !== undefined) return { first, next: folded, waits: true };
+	const next = tree.repeat[first]! > 1 ? first : second;
+	const between = children.slice(children.indexOf(first) + 1, children.indexOf(calls.at(-1)!) + 1);
+	if (next === undefined || between.some((child) => tree.isAfterAwait[child] === 1)) return undefined;
+	return { first, next, waits: false };
 }
 
 /** Finds a run of the same function as `node`, at the same place if there is one. */

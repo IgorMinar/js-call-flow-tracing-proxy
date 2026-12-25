@@ -140,7 +140,7 @@ function describeDifference(a: ComparedMode, b: ComparedMode, difference: Placed
 	};
 	const last = lastCommon === -1 ? undefined : describer.functionOf(lastCommon);
 	if (last) description.after = last;
-	if (operation === 'await') description.waitsIn = tree.isAfterAwait[node] === 1 ? 'a' : 'b';
+	if (difference.waitsIn) description.waitsIn = difference.waitsIn;
 	// For `not-fired`, the registration whose callback didn't run has no function.
 	const fnA = nodeA === -1 ? undefined : a.describer.functionOf(nodeA);
 	const fnB = nodeB === -1 ? undefined : b.describer.functionOf(nodeB);
