@@ -60,7 +60,7 @@ export function createScriptElements(
 
 	const originalOf = (text: string): string => log.quietly(() => strip(text));
 	const kindOf = (script: Element): 'script' | 'module' | undefined =>
-		log.quietly(() => scriptKindOf(dom.getAttribute(script, 'type'), dom.getAttribute(script, 'language')));
+		log.quietly(() => scriptKindOf((name) => dom.getAttribute(script, name)));
 
 	function change(element: Element, name: string, value: string | null, steps: Undo[]): void {
 		const original = dom.getAttribute(element, name);

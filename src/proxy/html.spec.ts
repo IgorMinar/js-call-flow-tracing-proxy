@@ -228,6 +228,14 @@ describe('inline scripts', () => {
 		]);
 	});
 
+	test('stay as they are when the browser never runs them', async () => {
+		const page =
+			'<script nomodule>a()</script><script for="b" event="onclick">b()</script><script nomodule src="c.js" integrity="x"></script>';
+		const { html, scripts } = await rewrite(page, { type: 'fragment' });
+		expect(html).toBe(page);
+		expect(scripts).toEqual([]);
+	});
+
 	test('of Web Fragments are inert, and keep their real type in another attribute', async () => {
 		const { scripts, html } = await rewrite(
 			`<script type="inert">a()</script><script type="inert" data-script-type="module">b()</script>` +

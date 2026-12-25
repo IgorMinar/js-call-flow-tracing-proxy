@@ -25,6 +25,11 @@ describe('instrumentMarkup', () => {
 			"<script type='text/javascript' data-x='>'>a()</script>x",
 			"<script type='text/javascript' data-x='>'>[script:a()]</script>x",
 		],
+		[
+			'<script nomodule type=module>a()</script><script for=window event=" onLoad() ">b()</script>',
+			'<script nomodule type=module>[module:a()]</script><script for=window event=" onLoad() ">[script:b()]</script>',
+		],
+		['<script data-x=" src=a nomodule">a()</script>', '<script data-x=" src=a nomodule">[script:a()]</script>'],
 		['<p>1<script>a</script><script>b</script>', '<p>1<script>[script:a]</script><script>[script:b]</script>'],
 		['<p title=">" class=a">1<script>a</script>', '<p title=">" class=a">1<script>[script:a]</script>'],
 		[
@@ -50,7 +55,11 @@ describe('instrumentMarkup', () => {
 	it.each([
 		'<script src="a.js"></script>',
 		'<script src=a.js>ignored()</script>',
+		'<script src>ignored()</script>',
 		'<script type="importmap">{}</script>',
+		'<script nomodule>a()</script>',
+		"<script NoModule='' >a()</script>",
+		'<script for="a" event="onclick">a()</script>',
 		'<script type="text/template"><p>1</p></script>',
 		'<script> </script>',
 		'<scripts>a()</scripts>',
@@ -73,8 +82,11 @@ describe('instrumentMarkup', () => {
 });
 
 describe('scriptKindOf', () => {
+	const kindOf = (attributes: Record<string, string>): unknown => scriptKindOf((name) => attributes[name]);
+
 	it('knows what browsers run', () => {
-		const kindsOf = (...types: (string | null)[]): unknown[] => types.map((type) => scriptKindOf(type, null));
+		const kindsOf = (...types: (string | null)[]): unknown[] =>
+			types.map((type) => scriptKindOf((name) => (name === 'type' ? type : null)));
 		expect(kindsOf(null, '', ' text/JavaScript\n', 'application/x-ecmascript')).toEqual(
 			Array.from({ length: 4 }, () => 'script'),
 		);
@@ -85,11 +97,21 @@ describe('scriptKindOf', () => {
 	});
 
 	it('only looks at the language without a type', () => {
-		expect(scriptKindOf(null, 'JavaScript')).toBe('script');
-		expect(scriptKindOf(null, '')).toBe('script');
-		expect(scriptKindOf('', 'vbscript')).toBe('script');
-		expect(scriptKindOf(null, 'vbscript')).toBeUndefined();
-		expect(scriptKindOf(null, ' ')).toBeUndefined();
+		expect(kindOf({ language: 'JavaScript' })).toBe('script');
+		expect(kindOf({ language: '' })).toBe('script');
+		expect(kindOf({ type: '', language: 'vbscript' })).toBe('script');
+		expect(kindOf({ language: 'vbscript' })).toBeUndefined();
+		expect(kindOf({ language: ' ' })).toBeUndefined();
+	});
+
+	it('knows which classic scripts browsers skip', () => {
+		expect(kindOf({ nomodule: '' })).toBeUndefined();
+		expect(kindOf({ nomodule: '', type: 'module' })).toBe('module');
+		expect(kindOf({ for: 'button', event: 'onclick' })).toBeUndefined();
+		expect(kindOf({ for: 'window', event: 'onclick' })).toBeUndefined();
+		expect(kindOf({ for: '', event: '' })).toBeUndefined();
+		expect(kindOf({ for: 'button' })).toBe('script');
+		expect(kindOf({ for: ' Window', event: 'onLoad() ' })).toBe('script');
 	});
 });
 

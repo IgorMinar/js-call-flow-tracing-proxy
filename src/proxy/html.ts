@@ -661,10 +661,10 @@ class HtmlRewriter {
 
 /** The kind of script in a `<script>` element, or undefined when the browser doesn't run it. */
 function scriptElementKind(attributes: Attributes): PendingScript['kind'] | undefined {
-	const isInert = attributes.type === 'inert';
 	// The Web Fragments gateway makes the scripts of a fragment inert, and runs them later in the fragment's own realm.
-	const type = isInert ? attributes['data-script-type'] : attributes.type;
-	return /^importmap$/i.test(type ?? '') ? 'importmap' : scriptKindOf(type, attributes.language);
+	const typeAttribute = attributes.type === 'inert' ? 'data-script-type' : 'type';
+	if (/^importmap$/i.test(attributes[typeAttribute] ?? '')) return 'importmap';
+	return scriptKindOf((name) => attributes[name === 'type' ? typeAttribute : name]);
 }
 
 /** Where an attribute is in the raw tag. */

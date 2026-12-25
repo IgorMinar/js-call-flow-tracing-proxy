@@ -12,18 +12,7 @@ const TEXT_ELEMENTS = new RegExp(
 );
 const TEMPLATE = /^<(\/?)template(?=[\s/>])/i;
 const ATTRIBUTE_WITH_VALUE = /([^\s"'>/=]+)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/g;
-
-/** Finds an attribute in the text of a tag. The value is in one of the groups. */
-function attribute(name: string): RegExp {
-	return new RegExp(`(?:^|[\\s"'/])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i');
-}
-function valueOf(pattern: RegExp, attributes: string): string | undefined {
-	const match = pattern.exec(attributes);
-	return match?.[1] ?? match?.[2] ?? match?.[3];
-}
-const TYPE = attribute('type');
-const LANGUAGE = attribute('language');
-const SOURCE = attribute('(?:src|(?:xlink:)?href)');
+const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 
 /** Something that looks like `onclick="..."`. It can also be text, so this only says where it's worth to look closer. */
 const HANDLER = /[\s"'/]on[a-z]+\s*=/i;
@@ -31,20 +20,24 @@ const HANDLER = /[\s"'/]on[a-z]+\s*=/i;
 const CLASSIC_SCRIPT_TYPE =
 	/^[\t\n\f\r ]*(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))[\t\n\f\r ]*$/i;
 const MODULE_TYPE = /^[\t\n\f\r ]*module[\t\n\f\r ]*$/i;
+/** Of `<script for="window" event="onload">`, from Internet Explorer. Browsers skip a script for any other event. */
+const LOAD_EVENT = /^[\t\n\f\r ]*window[\t\n\f\r ]*\|[\t\n\f\r ]*onload(?:\(\))?[\t\n\f\r ]*$/i;
 
 /**
  * The kind of script in a `<script>` element, or undefined when the browser doesn't run it.
  *
- * @param type The attribute. One that only has white space isn't the same as an empty one.
- * @param language An old attribute that only counts without a type.
+ * @param attribute Returns the value of an attribute. Nullish and an empty string aren't the same.
  */
-export function scriptKindOf(
-	type: string | null | undefined,
-	language: string | null | undefined,
-): 'script' | 'module' | undefined {
-	const value = type ?? (language ? `text/${language}` : '');
-	if (value === '' || CLASSIC_SCRIPT_TYPE.test(value)) return 'script';
-	return MODULE_TYPE.test(value) ? 'module' : undefined;
+export function scriptKindOf(attribute: (name: string) => string | null | undefined): 'script' | 'module' | undefined {
+	const language = attribute('language');
+	const type = attribute('type') ?? (language ? `text/${language}` : '');
+	if (MODULE_TYPE.test(type)) return 'module';
+	if (type !== '' && !CLASSIC_SCRIPT_TYPE.test(type)) return undefined;
+	const target = attribute('for');
+	const event = attribute('event');
+	const isForOtherEvent =
+		typeof target === 'string' && typeof event === 'string' && !LOAD_EVENT.test(`${target}|${event}`);
+	return isForOtherEvent || typeof attribute('nomodule') === 'string' ? undefined : 'script';
 }
 
 export function mayHaveHandlers(html: string): boolean {
@@ -137,8 +130,9 @@ export function instrumentMarkup(html: string, { instrument, changeFrame }: Mark
 			}
 			// A script in a template only runs once the application copies it to a document. Then the runtime sees it.
 			if (!instrument || templates > 0) return all;
-			const kind = scriptKindOf(valueOf(TYPE, attributes), valueOf(LANGUAGE, attributes));
-			if (!kind || SOURCE.test(attributes)) return all;
+			const parsed = readAttributes(attributes);
+			const kind = scriptKindOf((name) => parsed.get(name));
+			if (!kind || parsed.has('src')) return all;
 			if (end === '') isCut = true;
 			if (end === '' || code.trim() === '') return all;
 			// The added code never ends the element, because it's the same as in any other script.
@@ -146,6 +140,17 @@ export function instrumentMarkup(html: string, { instrument, changeFrame }: Mark
 		},
 	);
 	return { html: instrumented, isCut };
+}
+
+function readAttributes(text: string): Map<string, string> {
+	const attributes = new Map<string, string>();
+	text.replace(ATTRIBUTE, (all, name: string, doubleQuoted?: string, singleQuoted?: string, unquoted?: string) => {
+		const key = name.toLowerCase();
+		// Browsers ignore the others with the same name.
+		if (!attributes.has(key)) attributes.set(key, doubleQuoted ?? singleQuoted ?? unquoted ?? '');
+		return all;
+	});
+	return attributes;
 }
 
 function changeFrameAttributes(attributes: string, change: MarkupChanges['changeFrame']): string {
