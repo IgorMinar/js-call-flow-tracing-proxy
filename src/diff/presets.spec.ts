@@ -259,6 +259,13 @@ describe('webFragments', () => {
 		expect(visible.slice(1)).toEqual([own, other, last]);
 	});
 
+	it.each([
+		'()=>{window.customElements.define("web-fragment",A),window.customElements.define("web-fragment-host",B),start()}',
+		'function(t){const n=new Map;n.get(t),globalThis.n=[t.isOpen,t.placeholder??t.getRootNode().host]}',
+	])('does not hide a function of the application next to the runtime: %s', (own) => {
+		expect(applyPreset(`${RUNTIME}\nconst own = ${own};`).visible.slice(1)).toEqual([own]);
+	});
+
 	it('hides all of a script that has nothing else', () => {
 		expect(applyPreset(RUNTIME).visible).toEqual([]);
 	});

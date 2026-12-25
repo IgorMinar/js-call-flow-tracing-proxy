@@ -91,9 +91,10 @@ const MAX_GAP = 16_000;
 const HELPERS = [
 	/console\.assert\(/,
 	/\bexports:\s*\{\s*\}/,
-	/\.define\(\s*["'`]web-fragment(?:-host)?["'`]/,
+	// All of `initializeWebFragments()`. Minifiers can also move it into a function of the application, which has more.
+	/^(?:function\b[^(]*\(\s*\)|\(\s*\)\s*=>)\s*\{?(?:\s*(?:window\.)?customElements\.define\(\s*["'`]web-fragment(?:-host)?["'`][^()]*\)[\s;,]*)+\}?$/,
 	// `placeholderInParent()` and `syncRootOf()`, for iframes in a fragment.
-	/\.get\([\w$]+\)[^;]*\.placeholder\b|\.getRootNode\.call\(/,
+	/\.get\([\w$]+\)[^;,{}]*\.placeholder\b|\.getRootNode\.call\(/,
 	// All of `isBoundFragment()`, as a function or an arrow function. Applications also check whether an element has a `src`.
 	/^(?:function\b[^(]*)?\(?\s*(?<element>[\w$]+)\s*\)?\s*(?:=>)?\s*(?:\{\s*return\b)?\s*!\s*\k<element>\.getAttribute\(\s*["'`]src["'`]\s*\)[;\s]*\}?$/,
 ];
