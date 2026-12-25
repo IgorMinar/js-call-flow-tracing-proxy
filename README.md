@@ -27,28 +27,52 @@ summary: A and B diverge in `Widget#start`: only A calls `Widget#finish`.
 
 It needs no changes to the application. A proxy instruments the JavaScript on its way to the browser, so it also works on production code that is delivered over HTTPS and protected with a Content Security Policy. It works in Chromium, Firefox and WebKit.
 
+## Install
+
 > [!NOTE]
-> The first version isn't on npm yet, and its name and commands can still change. Until then, run it from a checkout: `pnpm dev compare <urlA> <urlB>`.
+> The first version isn't on npm yet, and its name and commands can still change.
+
+Until then, build the package yourself. You need pnpm 12, and a current Node.js 22, 24 or 26:
+
+```sh
+git clone https://github.com/IgorMinar/js-call-flow-tracing-proxy.git
+cd js-call-flow-tracing-proxy
+pnpm install
+pnpm pack        # creates js-call-flow-tracing-proxy-0.0.0.tgz
+```
+
+Install it in the project of your application, and run it there:
+
+```sh
+npm install --save-dev ../js-call-flow-tracing-proxy/js-call-flow-tracing-proxy-0.0.0.tgz
+npx js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000
+```
+
+- With pnpm, use `pnpm add --save-dev` and `pnpm exec`. In the root of a workspace, `pnpm add` also needs `--workspace-root`.
+- If the browser is missing, the error message has the command that installs it. With `--browser chrome`, it uses the Google Chrome that you already have.
+- After a change of the tool, run `pnpm pack` and the install command again.
+
+The other examples leave out `npx`.
 
 ## Compare two versions
 
 `compare` records both versions five times, and takes turns. The recordings of the same version show what changes from run to run, such as the order of two responses. That is noise, so the report leaves it out.
 
-By default, a recording ends when the application is quiet. To use the application first, write a scenario. It gets a [Playwright page](https://playwright.dev/docs/api/class-page):
+By default, a recording ends when the application is quiet. To use the application first, write a scenario, in JavaScript (`.mjs`) or TypeScript (`.mts`). It gets a [Playwright page](https://playwright.dev/docs/api/class-page):
 
 ```js
-// checkout.js
+// checkout.mjs
 export default async (page) => {
 	await page.getByRole('button', { name: 'Add to cart' }).click();
 };
 ```
 
 ```sh
-js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --scenario checkout.js --html report.html
+js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --scenario checkout.mjs --html report.html
 ```
 
 - `--html <file>` writes a report that works offline, and `--json` prints everything for other tools.
-- `--transparent <pattern>` hides code, such as a library that only one version has. What it calls counts as called by its caller. The pattern is a part of the URL, or of the path in a source map: `--transparent node_modules/react`. For [Web Fragments](https://web-fragments.dev), use `--preset web-fragments`.
+- `--transparent <pattern>` hides code, such as a library that only one version has. What it calls counts as called by its caller. The pattern is a part of the URL, or of the path in a source map: `--transparent node_modules/react`. If only one version loads a script, the report suggests a pattern for it, unless it would also hide code of the other version. For [Web Fragments](https://web-fragments.dev), use `--preset web-fragments`.
 - `--browser firefox`, `webkit` or `chrome` records another browser. `chrome` is the installed Google Chrome, always with a temporary profile.
 
 The exit code tells scripts and AI agents what happened:
@@ -65,7 +89,7 @@ The exit code tells scripts and AI agents what happened:
 
 ## Read the report
 
-The first finding is the place to start. Findings in your own code come before those in libraries, and the ones that follow from another finding say so.
+The first finding is the place to start. Findings in your own code come before those in libraries, and the ones that follow from another finding say so. If the application has source maps, the report shows names and positions in your source files.
 
 These make two versions diverge, if they show up in every recording:
 
@@ -124,12 +148,12 @@ if (report.verdict !== 'equivalent') console.log(formatText(report, { recordings
 
 ## What to know before you use it
 
-- **A recording contains the application's source code**, word for word, and the URLs that it loaded. That includes personal data and tokens in inline scripts, in JSONP responses, in code that runs with `eval()`, in the query of a URL and in the messages of errors, also those that the application catches. Reports show parts of it. So only you can read the files, and Git ignores them. Don't share recordings of an application that you don't own, or that has private code or data. Argument and return values aren't recorded, unless you ask for hashes of return values with `--values`.
+- **A recording contains the application's source code**, word for word, and the URLs that it loaded. That includes personal data and tokens in inline scripts, in JSONP responses, in code that runs with `eval()`, in the query of a URL and in the messages of errors, also those that the application catches. Reports show parts of it. So only you can read the files, and Git ignores the folder `recordings`. Don't share recordings of an application that you don't own, or that has private code or data. Argument and return values aren't recorded, unless you ask for hashes of return values with `--values`.
 - **It never installs a certificate.** To read HTTPS, the proxy creates a certificate authority in memory for each run, and only a browser that was started for this run accepts it.
 - **The proxy only listens on your computer.** `compare` and `record` protect it with a random password. While the `proxy` command runs, every program and every user of your computer can use it, and can add something to the recording.
 - **Compare versions that were built in the same way.** Another bundler, another minifier, or a development build next to a production build changes the functions themselves, so the report is full of differences that don't matter. Code that a bundler adds is hidden, and new file names and moved code are fine.
 - **The application runs slower**, and time stands still while a function runs, so that recordings repeat. If the application waits in a loop until some time has passed, use `--real-clock`.
-- **Code that can't be instrumented runs unchanged**, and the report says so. That's the case for `with` statements, worklets, XHTML, `javascript:` links, inline scripts inside `<svg>`, static imports of `data:` and `blob:` URLs, and code that a service worker creates. Two rare gaps have no warning: a script that sets `location` to a `javascript:` URL, and an event handler attribute that a custom element uses while the application moves it in from another document.
+- **Code that can't be instrumented runs unchanged**, and the report has a warning. Examples are `with` statements, worklets, XHTML, `javascript:` links, inline scripts inside `<svg>`, static imports of `data:` and `blob:` URLs, and code that a service worker creates. Browsers have many ways to run code, so rare ones can also be missing without a warning: for example, a script that sets `location` to a `javascript:` URL, and an event handler attribute that a custom element uses while the application moves it in from another document.
 
 ## Development
 

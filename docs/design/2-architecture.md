@@ -80,7 +80,7 @@ Function ids are numbers. The recorder gives each script a block of ids, startin
 
 ## Recordings
 
-- Only the user who created a recording can read it, and Git ignores the folder.
+- Only the user who created a recording can read it, and Git ignores the default folder, `recordings`.
 - A scenario that fails doesn't delete anything: the recording is kept, says what went wrong, and `record` returns the exit code 2.
 - The recorder loads source maps directly from the servers. The source map of a public website can't be at a local address, not even after a redirect. Otherwise, a website could make this tool read something from the local network.
 - Recordings can come from someone else, so `src/trace/validation.ts` checks every file, and reports escape control characters.

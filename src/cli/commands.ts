@@ -34,7 +34,7 @@ const compareCommand: Command = {
 	],
 	examples: [
 		'compare http://localhost:3000 http://localhost:4000',
-		'compare http://localhost:3000 http://localhost:4000 --scenario checkout.js --html report.html',
+		'compare http://localhost:3000 http://localhost:4000 --scenario checkout.mjs --html report.html',
 	],
 	async run(args, terminal) {
 		const [a = '', b = ''] = args.positionals;
