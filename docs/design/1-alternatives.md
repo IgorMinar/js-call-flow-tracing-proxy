@@ -138,4 +138,5 @@ Development only: TypeScript, Vitest, tsdown, cspell and changesets, as in Web F
 - A custom element that observes an attribute such as `onclick` gets two more calls of `attributeChangedCallback()`, with instrumented code as one of the values.
 - A mutation observer also gets what happens in an element that was removed earlier in the same task. It misses that if the application adds a script or an event handler attribute in between, because the runtime then changes for a moment what the observer watches.
 - The virtual clock doesn't change performance entries, such as those of `performance.mark()`, and the time of animations. They show the real time, so they can be ahead of `performance.now()`.
+- Two iframes of the same origin inside a page of another origin are recorded like separate windows, because the runtime finds the others through the windows around them. A call from one to the other has no caller in the recording, and their virtual clocks can differ by up to 50 ms.
 - We haven't tested a production site that uses Web Fragments, Safari itself, or a regular Firefox release yet.
