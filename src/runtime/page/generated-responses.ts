@@ -9,7 +9,7 @@ const CODE_DESTINATIONS = /^(?:document|iframe|frame|script|worker|sharedworker)
  * Warns when a service worker answers a request for code with a response that it created itself, for example with a page
  * for people who are offline. The proxy only sees what comes from the network.
  */
-export function installGeneratedResponses({ originals, connection }: Agent, { global }: Realm): void {
+export function installGeneratedResponses({ originals, connection, log }: Agent, { global }: Realm): void {
 	const requestOf = getterOf(global.FetchEvent?.prototype, 'request');
 	if (!requestOf) return;
 	const destinationOf = getterOf(global.Request.prototype, 'destination')!;
@@ -21,7 +21,7 @@ export function installGeneratedResponses({ originals, connection }: Agent, { gl
 	function check(event: unknown, response: unknown): void {
 		try {
 			const request = requestOf!(event);
-			if (!CODE_DESTINATIONS.test(destinationOf(request))) return;
+			if (!log.quietly(() => CODE_DESTINATIONS.test(destinationOf(request)))) return;
 			// Responses from the network and from a cache have a URL, or another type.
 			if (typeOf(response) !== 'default' || responseUrlOf(response) !== '') return;
 			const message = `The service worker created ${requestUrlOf(request)} itself. If that isn't a copy of something that it loaded, its code isn't recorded.`;

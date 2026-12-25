@@ -68,12 +68,15 @@ export function createScriptElements(
 
 	function prepareLink(link: Element, steps: Undo[]): void {
 		const rel = dom.getAttribute(link, 'rel') ?? '';
-		const loadsScript = /\bpreload\b/i.test(rel) && /^script$/i.test(dom.getAttribute(link, 'as') ?? '');
-		if (loadsScript || /\bmodulepreload\b/i.test(rel)) hideIntegrity(link, dom.urlOf(link), steps);
+		const as = dom.getAttribute(link, 'as') ?? '';
+		const loadsScript = log.quietly(
+			() => /\bmodulepreload\b/i.test(rel) || (/\bpreload\b/i.test(rel) && /^script$/i.test(as)),
+		);
+		if (loadsScript) hideIntegrity(link, dom.urlOf(link), steps);
 	}
 
 	function prepareScript(script: Element, steps: Undo[]): void {
-		const kind = scriptKindOf(dom.getAttribute(script, 'type'));
+		const kind = log.quietly(() => scriptKindOf(dom.getAttribute(script, 'type')));
 		if (!kind || weakMapGet(startedScripts, script)) return;
 		for (let i = 0; i < URL_ATTRIBUTES.length; i++) {
 			const name = URL_ATTRIBUTES[i]!;
@@ -156,7 +159,7 @@ export function createScriptElements(
 		},
 		prepareUrl(script, url) {
 			const steps: Undo[] = [];
-			const kind = scriptKindOf(dom.getAttribute(script, 'type'));
+			const kind = log.quietly(() => scriptKindOf(dom.getAttribute(script, 'type')));
 			if (!kind || weakMapGet(startedScripts, script)) return { url, undo: undoAll(steps) };
 			weakMapSet(startedScripts, script, true);
 			if (isCodeUrl(url)) return { url: instrumentUrl(url, kind), undo: undoAll(steps) };

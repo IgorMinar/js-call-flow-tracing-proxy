@@ -94,6 +94,30 @@ describeInBrowsers('recording', (open) => {
 		);
 	});
 
+	it('does not record built-in functions that the application replaced, when only the runtime calls them', async () => {
+		const { finish } = await open({
+			files: pageWith(
+				`
+					for (const name of ['test', 'exec']) {
+						const native = RegExp.prototype[name];
+						RegExp.prototype[name] = function wrapper(...args) { return Reflect.apply(native, this, args); };
+					}
+					const add = (name, properties) =>
+						document.body.append(Object.assign(document.createElement(name), properties));
+					add('script', { type: 'text/javascript', textContent: '1' });
+					add('link', { rel: 'preload', as: 'script', href: '/x.js', integrity: 'sha256-x' });
+					add('iframe', { src: 'about:blank#' });
+					add('iframe', { srcdoc: '<b onclick="1"></b>' });
+					document.body.innerHTML += '<b onclick="1"></b>';
+					document.querySelector('a').click();
+					${DONE}
+				`,
+				'<a href="#x">x</a>',
+			),
+		});
+		expect((await finish()).draw()).not.toContain('wrapper');
+	});
+
 	it('connects callbacks with the calls that registered them', async () => {
 		const { finish } = await open({
 			files: pageWith(`

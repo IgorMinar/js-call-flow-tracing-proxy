@@ -1,6 +1,6 @@
 import type { Agent, Realm } from './agent.ts';
 import { isCodeUrl, type CodeUrls } from './code-urls.ts';
-import { serialize, type Connection } from './connection.ts';
+import { serialize } from './connection.ts';
 import { instrumentMarkup, mayHaveHandlers, prependScript } from './markup.ts';
 import { includes, slice, weakMapGet, weakMapSet } from './intrinsics.ts';
 
@@ -22,8 +22,8 @@ export interface FrameElements {
 const EMPTY_CODE = /^\s*javascript:\s*(?:void\s*\(?\s*0\s*\)?)?\s*;?\s*$/i;
 
 /** The browser runs the code of such a URL itself, without anything in between that could instrument it. */
-export function warnAboutJavaScriptUrl(connection: Connection, url: string): void {
-	if (!/^\s*javascript:/i.test(url) || EMPTY_CODE.test(url)) return;
+export function warnAboutJavaScriptUrl({ log, connection }: Agent, url: string): void {
+	if (!log.quietly(() => /^\s*javascript:/i.test(url) && !EMPTY_CODE.test(url))) return;
 	connection.sendMessage({
 		type: 'warning',
 		message: `The code in a javascript: URL isn't recorded: ${slice(url, 0, 100)}`,
@@ -36,7 +36,7 @@ interface ChangedValue {
 }
 
 export function createFrameElements(agent: Agent, { nonce }: Realm, codeUrls: CodeUrls): FrameElements {
-	const { dynamicCode, connection, log } = agent;
+	const { dynamicCode, log } = agent;
 	const changed = new WeakMap<object, ChangedValue>();
 
 	function instrumentDocument(html: string): string {
@@ -51,7 +51,7 @@ export function createFrameElements(agent: Agent, { nonce }: Realm, codeUrls: Co
 
 	function instrument(name: string, value: string): string {
 		if (name === 'srcdoc') return instrumentDocument(value);
-		warnAboutJavaScriptUrl(connection, value);
+		warnAboutJavaScriptUrl(agent, value);
 		const content = isCodeUrl(value) ? codeUrls.read(value) : undefined;
 		if (!content || !includes(content.type, 'html')) return value;
 		return codeUrls.create(value, instrumentDocument(content.text), content.type);

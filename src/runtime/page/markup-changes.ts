@@ -266,7 +266,7 @@ export function installMarkupChanges(
 			for (let i = 0; i < path.length; i++) {
 				const node = path[i];
 				if (!(node instanceof Element) || !dom.getAttribute(node, 'href')) continue;
-				return warnAboutJavaScriptUrl(agent.connection, dom.getAttribute(node, 'href')!);
+				return warnAboutJavaScriptUrl(agent, dom.getAttribute(node, 'href')!);
 			}
 		};
 		addListener(global, 'click', onClick, { capture: true, passive: true });
