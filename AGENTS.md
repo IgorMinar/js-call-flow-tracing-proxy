@@ -25,6 +25,7 @@ pnpm test:browser          # vitest, src/**/*.browser.spec.ts in Chromium, Firef
 pnpm test:e2e              # vitest, test/e2e, with the built command line in the three browsers
 pnpm test:262              # the language tests of ECMAScript, with and without instrumentation
 pnpm dev <command>         # runs the command line from the source
+pnpm pack                  # builds the package, to install it in another project
 ```
 
 The browser tests need the browsers of Playwright once: `pnpm exec playwright-core install`. To run them in one browser, add `-t 'in firefox'`: the title of every test that needs a browser says which one. `test:262` downloads the tests on the first run; `--shard=1/8` runs a part of them.

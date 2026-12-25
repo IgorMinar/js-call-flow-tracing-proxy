@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type UserConfig } from 'tsdown';
 import { bundleRuntime } from './src/runtime/bundle.ts';
@@ -23,8 +24,13 @@ const config: UserConfig = defineConfig({
 			name: 'prebuilt-runtime',
 			async load(id) {
 				if (id !== RUNTIME_BUNDLER) return null;
-				const code = `export const bundleRuntime = async () => ${JSON.stringify(await bundleRuntime())};`;
-				return { code, moduleType: 'js' };
+				// The runtime contains this parser, and whoever gets a copy has to get its license, too.
+				const license = readFileSync(new URL('./node_modules/meriyah/LICENSE.md', import.meta.url), 'utf8');
+				const runtime = JSON.stringify(await bundleRuntime());
+				return {
+					code: `/*! The runtime contains meriyah.\n\n${license}*/\nexport const bundleRuntime = async () => ${runtime};`,
+					moduleType: 'js',
+				};
 			},
 		},
 	],
