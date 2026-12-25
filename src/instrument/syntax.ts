@@ -167,9 +167,12 @@ export function boundNames(pattern: Node | null, names: string[] = []): string[]
 	return names;
 }
 
-/** The offset of the first character at or after `offset` that isn't white space or part of a comment. */
+/**
+ * The offset of the first character at or after `offset` that isn't white space or part of a comment. It has to be a place
+ * where no expression can continue, so that `<!--` and `-->` are comments.
+ */
 export function skipTrivia(source: string, offset: number): number {
-	const trivia = /(?:\s|\/\*[^]*?\*\/|\/\/.*)*/y;
+	const trivia = /(?:\s|\/\*[^]*?\*\/|(?:\/\/|<!--|-->).*)*/y;
 	trivia.lastIndex = offset;
 	trivia.test(source);
 	return trivia.lastIndex;

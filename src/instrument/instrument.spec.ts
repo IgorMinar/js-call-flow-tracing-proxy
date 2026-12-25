@@ -447,6 +447,9 @@ describe('instrument', () => {
 			expect(instrumentSource('"use strict"\n--> comment\nf()').code).toBe(
 				'"use strict";__ftS(0);\n--> comment\nf();/*__ft*/__ftZ(0);',
 			);
+			expect(instrumentSource('class A { static <!-- {\n--> {\n{ f() } }').code).toContain(
+				'static <!-- {\n--> {\n{const __ft=__ftE(1);try{ f() }finally{__ftX(__ft)}}',
+			);
 		});
 
 		it('keeps the number of lines, unless the last one has a comment', () => {
