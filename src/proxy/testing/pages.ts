@@ -498,7 +498,6 @@ export function createReversePage(): TestPage {
 		path: '/start',
 		expected: [
 			'secure: true',
-			'cookies: insecure=1; plain=1',
 			'hello.js',
 			'worker: ok',
 			'web socket: echo:hello',
@@ -510,7 +509,7 @@ export function createReversePage(): TestPage {
 			'/start': (request, response) => {
 				response.writeHead(302, {
 					location: `http://${request.headers.host}/page`,
-					'set-cookie': ['plain=1; Path=/', 'insecure=1; Domain=localhost; SameSite=Lax'],
+					'set-cookie': ['plain=1; Path=/', 'domain=1; Domain=app.test; Secure; SameSite=Lax'],
 				});
 				response.end();
 			},

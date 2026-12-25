@@ -149,10 +149,17 @@ describe.each(Object.keys(ENGINES) as EngineName[])('in %s', (engine) => {
 		const reverseProxy = await startProxy({ ...reverseTools, target });
 		const context = await browser.browser.newContext();
 		try {
-			for (const server of [target, `http://localhost:${reverseProxy.port}`]) {
+			const visits = [
+				// Browsers refuse the cookie for app.test, because the application isn't at its own address.
+				[target, 'plain=1'],
+				[`http://localhost:${reverseProxy.port}`, 'domain=1; plain=1'],
+			] as const;
+			for (const [server, cookies] of visits) {
 				const page = await context.newPage();
 				await page.goto(server + testPage.path);
-				await expect.poll(() => reportsOf(page), { timeout: TIMEOUT }).toEqual(testPage.expected.toSorted());
+				await expect
+					.poll(() => reportsOf(page), { timeout: TIMEOUT })
+					.toEqual([...testPage.expected, `cookies: ${cookies}`].toSorted());
 				await page.close();
 				await context.clearCookies();
 			}
