@@ -69,10 +69,10 @@ export function difference(finding: Finding): Phrase {
 	switch (kind) {
 		case 'missing':
 			if (a && isRepeat(finding)) return phrase`A ${verb(a)} ${a} more often than B`;
-			return a ? phrase`only A ${verb(a)} ${a}` : ["A does something that B doesn't"];
+			return a ? phrase`${inSomeRuns(finding)}only A ${verb(a)} ${a}` : ["A does something that B doesn't"];
 		case 'extra':
 			if (b && isRepeat(finding)) return phrase`B ${verb(b)} ${b} more often than A`;
-			return b ? phrase`only B ${verb(b)} ${b}` : ["B does something that A doesn't"];
+			return b ? phrase`${inSomeRuns(finding)}only B ${verb(b)} ${b}` : ["B does something that A doesn't"];
 		case 'replaced': {
 			if (!a || !b) return ['A and B continue in different ways'];
 			const { a: actionA, b: actionB } = actions(finding, a, b);
@@ -111,6 +111,12 @@ export function difference(finding: Finding): Phrase {
 /** Whether both versions make the call, but one of them once more in a row, for example in a loop. */
 function isRepeat({ kind, after, a, b }: Finding): boolean {
 	return (kind === 'missing' || kind === 'extra') && isSameFunction(after, a ?? b);
+}
+
+/** Both versions make the call when the same code runs another time, for example in the next iteration of a loop. */
+function inSomeRuns({ kind, counts }: Finding): string {
+	const others = kind === 'missing' ? counts?.b : counts?.a;
+	return others && others[1] > 0 ? 'in some runs, ' : '';
 }
 
 /** What both versions do with the functions of a `replaced` finding. */
@@ -180,9 +186,10 @@ export function describeRepeat({ in: place, fn, a, b }: RepeatDifference): Phras
 export function sides(finding: Finding): { a: Phrase; b: Phrase } {
 	const { kind, a, b, counts } = finding;
 	const again = isRepeat(finding) ? ' again' : '';
+	const sometimes = !again && inSomeRuns(finding) ? ' in some runs' : '';
 	const calls = (fn: FunctionRef | undefined, other: FunctionRef | undefined): Phrase => {
 		if (fn) return phrase`${verb(fn)} ${fn}${again}`;
-		return other ? phrase`doesn't ${verb(other).slice(0, -1)} ${other}${again}` : ['does something else'];
+		return other ? phrase`doesn't ${verb(other).slice(0, -1)} ${other}${again}${sometimes}` : ['does something else'];
 	};
 	const fn = a ?? b ?? 'the function';
 	switch (kind) {

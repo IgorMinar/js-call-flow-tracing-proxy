@@ -153,6 +153,17 @@ describe('formatText', () => {
 		expect(text({ scheduledAs: { b: 'then' } })).toContain('find out what decides how `parse` is called.');
 	});
 
+	it('does not claim that only one version makes a call, if the other one makes it in another run', () => {
+		const a = named('parse');
+		const what = (finding: Partial<Finding>): string =>
+			/^ {2}what: (.*)$/m.exec(formatText(reportWith({ kind: 'missing', a, b: undefined, ...finding })))![1]!;
+		expect(what({ counts: { a: [5, 5], b: [0, 0] } })).toBe('Only A calls `parse`');
+		expect(what({ counts: { a: [5, 5], b: [5, 5] } })).toBe('In some runs, only A calls `parse`');
+		expect(what({ kind: 'extra', a: undefined, b: a, counts: { a: [2, 3], b: [5, 5] } })).toBe(
+			'In some runs, only B calls `parse`',
+		);
+	});
+
 	describe('about a script that only one version loads', () => {
 		const url = 'https://shop.example/shell/index.js?v=2';
 		const map = JSON.stringify({ version: 3, sources: ['/src/shell/index.js'], names: [], mappings: 'AAAA' });
