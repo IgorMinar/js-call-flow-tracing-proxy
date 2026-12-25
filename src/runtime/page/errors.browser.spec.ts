@@ -12,19 +12,24 @@ describeInBrowsers('errors that nobody catches', (open) => {
 				try { throw new Error('caught'); } catch {}
 				Promise.reject(new Error('caught later')).catch(() => {});
 				setTimeout(() => { throw new TypeError('in a timer'); });
-				const last = { get message() { throw new Error('The runtime called code of the application'); } };
+				const fail = () => { throw new Error('The runtime called code of the application'); };
+				const last = { get name() { fail(); }, get message() { fail(); } };
 				setTimeout(() => {
 					Promise.reject(new RangeError('a promise'));
 					Promise.reject('text');
+					Promise.reject(new DOMException('was aborted', 'AbortError'));
+					Promise.reject(Object.assign(new Error('with a name'), { name: 'OwnError' }));
 					Promise.reject(last);
 				}, 5);
 			`),
 		});
 		const errors = (await finish()).all('error');
 		expect(errors.map(({ message }) => message.replace(/^Uncaught /, ''))).toEqual([
-			expect.stringContaining('in a timer'),
-			'Unhandled rejection: a promise',
+			'TypeError: in a timer',
+			'Unhandled rejection: RangeError: a promise',
 			'Unhandled rejection: text',
+			'Unhandled rejection: AbortError: was aborted',
+			'Unhandled rejection: OwnError: with a name',
 			'Unhandled rejection: an object without a message',
 		]);
 		expect(errors[0]!.url).toContain(site.url);

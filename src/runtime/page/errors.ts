@@ -1,5 +1,5 @@
-import type { Agent, Realm } from './agent.ts';
-import { getOwnPropertyDescriptor, isObject, slice, toText } from './intrinsics.ts';
+import type { Agent, Realm, RealmGlobal } from './agent.ts';
+import { getOwnPropertyDescriptor, getPrototypeOf, isObject, slice, toText } from './intrinsics.ts';
 import { getterOf } from './patching.ts';
 
 /** An application can fail again and again. The first errors say enough. */
@@ -17,6 +17,7 @@ export function installErrorReports({ connection, ownListeners }: Agent, { globa
 	const lineOf = getterOf(errorEvent, 'lineno');
 	const targetOf = getterOf(global.Event.prototype, 'target');
 	const reasonOf = getterOf(global.PromiseRejectionEvent?.prototype, 'reason');
+	const describe = createErrorDescription(global);
 	let count = 0;
 
 	function report(text: string, url = '', line = 0): void {
@@ -34,14 +35,42 @@ export function installErrorReports({ connection, ownListeners }: Agent, { globa
 	});
 	ownListeners.add(global, 'unhandledrejection', (event) => {
 		try {
-			report(`Unhandled rejection: ${describeReason(reasonOf!(event))}`);
+			report(`Unhandled rejection: ${describe(reasonOf!(event))}`);
 		} catch {}
 	});
 }
 
-/** The message of an error, without calling code of the application. */
-function describeReason(reason: unknown): string {
-	if (!isObject(reason)) return typeof reason === 'symbol' ? 'a symbol' : toText(reason);
-	const message: unknown = getOwnPropertyDescriptor(reason, 'message')?.value;
-	return typeof message === 'string' ? message : 'an object without a message';
+/**
+ * Returns a function that describes what was thrown, like the error's own `toString()`: `TypeError: x is not a function`.
+ * It doesn't call code of the application, unless the error is a proxy.
+ */
+function createErrorDescription(global: RealmGlobal): (error: unknown) => string {
+	// The errors that the browser throws itself, for example for a canceled request, have getters for these.
+	const exception = global.DOMException?.prototype;
+	const native: Record<string, ((error: unknown) => string) | undefined> = {
+		name: getterOf(exception, 'name'),
+		message: getterOf(exception, 'message'),
+	};
+
+	function read(error: object, property: string): string {
+		try {
+			for (let owner: object | null = error; owner; owner = getPrototypeOf(owner)) {
+				const descriptor = getOwnPropertyDescriptor(owner, property);
+				if (!descriptor) continue;
+				const value: unknown = descriptor.get ? native[property]!(error) : descriptor.value;
+				return typeof value === 'string' ? value : '';
+			}
+		} catch {
+			// The application has a getter for it, or the error is a proxy that throws.
+		}
+		return '';
+	}
+
+	return (error) => {
+		if (!isObject(error)) return typeof error === 'symbol' ? 'a symbol' : slice(toText(error), 0, MAX_MESSAGE_LENGTH);
+		const name = read(error, 'name');
+		const message = read(error, 'message');
+		const text = name && message ? `${name}: ${message}` : name || message;
+		return slice(text || 'an object without a message', 0, MAX_MESSAGE_LENGTH);
+	};
 }

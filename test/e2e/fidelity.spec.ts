@@ -178,7 +178,7 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 		});
 		const { errors = [] } = recording.info;
 		expect(errors.toSorted((x, y) => (x.message < y.message ? 1 : -1))).toEqual([
-			{ message: 'Unhandled rejection: or this' },
+			{ message: 'Unhandled rejection: Error: or this' },
 			{ message: expect.stringContaining('nobody catches this'), url: apps[0]!.url, line: 1 },
 		]);
 	});
