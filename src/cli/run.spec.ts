@@ -68,11 +68,23 @@ describe('help', () => {
 		expect(options.split('\n').filter((line) => line.length > 100)).toEqual([]);
 	});
 
+	it.each([['--help'], ['diff', '--help']])('fits into a narrow terminal: %s %s', async (...args) => {
+		const stdout = Object.assign(new PassThrough(), { columns: 60 });
+		const terminal = { stdout, stderr: new PassThrough(), signal: new AbortController().signal };
+		expect(await runCommandLine(args, terminal)).toBe(0);
+		const lines = (stdout.setEncoding('utf8').read() as string).split('\n');
+		// Commands stay in one line, so that they can be copied.
+		expect(lines.filter((line) => line.length > 60 && !line.includes(TOOL_NAME))).toEqual([]);
+	});
+
 	it('goes to stderr after a mistake', async () => {
 		expect(await run()).toMatchObject({ exitCode: 2, stdout: '', stderr: expect.stringContaining('Which command?') });
-		const { exitCode, stderr } = await run('play');
-		expect(exitCode).toBe(2);
-		expect(stderr).toContain('There is no command "play"');
+		// Without the whole help, which would push the mistake off the screen.
+		expect(await run('play')).toEqual({
+			exitCode: 2,
+			stdout: '',
+			stderr: `Error: There is no command "play". It's one of: compare, record, diff, show, proxy\nSee ${TOOL_NAME} --help\n`,
+		});
 	});
 
 	it('shows the version', async () => {
@@ -224,6 +236,9 @@ describe('mistakes', () => {
 			stderr: `Error: The folder ${missing} doesn't exist\n`,
 		});
 		expect(await run('show', folder)).toMatchObject({ stderr: `Error: There are no recordings in ${folder}\n` });
+		const file = path.join(folder, 'report.html');
+		writeFileSync(file, '');
+		expect(await run('show', file)).toMatchObject({ exitCode: 2, stderr: `Error: ${file} isn't a folder\n` });
 	});
 });
 

@@ -63,7 +63,7 @@ describe('parseArguments()', () => {
 });
 
 it('describes a command', () => {
-	expect(formatCommandHelp('tool', command)).toBe(`Copy something.
+	expect(formatCommandHelp('tool', command, 100)).toBe(`Copy something.
 
 Usage: tool copy <from> [to] [options]
 

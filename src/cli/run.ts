@@ -2,9 +2,9 @@
 
 import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
 import { printableLines } from '../trace/names.ts';
-import { formatCommandHelp, formatTable, parseArguments, UsageError } from './arguments.ts';
+import { formatCommandHelp, formatTable, parseArguments, UsageError, wrap } from './arguments.ts';
 import { COMMANDS } from './commands.ts';
-import { Interruption, type Terminal } from './terminal.ts';
+import { Interruption, type Terminal, widthOf } from './terminal.ts';
 
 const EXIT_CODES = [
 	['0', 'The versions are equivalent, or the command did its work.'],
@@ -30,20 +30,26 @@ export async function runCommandLine(args: readonly string[], terminal: Terminal
 	const isHelp = (arg: string | undefined): boolean => arg === '--help' || arg === '-h';
 
 	if (isHelp(name)) {
-		stdout.write(formatHelp());
+		stdout.write(formatHelp(widthOf(stdout)));
 		return 0;
 	}
 	if (name === '--version') {
 		stdout.write(`${TOOL_VERSION}\n`);
 		return 0;
 	}
+	if (name === undefined) {
+		stderr.write(`Which command?\n\n${formatHelp(widthOf(stderr))}`);
+		return 2;
+	}
 	if (!command) {
-		const problem = name === undefined ? 'Which command?' : `There is no command ${JSON.stringify(name)}.`;
-		stderr.write(`${problem}\n\n${formatHelp()}`);
+		const names = COMMANDS.map((candidate) => candidate.name).join(', ');
+		stderr.write(
+			`Error: There is no command ${JSON.stringify(name)}. It's one of: ${names}\nSee ${TOOL_NAME} --help\n`,
+		);
 		return 2;
 	}
 	if (options.some(isHelp)) {
-		stdout.write(formatCommandHelp(TOOL_NAME, command));
+		stdout.write(formatCommandHelp(TOOL_NAME, command, widthOf(stdout)));
 		return 0;
 	}
 
@@ -60,22 +66,25 @@ export async function runCommandLine(args: readonly string[], terminal: Terminal
 	}
 }
 
-function formatHelp(): string {
-	return `Records how a web application executes, and finds the place where two versions of it diverge.
+const SUMMARY = 'Records how a web application executes, and finds the place where two versions of it diverge.';
+
+function formatHelp(width: number): string {
+	const table = (rows: readonly (readonly [string, string])[]): string => formatTable(rows, width).join('\n');
+	return `${wrap(SUMMARY, width).join('\n')}
 
 Usage: ${TOOL_NAME} <command> [options]
 
 Commands:
-${formatTable(COMMANDS.map(({ name, parameters, summary }) => [[name, ...parameters].join(' '), summary])).join('\n')}
+${table(COMMANDS.map(({ name, parameters, summary }) => [[name, ...parameters].join(' '), summary]))}
 
 Options:
-${formatTable([
+${table([
 	['--help', 'Show this help, or the help of a command.'],
 	['--version', 'Show the version.'],
-]).join('\n')}
+])}
 
 Exit codes:
-${formatTable(EXIT_CODES).join('\n')}
+${table(EXIT_CODES)}
 
 Example:
   ${TOOL_NAME} compare http://localhost:3000 http://localhost:4000

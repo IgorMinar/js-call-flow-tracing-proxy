@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_RUNS, defaultFolder, record, recordBoth, recordProxy } from '../record/record.ts';
 import { buildCausalTree } from '../trace/causal.ts';
@@ -175,7 +175,9 @@ function printProblems(folders: readonly string[], { stderr }: Terminal): boolea
 }
 
 function listRecordings(folder: string): string[] {
-	if (!existsSync(folder)) throw new Error(`The folder ${folder} doesn't exist`);
+	const stats = statSync(folder, { throwIfNoEntry: false });
+	if (!stats) throw new Error(`The folder ${folder} doesn't exist`);
+	if (!stats.isDirectory()) throw new Error(`${folder} isn't a folder`);
 	const recordings = findRecordings(folder);
 	if (recordings.length === 0) throw new Error(`There are no recordings in ${folder}`);
 	return recordings;

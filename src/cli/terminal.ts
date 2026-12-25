@@ -21,6 +21,14 @@ export class Interruption extends Error {
 	}
 }
 
+/** Longer lines are hard to read, even if the terminal has the space. */
+const MAX_WIDTH = 100;
+
+/** How long the lines of a text for people can be. Only terminals have a width. Files and pipes don't. */
+export function widthOf(stream: Writable & { columns?: number }): number {
+	return Math.min(stream.columns || MAX_WIDTH, MAX_WIDTH);
+}
+
 const CHUNK_SIZE = 64 * 1024;
 
 /** Writes lines as fast as the reader takes them, because all of them together may not fit into memory. */

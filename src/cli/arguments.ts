@@ -27,7 +27,8 @@ export interface CommandDefinition {
 export class UsageError extends Error {}
 
 const HELP: OptionDefinition = { name: 'help', description: 'Show this help.' };
-const HELP_WIDTH = 100;
+/** Texts are never narrower than this, even if the terminal is. */
+const MIN_TEXT_WIDTH = 20;
 
 /** The arguments of a command. */
 export class ParsedArguments {
@@ -122,17 +123,20 @@ function readValue({ name, value }: OptionDefinition, inlineValue: string | unde
 	return result;
 }
 
-/** The help of one command. */
-export function formatCommandHelp(tool: string, command: CommandDefinition): string {
+/** The help of one command, in lines of at most `width` characters. Only commands can be longer. */
+export function formatCommandHelp(tool: string, command: CommandDefinition, width: number): string {
 	const { name, parameters, summary, details, options, examples } = command;
 	return [
-		summary,
-		...(details ? ['', ...wrap(details, HELP_WIDTH)] : []),
+		...wrap(summary, width),
+		...(details ? ['', ...wrap(details, width)] : []),
 		'',
 		`Usage: ${[tool, name, ...parameters].join(' ')} [options]`,
 		'',
 		'Options:',
-		...formatTable([...options, HELP].map((option) => [optionUsage(option), option.description])),
+		...formatTable(
+			[...options, HELP].map((option) => [optionUsage(option), option.description]),
+			width,
+		),
 		'',
 		'Examples:',
 		...examples.map((example) => `  ${tool} ${example}`),
@@ -145,14 +149,17 @@ function optionUsage({ name, value }: OptionDefinition): string {
 }
 
 /** Formats two columns. Long texts in the second one continue below. */
-export function formatTable(rows: readonly (readonly [string, string])[]): string[] {
-	const width = Math.max(...rows.map(([first]) => first.length)) + 4;
+export function formatTable(rows: readonly (readonly [string, string])[], width: number): string[] {
+	const indentation = Math.max(...rows.map(([first]) => first.length)) + 4;
 	return rows.flatMap(([first, second]) =>
-		wrap(second, HELP_WIDTH - width).map((line, index) => `  ${(index === 0 ? first : '').padEnd(width - 2)}${line}`),
+		wrap(second, Math.max(width - indentation, MIN_TEXT_WIDTH)).map(
+			(line, index) => `  ${(index === 0 ? first : '').padEnd(indentation - 2)}${line}`,
+		),
 	);
 }
 
-function wrap(text: string, width: number): string[] {
+/** Splits a text into lines. */
+export function wrap(text: string, width: number): string[] {
 	const lines = [''];
 	for (const word of text.split(' ')) {
 		const line = lines.at(-1)!;
