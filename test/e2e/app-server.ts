@@ -2,11 +2,11 @@
 
 import { readFile } from 'node:fs/promises';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
+import { listenOnLocalhost } from '../../src/proxy/localhost.ts';
 
 const FIXTURES = fileURLToPath(new URL('../fixtures', import.meta.url));
 const CONTENT_TYPES: Record<string, string> = {
@@ -77,9 +77,9 @@ export function serveFiles(files: Record<string, string>, onRequest: () => void 
 /** Starts a server on a free port. */
 export async function listen(onRequest: http.RequestListener): Promise<AppServer> {
 	const server = http.createServer(onRequest);
-	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+	const port = await listenOnLocalhost(server);
 	return {
-		url: `http://localhost:${(server.address() as AddressInfo).port}/`,
+		url: `http://localhost:${port}/`,
 		async close() {
 			const closed = new Promise((resolve) => server.close(resolve));
 			server.closeAllConnections();

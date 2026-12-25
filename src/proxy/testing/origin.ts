@@ -1,10 +1,11 @@
 /** A website for tests. */
 import http, { type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 import http2 from 'node:http2';
-import type { AddressInfo, Server, Socket } from 'node:net';
+import type { Server, Socket } from 'node:net';
 import tls from 'node:tls';
 import { WebSocketServer } from 'ws';
 import { createCertificateAuthority } from '../certificates.ts';
+import { listenOnLocalhost } from '../localhost.ts';
 
 export interface Resource {
 	status?: number;
@@ -70,7 +71,7 @@ export async function startOrigin(website: Website): Promise<Origin> {
 		},
 		onRequest as (request: unknown, response: unknown) => void,
 	);
-	const listen = async (server: Server): Promise<number> => {
+	const listen = (server: Server): Promise<number> => {
 		server.on('connection', (socket) => {
 			sockets.add(socket);
 			socket.on('error', () => {});
@@ -82,8 +83,7 @@ export async function startOrigin(website: Website): Promise<Origin> {
 				webSockets.handleUpgrade(request, socket, head, (ws) => webSockets.emit('connection', ws));
 			else socket.end('HTTP/1.1 403 Forbidden\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nno\r\n0\r\n\r\n');
 		});
-		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-		return (server.address() as AddressInfo).port;
+		return listenOnLocalhost(server);
 	};
 
 	return {
