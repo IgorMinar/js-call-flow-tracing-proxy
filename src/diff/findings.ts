@@ -186,10 +186,25 @@ function findCause(a: CausalTree, b: CausalTree, differences: PlacedDifference[]
 		if (earlier.loop > later.loop) continue;
 		// Other callbacks of the function that scheduled this one don't wait for it. Only an `await` can.
 		if (earlier.operation === 'not-fired' && !isAfterAwait(a, b, later)) continue;
+		if (isInSameFunction(a, b, earlier, later)) continue;
 		const inA = isConsequence(a, placeInA(earlier), placeInA(later));
 		if (inA && isConsequence(b, placeInB(earlier), placeInB(later))) return candidate;
 	}
 	return -1;
+}
+
+/**
+ * Whether the earlier difference is only how a function is called, for example directly or as a callback, and the later
+ * one is in this function. Both modes run it, so what is different in it probably has its own reason.
+ */
+function isInSameFunction(
+	treeA: CausalTree,
+	treeB: CausalTree,
+	{ operation, a, b }: PlacedDifference,
+	{ parentA, parentB }: PlacedDifference,
+): boolean {
+	if (operation !== 'replaced' || calleeOf(treeA, a) !== calleeOf(treeB, b)) return false;
+	return isInside(treeA, parentA, a) && isInside(treeB, parentB, b);
 }
 
 function isAfterAwait(treeA: CausalTree, treeB: CausalTree, { a, b, parentA, parentB }: PlacedDifference): boolean {

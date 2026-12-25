@@ -221,6 +221,27 @@ describe('compareRecordings', () => {
 			expect(waiting[1]!.consequenceOf).toBe(0);
 		});
 
+		it("doesn't blame how a function is called for what the function does", () => {
+			const scheduled = ['+1 then', 'T then 1 0 2 9', ...call('update', ...show), '.'];
+			const { findings } = compareMain(call('update', ...show, ...load), scheduled);
+			expect(findings.map(findingText)).toEqual([
+				'replaced in main, a: update, b: update',
+				'missing in update after show, a: load',
+			]);
+			expect(findings[1]!.consequenceOf).toBeUndefined();
+		});
+
+		it('blames another function for what a function does that both call', () => {
+			const view = (name: string, inside: string[]): string[] => call(name, ...call('render', ...inside));
+			const { findings } = compareMain(view('oldView', show), view('newView', load));
+			expect(findings.map(findingText)).toEqual([
+				'replaced in main, a: oldView, b: newView',
+				'missing in render, a: show',
+				'extra in render, b: load',
+			]);
+			expect(findings.map(({ consequenceOf }) => consequenceOf)).toEqual([undefined, 0, 0]);
+		});
+
 		it('joins the same difference at several places', () => {
 			const outer = (...inside: string[]): string[] => [...call('first', ...inside), ...call('second', ...inside)];
 			const { findings } = compareMain(outer(...call('load', ...show)), outer(...load));
