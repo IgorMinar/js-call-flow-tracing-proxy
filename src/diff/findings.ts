@@ -180,10 +180,16 @@ function findCause(a: CausalTree, b: CausalTree, differences: PlacedDifference[]
 	for (let candidate = 0; candidate < index; candidate++) {
 		const earlier = differences[candidate]!;
 		if (earlier.loop > later.loop) continue;
+		// Other callbacks of the function that scheduled this one don't wait for it. Only an `await` can.
+		if (earlier.operation === 'not-fired' && !isAfterAwait(a, b, later)) continue;
 		const inA = isConsequence(a, placeInA(earlier), placeInA(later));
 		if (inA && isConsequence(b, placeInB(earlier), placeInB(later))) return candidate;
 	}
 	return -1;
+}
+
+function isAfterAwait(treeA: CausalTree, treeB: CausalTree, { a, b, parentA, parentB }: PlacedDifference): boolean {
+	return a === -1 ? treeB.unit[b] === parentB : treeA.unit[a] === parentA;
 }
 
 /** Whether `script` is a script that only one mode runs, and `call` calls or schedules one of its functions. */

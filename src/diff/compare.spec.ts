@@ -199,6 +199,28 @@ describe('compareRecordings', () => {
 			]);
 		});
 
+		it('blames a callback that never ran only for what waits for it', () => {
+			const ready = ['T on:ready 1 0 2 9', ...call('onReady'), '.'];
+			const listen = (...after: string[]): string[] => ['+1 on:ready', '+2 timeout', ...call('update', ...after)];
+			const tick = (...inside: string[]): string[] => ['T timeout 2 0 2 9', ...call('onTimeout', ...inside), '.'];
+			const goesOn = compareMain([...listen(...show), ...ready, ...tick()], [...listen(), ...tick()]).findings;
+			expect(goesOn.map(findingText)).toEqual(['missing in update, a: show', 'not-fired in main, a: onReady']);
+			expect(goesOn.map(({ consequenceOf }) => consequenceOf)).toEqual([undefined, undefined]);
+
+			const other = compareMain([...listen(), ...ready, ...tick(...show)], [...listen(), ...tick()]).findings;
+			expect(other.map(findingText)).toEqual(['not-fired in main, a: onReady', 'missing in onTimeout, a: show']);
+			expect(other[1]!.consequenceOf).toBeUndefined();
+
+			const start = ['>start~1', ...call('listen', '+1 on:ready'), '|1'];
+			const goOn = ['T await 0 0 2 9', '^1', ...show, '<~1', '.'];
+			const waiting = compareMain([...start, ...ready, ...goOn], start).findings;
+			expect(waiting.map(findingText)).toEqual([
+				'not-fired in listen, a: onReady',
+				'missing in start after listen, a: show',
+			]);
+			expect(waiting[1]!.consequenceOf).toBe(0);
+		});
+
 		it('joins the same difference at several places', () => {
 			const outer = (...inside: string[]): string[] => [...call('first', ...inside), ...call('second', ...inside)];
 			const { findings } = compareMain(outer(...call('load', ...show)), outer(...load));
