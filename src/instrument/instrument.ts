@@ -86,8 +86,8 @@ class Scope {
 	/** Names that are declared with `var`, or by function declarations in nested blocks. */
 	readonly varNames: Set<string> = new Set();
 	hasDirectEval = false;
-	/** Whether the scope can be suspended by an `await` of its own. */
-	hasAwait = false;
+	/** Number of places where it waits or yields: `await`, `yield`, `for await`, `await using`, and some `return`s. */
+	suspensions = 0;
 	/** Insertions that a synchronous function can do without, if its token turns out to be an object for `using`. */
 	readonly optionalInsertions: Insertion[] = [];
 
@@ -128,6 +128,8 @@ class Instrumenter {
 	readonly #closings: Insertion[] = [];
 	readonly #warnings: Set<string> = new Set();
 	#evalUses: EvalUses | undefined;
+	/** Expressions whose value nothing uses. */
+	readonly #unused = new Set<Node>();
 
 	constructor(source: string, options: InstrumentOptions) {
 		this.#source = source;
@@ -169,7 +171,7 @@ class Instrumenter {
 			const end = this.#endsWithComment() ? TEXTS.scriptEndOnNewLine : TEXTS.scriptEnd;
 			this.#close(body.end, withId(end, this.#id(scope)));
 		} else {
-			prologue.text = this.#prologue(scope.hasAwait ? 'asyncModule' : 'module', body, scope);
+			prologue.text = this.#prologue(scope.suspensions > 0 ? 'asyncModule' : 'module', body, scope);
 			const moduleEnd = this.#endsWithComment() ? TEXTS.moduleEndOnNewLine : TEXTS.moduleEnd;
 			this.#close(body.end, kind === 'module' ? moduleEnd : TEXTS.evalEnd);
 		}
@@ -276,7 +278,10 @@ class Instrumenter {
 	#visitReturnValue(expression: Node, scope: Scope): void {
 		// `return` in an async generator waits for its operand.
 		const suspends = scope.isAsync && scope.isGenerator;
-		if (suspends) this.#open(expression.start, TEXTS.suspend);
+		if (suspends) {
+			scope.suspensions++;
+			this.#open(expression.start, TEXTS.suspend);
+		}
 		const { values } = this.#options;
 		if (values) scope.optionalInsertions.push(this.#open(expression.start, TEXTS.returnValue));
 		const needsParentheses = expression.type === 'SequenceExpression' && (suspends || values);
@@ -320,9 +325,13 @@ class Instrumenter {
 	}
 
 	#visitStatements(statements: Node[], scope: Scope): void {
+		// What is declared last is disposed first, so it can prepare the stack for what the end of the block does.
+		const lastAwaitUsing = scope.canSuspend ? statements.findLast(isAwaitUsing) : undefined;
+		const lastUsing = scope.canSuspend && !lastAwaitUsing ? statements.findLast(isUsing) : undefined;
 		for (const statement of statements) {
 			this.#visit(statement, scope);
-			if (scope.hasToken && disposesAsync(statement)) this.#close(statement.end, TEXTS.restoreAfterStatement);
+			if (statement === lastAwaitUsing) this.#close(statement.end, TEXTS.suspendAtEnd);
+			if (statement === lastUsing) this.#close(statement.end, TEXTS.restoreAtEnd);
 		}
 	}
 
@@ -333,6 +342,8 @@ class Instrumenter {
 	/** @param target What the value of the node is assigned to. Anonymous functions get their name from it. */
 	#visit(node: Node | null | undefined, scope: Scope, target?: Node | string): void {
 		if (!node) return;
+		const endsAsync = scope.hasToken && canEndAsync(node);
+		if (endsAsync) this.#open(node.start, TEXTS.restoreAfter);
 		const readsEval = this.#evalUses?.names.has(node);
 		const ownsEval = this.#evalUses?.owners.has(node);
 		if (ownsEval) this.#open(node.start, TEXTS.evalOwner);
@@ -340,6 +351,7 @@ class Instrumenter {
 		this.#visitNode(node, scope, target);
 		if (readsEval) this.#close(node.end, TEXTS.evalNameEnd);
 		if (ownsEval) this.#close(node.end, TEXTS.evalOwnerEnd);
+		if (endsAsync) this.#close(node.end, TEXTS.restoreAfterEnd);
 	}
 
 	#visitNode(node: Node, scope: Scope, target: Node | string | undefined): void {
@@ -359,13 +371,16 @@ class Instrumenter {
 				this.#visitVariables(node, scope);
 				return this.#endStatement(node);
 			case 'AssignmentExpression':
+				return this.#visitAssignment(node.left, node.right, scope, !this.#unused.has(node));
 			case 'AssignmentPattern':
-				this.#visit(node.left, scope);
-				return this.#visit(node.right, scope, node.left);
+				return this.#visitAssignment(node.left, node.right, scope);
 			case 'AwaitExpression':
 			case 'YieldExpression':
 				return this.#visitSuspension(node, scope);
 			case 'ExpressionStatement':
+				this.#noteUnused(node.expression);
+				this.#visit(node.expression, scope);
+				return this.#endStatement(node);
 			case 'ThrowStatement':
 			case 'ExportDefaultDeclaration':
 				forEachChild(node, (child) => this.#visit(child, scope));
@@ -373,17 +388,16 @@ class Instrumenter {
 			case 'ReturnStatement':
 				if (node.argument) this.#visitReturnValue(node.argument, scope);
 				return this.#endStatement(node);
-			case 'LabeledStatement': {
-				const loop = withoutLabels(node);
-				if (loop.type === 'ForOfStatement' && loop.await) return this.#visitForAwait(node, loop, scope);
+			case 'LabeledStatement':
+				// The text around the loop has to be around its labels, too.
+				if (canEndAsync(node)) return this.#visitNode(withoutLabels(node), scope, undefined);
 				break;
-			}
 			case 'ForInStatement':
-			case 'ForOfStatement':
-				if (node.await) return this.#visitForAwait(node, node, scope);
 				this.#visitLoopVariable(node.left, scope);
 				this.#visit(node.right, scope);
 				return this.#visit(node.body, scope);
+			case 'ForOfStatement':
+				return this.#visitForOf(node, scope);
 			case 'TryStatement':
 				return this.#visitTry(node, scope);
 			case 'BlockStatement':
@@ -475,12 +489,40 @@ class Instrumenter {
 	}
 
 	#visitVariables(declaration: Node, scope: Scope): void {
-		if (declaration.kind === 'await using') scope.hasAwait = true;
+		if (declaration.kind === 'await using') scope.suspensions++;
 		for (const { id, init } of declaration.declarations) {
 			if (declaration.kind === 'var') for (const name of boundNames(id)) scope.varNames.add(name);
-			this.#visit(id, scope);
-			this.#visit(init, scope, id);
+			this.#visitAssignment(id, init, scope);
 		}
+	}
+
+	#noteUnused(expression: Node): void {
+		const inner = withoutParentheses(expression);
+		if (inner.type === 'SequenceExpression') for (const part of inner.expressions) this.#noteUnused(part);
+		else this.#unused.add(inner);
+	}
+
+	/** @param isUsed Whether the code gets the value from the assignment, as in `a = [b] = c`. */
+	#visitAssignment(target: Node, value: Node | null, scope: Scope, isUsed = false): void {
+		const { suspensions } = scope;
+		this.#visit(target, scope);
+		if (value && target.type === 'ArrayPattern' && scope.suspensions > suspensions && !isUsed) {
+			this.#visitSlowIterable(value, scope);
+		} else {
+			this.#visit(value, scope, target);
+		}
+	}
+
+	/**
+	 * Visits an iterable whose iterator the browser can call while the function is away. For example, if the promise in
+	 * `const [a = await promise] = iterable` rejects, the browser calls `return()` right away. An array pattern inside of
+	 * another pattern can get its iterable from there, so that isn't covered. Neither is `a = [b = await promise] = c`,
+	 * where `a` must not get what this inserts.
+	 */
+	#visitSlowIterable(iterable: Node, scope: Scope): void {
+		this.#open(iterable.start, TEXTS.slowIterable);
+		this.#visit(iterable, scope);
+		this.#close(iterable.end, TEXTS.slowIterableEnd);
 	}
 
 	/** Visits `const x` in `for (const x of y)`, which isn't a statement of its own. */
@@ -500,10 +542,10 @@ class Instrumenter {
 	}
 
 	#visitSuspension(node: Node, scope: Scope): void {
-		scope.hasAwait = true;
+		scope.suspensions++;
 		this.#open(node.start, TEXTS.resume);
 		if (node.argument) {
-			this.#open(node.argument.start, TEXTS.suspend);
+			this.#open(node.argument.start, node.delegate ? TEXTS.delegate : TEXTS.suspend);
 			this.#visit(node.argument, scope);
 			this.#close(node.argument.end, TEXTS.suspendEnd);
 		} else {
@@ -511,18 +553,36 @@ class Instrumenter {
 		}
 	}
 
-	/** @param statement The loop, or the outermost of its labels. */
-	#visitForAwait(statement: Node, loop: Node, scope: Scope): void {
-		scope.hasAwait = true;
-		this.#open(statement.start, TEXTS.forAwait);
+	#visitForOf(loop: Node, scope: Scope): void {
+		const suspensions = scope.suspensions;
 		this.#visitLoopVariable(loop.left, scope);
-		this.#open(loop.right.start, TEXTS.forAwaitIterable);
-		this.#visit(loop.right, scope);
-		this.#close(loop.right.end, TEXTS.forAwaitIterableEnd);
-		this.#open(loop.body.start, TEXTS.forAwaitBody);
+		const isSlow = scope.suspensions > suspensions;
+		if (loop.await) {
+			scope.suspensions++;
+			this.#open(loop.right.start, TEXTS.forAwaitIterable);
+			this.#visit(loop.right, scope);
+			this.#close(loop.right.end, TEXTS.forAwaitIterableEnd);
+		} else if (isSlow) {
+			this.#visitSlowIterable(loop.right, scope);
+		} else {
+			this.#visit(loop.right, scope);
+		}
+
+		// With `await using`, the end of an iteration waits, too.
+		if (loop.await || disposesAsync(loop)) {
+			this.#open(loop.body.start, TEXTS.restoreBefore);
+			if (disposesAsync(loop)) this.#open(loop.body.start, TEXTS.suspendAtEnd);
+			this.#visit(loop.body, scope);
+			this.#close(loop.body.end, TEXTS.restoreBeforeEnd);
+			return;
+		}
+		// If the body ends early, for example with an `await` that throws, the browser calls `return()` of the iterator.
+		const opening = this.#open(loop.body.start, '');
+		const suspensionsBefore = scope.suspensions;
 		this.#visit(loop.body, scope);
-		this.#close(loop.body.end, TEXTS.forAwaitBodyEnd);
-		this.#close(statement.end, TEXTS.forAwaitEnd);
+		if (isSlow || scope.suspensions === suspensionsBefore) return;
+		opening.text = TEXTS.restoreAfter;
+		this.#close(loop.body.end, TEXTS.restoreAfterEnd);
 	}
 
 	#visitTry({ block, handler, finalizer }: Node, scope: Scope): void {
@@ -530,7 +590,8 @@ class Instrumenter {
 		if (handler) {
 			this.#visit(handler.param, scope);
 			if (scope.hasToken) scope.optionalInsertions.push(this.#open(handler.body.start + 1, TEXTS.caught));
-			this.#visit(handler.body, scope);
+			// Another block around this one would allow it to redeclare the parameter.
+			this.#visitNode(handler.body, scope, undefined);
 		}
 		if (finalizer) {
 			// In other functions, the frames above this one have already been left.
@@ -660,9 +721,16 @@ function lexicalNames(statements: Node[]): string[] {
 	});
 }
 
-/** Whether a statement waits for the disposal of an `await using` declaration at its end. */
+function isUsing(node: Node): boolean {
+	return node.type === 'VariableDeclaration' && node.kind === 'using';
+}
+
+function isAwaitUsing(node: Node | null): boolean {
+	return node?.type === 'VariableDeclaration' && node.kind === 'await using';
+}
+
+/** Whether a statement has `await using` declarations of its own, so that it waits at its end. */
 function disposesAsync(statement: Node): boolean {
-	const isAwaitUsing = (node: Node | null) => node?.type === 'VariableDeclaration' && node.kind === 'await using';
 	switch (statement.type) {
 		case 'BlockStatement':
 			return statement.body.some(isAwaitUsing);
@@ -670,9 +738,19 @@ function disposesAsync(statement: Node): boolean {
 			return isAwaitUsing(statement.init);
 		case 'ForOfStatement':
 			return isAwaitUsing(statement.left);
+		case 'TryStatement':
+			// See `#visitTry()`.
+			return !!statement.handler && disposesAsync(statement.handler.body);
 		default:
 			return false;
 	}
+}
+
+/** Whether a statement can wait after its last own code. `continue` needs the label to be next to its loop. */
+function canEndAsync(statement: Node): boolean {
+	const loop = withoutLabels(statement);
+	const isLoop = loop.type === 'ForOfStatement' || loop.type === 'ForStatement';
+	return (isLoop || loop === statement) && (loop.await || disposesAsync(loop));
 }
 
 /**

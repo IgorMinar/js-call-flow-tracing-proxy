@@ -88,6 +88,11 @@ describe('isInstrumented', () => {
 		}
 	});
 
+	it('knows every name that the inserted texts use', () => {
+		const texts = [...Object.values(PROLOGUES), ...Object.values(TEXTS)].join(' ');
+		for (const [name] of texts.matchAll(/\b__ft\w*/g)) expect(isInstrumented(name), name).toBe(true);
+	});
+
 	it('ignores names that only start in the same way', () => {
 		expect(isInstrumented('a.__ft_ = __fts; b__ft()')).toBe(false);
 	});

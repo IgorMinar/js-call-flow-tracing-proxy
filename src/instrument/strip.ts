@@ -11,7 +11,7 @@ const { includes, slice } = String.prototype;
 const MARKER = '__ft';
 
 /** The hooks and variables that `instrument()` uses. */
-const HOOK_NAME = /\b__ft(?:[A-Z]|z?\b)/;
+const HOOK_NAME = /\b__ft(?:[A-Z]|[dz]?\b)/;
 
 /**
  * Removes everything that `instrument()` inserted. It works on a whole script and on the text of one function, and

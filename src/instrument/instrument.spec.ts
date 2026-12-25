@@ -110,7 +110,7 @@ describe('instrument', () => {
 		it('leaves and re-enters the function around them', () => {
 			expect(inAsync('await x')).toBe('__ftR(__ft,await __ftY(__ft,x,__ft))');
 			expect(inGenerator('yield x')).toBe('__ftR(__ft,yield __ftY(__ft,x,__ft))');
-			expect(inGenerator('yield* x')).toBe('__ftR(__ft,yield* __ftY(__ft,x,__ft))');
+			expect(inGenerator('yield* x')).toBe('__ftR(__ft,yield* __ftD(__ft,x,__ft))');
 			expect(inAsync('await (await x)')).toBe(
 				'__ftR(__ft,await __ftY(__ft,(__ftR(__ft,await __ftY(__ft,x,__ft))),__ft))',
 			);
@@ -171,22 +171,57 @@ describe('instrument', () => {
 
 		it('wraps the iterable and the body of `for await`', () => {
 			expect(inAsync('for await (const x of y) g(x)')).toBe(
-				'{/*__ft*/for await (const x of __ftW(__ft,y,__ftW)) {/*__ft*/__ftC(__ft);g(x)/*__ft*/}__ftC(__ft);/*__ft*/}',
+				'{/*__ft*/try{for await (const x of __ftW(__ft,y,__ftW)) {/*__ft*/__ftC(__ft);g(x)/*__ft*/}}finally{__ftC(__ft);/*__ft*/}}',
 			);
 			expect(inAsync('for await(x of[1]){}')).toBe(
-				'{/*__ft*/for await(x of/*__ft*/__ftW(__ft,[1],__ftW)){/*__ft*/__ftC(__ft);{}/*__ft*/}__ftC(__ft);/*__ft*/}',
+				'{/*__ft*/try{for await(x of/*__ft*/__ftW(__ft,[1],__ftW)){/*__ft*/__ftC(__ft);{}/*__ft*/}}finally{__ftC(__ft);/*__ft*/}}',
 			);
 		});
 
 		it('keeps the labels of `for await` inside the wrapper', () => {
 			expect(inAsync('a: b: for await (x of y) continue a')).toBe(
-				'{/*__ft*/a: b: for await (x of __ftW(__ft,y,__ftW)) {/*__ft*/__ftC(__ft);continue a/*__ft*/}__ftC(__ft);/*__ft*/}',
+				'{/*__ft*/try{a: b: for await (x of __ftW(__ft,y,__ftW)) {/*__ft*/__ftC(__ft);continue a/*__ft*/}}finally{__ftC(__ft);/*__ft*/}}',
 			);
 		});
 
+		it('repairs the stack after the body of a loop, but only if it can wait', () => {
+			expect(inAsync('for (x of y) await x\ng()')).toBe(
+				'for (x of y) {/*__ft*/try{__ftR(__ft,await __ftY(__ft,x,__ft))/*__ft*/;}finally{__ftC(__ft);/*__ft*/}}\ng()',
+			);
+			expect(inAsync('for (x of y) async () => await x')).not.toContain('/*__ft*/try{');
+		});
+
+		it('wraps an iterable if the function can wait before it closes the iterator', () => {
+			expect(inAsync('for (const [x = await 1] of y) g()')).toBe(
+				'for (const [x = __ftR(__ft,await __ftY(__ft,1,__ft))] of __ftO(__ft,y,__ftO)) g()',
+			);
+			expect(inAsync('const [x = await 1] = y')).toBe(
+				'const [x = __ftR(__ft,await __ftY(__ft,1,__ft))] = __ftO(__ft,y,__ftO)',
+			);
+			expect(inAsync('[x[await 1]] = y')).toBe('[x[__ftR(__ft,await __ftY(__ft,1,__ft))]] = __ftO(__ft,y,__ftO)');
+			expect(inAsync('(f(), [x[await 1]] = y), f()')).toContain('= __ftO(__ft,y,__ftO)');
+			expect(inAsync('z = [x[await 1]] = y')).not.toContain('__ftO');
+			expect(inAsync('const [x = 1] = await y; for (const { z = 1 } of y) g()')).not.toContain('__ftO');
+		});
+
 		it('repairs the stack after `await using`', () => {
-			expect(inAsync('{ await using x = y } g()')).toBe('{ await using x = y };__ftC(__ft); g()');
-			expect(inAsync('for (await using x of y) g()\nh()')).toBe('for (await using x of y) g();__ftC(__ft);\nh()');
+			expect(inAsync('{ await using x = y } g()')).toBe(
+				'{/*__ft*/try{{ await using x = y;using __ftd=__ftUY(__ft); }}finally{__ftC(__ft);/*__ft*/}} g()',
+			);
+			expect(inAsync('a: for (await using x of y) continue a')).toBe(
+				'{/*__ft*/try{a: for (await using x of __ftO(__ft,y,__ftO)) {/*__ft*/__ftC(__ft);;using __ftd=__ftUY(__ft);continue a/*__ft*/}}finally{__ftC(__ft);/*__ft*/}}',
+			);
+		});
+
+		it('repairs the stack before the end of a block with `using`', () => {
+			expect(inAsync('{ using x = y; g() }')).toBe('{ using x = y;;using __ftd=__ftUC(__ft); g() }');
+			expect(code('() => { using x = y }')).not.toContain('__ftUC');
+		});
+
+		it("doesn't put a block into a `catch` block, where it could declare the parameter again", () => {
+			expect(inAsync('try {} catch (e) { await using x = y }')).toBe(
+				'{/*__ft*/try{try {} catch (e) {__ftK(__ft); await using x = y;using __ftd=__ftUY(__ft); }}finally{__ftC(__ft);/*__ft*/}}',
+			);
 		});
 	});
 

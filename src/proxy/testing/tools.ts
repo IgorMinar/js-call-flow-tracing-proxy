@@ -1,6 +1,7 @@
 /** Simple versions of the instrumentation, the runtime and the recorder. They show which scripts ran instrumented. */
 import type { LookupFunction } from 'node:net';
 import { parseSync } from 'oxc-parser';
+import { hookNames } from '../../instrument/insertions.ts';
 import type { InstrumentRequest, InstrumentService, ProxyOptions, TraceSink } from '../types.ts';
 import type { UpstreamSettings } from '../upstream.ts';
 
@@ -74,8 +75,6 @@ const testRuntime: string = `(global) => {
 		if (socket.readyState === 1) socket.send(message);
 		else waiting.push(message);
 	};
-	for (const name of 'E X A N U UA Y R C K W S Z V Q G I P'.split(' ')) {
-		global['__ft' + name] = (token, value) => value;
-	}
+	for (const name of '${hookNames().join(' ')}'.split(' ')) global[name] = (token, value) => value;
 	global.__ftE = (script) => send(agent + ' ' + script);
 }`;

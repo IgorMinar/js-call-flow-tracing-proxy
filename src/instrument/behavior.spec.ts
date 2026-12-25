@@ -97,9 +97,10 @@ describe('the recorded call tree', () => {
 				generator
 				...generator
 					g
-				inner
-					g
-				...inner
+					inner
+						g
+				...generator
+					...inner
 				...generator
 				...generator
 					g
@@ -289,6 +290,18 @@ describe('instrumented code', () => {
 		expect(instrumented).toBe(original);
 	});
 
+	it('does not change the value of an assignment to a pattern that waits', async () => {
+		const [instrumented, original] = await results(`(async () => {
+			const list = [1, 2];
+			let a;
+			const b = [a = await 3] = list;
+			const assign = async () => [a[await null]] = list;
+			return [b === list, await assign() === list].join();
+		})()`);
+		expect(original).toBe('true,true');
+		expect(instrumented).toBe(original);
+	});
+
 	it('does not change the order of microtasks', async () => {
 		const [instrumented, original] = await results(`(async () => {
 			const order = [];
@@ -308,6 +321,68 @@ describe('instrumented code', () => {
 			return order.join();
 		})()`);
 		expect(original).toContain('finally');
+		expect(instrumented).toBe(original);
+	});
+
+	it('does not show the application that it takes part in iterations', async () => {
+		const [instrumented, original] = await results(`(async () => {
+			const order = [];
+			const log = (x) => order.push(x);
+			const ticks = async () => { for (let i = 0; i < 90; i++) { await null; log(i); } };
+			// Notes everything that the engine does with an object, also with what it gets from it.
+			const watch = (name, target) => new Proxy(target, new Proxy({}, {
+				get: (_, trap) => (target, key, ...rest) => {
+					// The hooks need the prototype to recognize promises. That's the only thing that shows.
+					if (trap !== 'getPrototypeOf') log([name, trap, String(key)].join(' '));
+					return Reflect[trap](target, key, ...rest);
+				},
+			}));
+			const thenable = (name, value) => ({ get then() { log(name + ' get then'); return (resolve) => { log(name + ' then'); resolve(value); }; } });
+			const ownConstructor = Object.defineProperty(Promise.resolve(1), 'constructor', { get() { log('constructor'); return Promise; } });
+			class OtherPromise extends Promise { then(...callbacks) { log('other then'); return super.then(...callbacks); } }
+			const list = () => [watch('value', { a: 1 }), thenable('thenable', { a: 2 }), ownConstructor, OtherPromise.resolve({ a: 3 }), 4];
+			const iterator = (name, results) => watch(name, {
+				i: 0,
+				next() { return results[this.i++] ?? watch('last', { done: true }); },
+				return() { return watch('closed', { done: true }); },
+				throw() { return watch('thrown', { done: true }); },
+			});
+			const sync = (results) => watch('iterable', { [Symbol.iterator]: () => iterator('iterator', results) });
+			const async = (results) => watch('async iterable', { [Symbol.asyncIterator]: () => iterator('async iterator', results) });
+			const loop = async (list, end) => {
+				try { for await (const { a } of list) { log('body ' + a); if (a === end) break; } } catch (error) { log(error.name); }
+				log('after');
+			};
+			const delegate = async (generator, method) => {
+				try { await generator.next(); await generator[method](7); await generator.next(); } catch (error) { log(String(error)); }
+			};
+			const wrapped = () => list().map((value) => watch('result', { value, done: false }));
+			const steps = [
+				() => loop(list()), () => loop(sync(wrapped())), () => loop(sync(wrapped()), 2), () => loop(sync(wrapped()), 3),
+				() => loop(async(wrapped())), () => loop(async(wrapped()), 2), () => loop(async(list().map((value) => ({ value })))),
+				() => loop(async(list())), () => loop(sync([new Proxy(Promise.resolve(), {}), 1])), () => loop([new Proxy(Promise.resolve(), {})]),
+				() => loop([Promise.reject(new RangeError())]), () => loop(null), () => loop({}), () => loop(sync([1])),
+			];
+			// These wait before the browser goes on with the iteration, or ends it.
+			const head = async (iterable) => { for (const { a = await 1 } of iterable) { log(a); if (a === 2) break; } };
+			const pattern = async (iterable) => { const [a = await 1, b = await 2, ...rest] = iterable; log(rest.length); };
+			const failing = async (iterable) => { try { const [a = await Promise.reject(1)] = iterable; } catch (error) { log(error.name ?? error); } };
+			steps.push(
+				() => head(sync(wrapped())), () => pattern(sync(wrapped())), () => pattern([]), () => pattern(sync([])),
+				() => failing(sync([{}])), () => failing(null), () => failing({ [Symbol.iterator]: 1 }),
+			);
+			for (const method of ['next', 'return', 'throw']) {
+				steps.push(() => delegate((function* () { yield* sync(wrapped()); })(), method));
+				steps.push(() => delegate((async function* () { yield* sync(wrapped()); })(), method));
+				steps.push(() => delegate((async function* () { yield* async(wrapped()); })(), method));
+			}
+			for (const step of steps) { log('step'); await Promise.all([ticks(), step()]); }
+			Object.defineProperty(Promise.prototype, 'constructor', { get() { log('constructor of all'); return Promise; } });
+			await loop([1, Promise.resolve({ a: 5 })]);
+			await loop(async(list().map((value) => ({ value }))));
+			return order.join('\\n');
+		})()`);
+		expect(original).toContain('body 3');
 		expect(instrumented).toBe(original);
 	});
 

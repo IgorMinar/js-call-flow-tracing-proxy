@@ -48,11 +48,17 @@ function defineHooks(
 	/** Synchronous functions have a stack depth. */
 	type Token = number | Activation;
 
-	const { defineProperty } = Object;
+	const { defineProperty, getOwnPropertyDescriptor, getPrototypeOf, hasOwn } = Object;
 	const { apply } = Reflect;
 	const { asyncIterator, dispose, iterator } = Symbol as SymbolConstructor & { dispose?: symbol };
 	// oxlint-disable-next-line eslint/no-eval -- only compared
 	const nativeEval = globalThis.eval;
+	const NativePromise = Promise;
+	const promisePrototype = Promise.prototype;
+	// oxlint-disable-next-line typescript/unbound-method -- apply() sets `this`
+	const { resolve } = Promise;
+	// oxlint-disable-next-line typescript/unbound-method -- apply() sets `this`
+	const { then } = promisePrototype;
 	const stack: Record<number, Frame> = { __proto__: null } as never;
 	let depth = 0;
 	let activations = 0;
@@ -104,32 +110,86 @@ function defineHooks(
 		emit('exit', token);
 	};
 
-	/** Makes the iterable of a `for await` suspend the activation whenever the loop waits. */
-	const suspendingIterable = (token: Activation, iterable: any) => {
+	/** Brings the activation back to the stack for the methods of an iterator, see the real runtime. */
+	const wrapIterable = (
+		token: Activation,
+		iterable: any,
+		leaves: boolean,
+		afterNext = (result: unknown, _isAsync: boolean) => result,
+	) => {
 		if (iterable === null || iterable === undefined) return iterable;
-		const suspending = (method: unknown, receiver: object) =>
-			typeof method !== 'function'
-				? method
-				: function (...args: unknown[]) {
-						const result = apply(method, receiver, args);
-						suspend(token);
-						return result;
-					};
-		const getIterator = (method: unknown) =>
+		const wrapFactory = (method: unknown, isAsync: boolean) =>
 			typeof method !== 'function'
 				? method
 				: () => {
 						const inner: any = apply(method, iterable, []);
 						if ((typeof inner !== 'object' && typeof inner !== 'function') || inner === null) return inner;
-						const outer = { __proto__: null, next: suspending(inner.next, inner) };
-						return defineProperty(outer, 'return', { get: () => suspending(inner.return, inner) });
+						const wrapMethod = (method: unknown, after = (result: unknown) => result) =>
+							typeof method !== 'function'
+								? method
+								: function (...args: unknown[]) {
+										restore(token);
+										if (!leaves) return apply(method, inner, args);
+										let result;
+										try {
+											result = apply(method, inner, args);
+										} catch (error) {
+											if (!isAsync) suspend(token);
+											throw error;
+										}
+										suspend(token);
+										return after(result);
+									};
+						return {
+							__proto__: null,
+							next: wrapMethod(inner.next, (result) => afterNext(result, isAsync)),
+							get return() {
+								const method = inner.return;
+								if (leaves && !isAsync && typeof method !== 'function') suspend(token);
+								return wrapMethod(method);
+							},
+							get throw() {
+								return wrapMethod(inner.throw);
+							},
+						};
 					};
-		const asyncMethod = iterable[asyncIterator];
-		if (asyncMethod !== undefined && asyncMethod !== null) {
-			return { __proto__: null, [asyncIterator]: getIterator(asyncMethod) };
+		return {
+			__proto__: null,
+			get [asyncIterator]() {
+				return wrapFactory(iterable[asyncIterator], true);
+			},
+			get [iterator]() {
+				return wrapFactory(iterable[iterator], false);
+			},
+		};
+	};
+
+	/** Resumes the activation right before the loop goes on, see the real runtime. */
+	const resumeInLoop = (token: Activation) => (result: any, isAsync: boolean) => {
+		const back = () => restore(token);
+		const waitForOneMore = () => {
+			afterSettled(undefined, back);
+		};
+		if (isAsync) return afterSettled(result, back);
+		if ((typeof result !== 'object' && typeof result !== 'function') || result === null) return result;
+		const { done, value } = result;
+		return {
+			__proto__: null,
+			done,
+			value: done ? value : afterSettled(value, waitForOneMore),
+		};
+	};
+	const afterSettled = (value: unknown, callback: () => void) => {
+		try {
+			if (getOwnPropertyDescriptor(promisePrototype, 'constructor')?.value !== NativePromise) return value;
+			const isPromise = typeof value === 'object' && value !== null && getPrototypeOf(value) === promisePrototype;
+			if (isPromise && hasOwn(value, 'constructor')) return value;
+			const promise = apply(resolve, NativePromise, [value]);
+			void apply(then, promise, [callback, callback]);
+			return promise;
+		} catch {
+			return value;
 		}
-		// Without `Symbol.asyncIterator`, the engine converts the synchronous iterator as it does without the hook.
-		return { __proto__: null, [iterator]: getIterator(iterable[iterator]) };
 	};
 
 	const hooks: Record<string, Function> = {
@@ -145,6 +205,8 @@ function defineHooks(
 			const activation = enterAsync(id);
 			return defineProperty(activation, dispose!, { value: () => exit(activation) });
 		},
+		__ftUY: (token: Activation) => ({ __proto__: null, [dispose!]: () => suspend(token) }),
+		__ftUC: (token: Activation) => ({ __proto__: null, [dispose!]: () => restore(token) }),
 		__ftY: (token: Activation, value: unknown) => {
 			suspend(token);
 			return value;
@@ -158,7 +220,9 @@ function defineHooks(
 			restore(token);
 			emit('caught', stack[depth - 1]!);
 		},
-		__ftW: suspendingIterable,
+		__ftW: (token: Activation, iterable: unknown) => wrapIterable(token, iterable, true, resumeInLoop(token)),
+		__ftD: (token: Activation, iterable: unknown) => wrapIterable(token, iterable, true),
+		__ftO: (token: Activation, iterable: unknown) => wrapIterable(token, iterable, false),
 		__ftS: enter,
 		// A script can run inside a function, so there can be other frames below it.
 		__ftZ: (id: number) => {

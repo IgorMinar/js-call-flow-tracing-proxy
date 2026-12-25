@@ -18,9 +18,9 @@ const sha256 = (text: string): string => `sha256-${createHash('sha256').update(t
 
 /** The page puts its results here, as JSON. */
 async function readResult(page: Page): Promise<unknown> {
-	const html = page.locator('html[data-result]');
-	await html.waitFor({ state: 'attached' });
-	return JSON.parse((await html.getAttribute('data-result')) ?? '');
+	const root = page.locator(':root[data-result]');
+	await root.waitFor({ state: 'attached' });
+	return JSON.parse((await root.getAttribute('data-result')) ?? '');
 }
 
 async function minify(source: string): Promise<string> {
@@ -47,14 +47,16 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 	async function runBoth(
 		files: Record<string, string>,
 		options: Partial<RecordOptions> = {},
+		start = '',
 	): Promise<{ original: unknown; recorded: unknown; recording: Recording }> {
 		const app = await serveFiles(files);
 		apps.push(app);
+		const url = app.url + start;
 		const { context, close } = await startBrowser({ name: browser });
 		let original: unknown;
 		try {
 			const page = await context.newPage();
-			await page.goto(app.url);
+			await page.goto(url);
 			original = await readResult(page);
 		} finally {
 			await close();
@@ -64,7 +66,7 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 			recorded = await readResult(page);
 		};
 		const out = inFolder(`recording-${apps.length}`);
-		const [folder] = await record({ url: app.url, browser, scenario, out, ...options });
+		const [folder] = await record({ url, browser, scenario, out, ...options });
 		return { original, recorded, recording: readRecording(folder!) };
 	}
 
@@ -116,6 +118,28 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 		expect(recorded).toEqual(original);
 		expect(original).toEqual(expect.arrayContaining(['a', 'root', 'child', 'late', true, 5]));
 		expect(recording.info.options.values).toBe(true);
+	});
+
+	it.each([
+		['XHTML', 'page.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><head><script src="/app.js"/></head></html>'],
+		['SVG', 'image.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script href="/app.js"/></svg>'],
+	])('runs in %s documents, where the runtime is missing', async (_, name, document) => {
+		const app = `
+			const log = [];
+			function* numbers() { log.push(yield 1); return 2; }
+			function* delegate() { log.push(yield* numbers()); }
+			async function* pages() { yield* delegate(); return log.push('returned'); }
+			(async () => {
+				for await (const page of pages()) log.push(page);
+				for (const [x = await 3] of [[], [4]]) log.push(x);
+				{ using x = { [Symbol.dispose]: () => log.push('disposed') }; await null; log.push('using'); }
+				{ await using x = { [Symbol.asyncDispose]: async () => log.push('disposed later') }; log.push('await using'); }
+				document.documentElement.setAttribute('data-result', JSON.stringify(log));
+			})();`;
+		const { original, recorded, recording } = await runBoth({ [`/${name}`]: document, '/app.js': app }, {}, name);
+		expect(original).toEqual([1, null, 2, 'returned', 3, 4, 'using', 'disposed', 'await using', 'disposed later']);
+		expect(recorded).toEqual(original);
+		expect(recording.info.warnings.join('\n')).toContain('The runtime is missing in ');
 	});
 
 	it('can fail, and the recording says so', async () => {

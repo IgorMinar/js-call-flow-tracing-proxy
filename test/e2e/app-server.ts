@@ -9,7 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
 
 const FIXTURES = fileURLToPath(new URL('../fixtures', import.meta.url));
-const CONTENT_TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript' };
+const CONTENT_TYPES: Record<string, string> = {
+	'.html': 'text/html',
+	'.js': 'text/javascript',
+	'.svg': 'image/svg+xml',
+	'.xhtml': 'application/xhtml+xml',
+};
 /** In ms. Responses overlap in another way in every recording. */
 const MAX_LATENCY = 30;
 

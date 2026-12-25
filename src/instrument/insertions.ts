@@ -45,29 +45,37 @@ export const TEXTS = {
 
 	/** Around `await x`, `yield x` and `yield* x`. */
 	resume: '__ftR(__ft,',
-	/** Around their operand. */
+	/** Around the operand of the first two. */
 	suspend: '__ftY(__ft,',
-	/** Closes both. */
+	/** Around the operand of `yield*`. */
+	delegate: '__ftD(__ft,',
+	/** Closes `resume`, and the one around the operand. */
 	suspendEnd: ',__ft))',
 	/** The missing operand of `yield`. Also closes `resume`. */
 	suspendWithoutOperand: '/*__ft*/__ftY(__ft,void __ft,__ft))',
 	/** Closes `suspend` around the operand of `return` in an async generator, which waits for it like `await`. */
 	suspendForReturnEnd: ',__ftY)',
 
-	/** Around a whole `for await` loop, with its labels. */
-	forAwait: '{/*__ft*/',
-	forAwaitEnd: '__ftC(__ft);/*__ft*/}',
+	/** Around a statement that can end with the activation away from the stack, also with `break`, `continue` or an error. */
+	restoreAfter: '{/*__ft*/try{',
+	restoreAfterEnd: '}finally{__ftC(__ft);/*__ft*/}}',
+
 	forAwaitIterable: '__ftW(__ft,',
 	forAwaitIterableEnd: ',__ftW)',
-	forAwaitBody: '{/*__ft*/__ftC(__ft);',
-	forAwaitBodyEnd: '/*__ft*/}',
+	/** Around the iterable of a `for...of` loop or an array pattern that waits between the steps of the iteration. */
+	slowIterable: '__ftO(__ft,',
+	slowIterableEnd: ',__ftO)',
+	/** After the last `await using` of a block, or its last `using`, which can end without a semicolon. */
+	suspendAtEnd: ';using __ftd=__ftUY(__ft);',
+	restoreAtEnd: ';using __ftd=__ftUC(__ft);',
+	/** Around the body of a loop that waits before each iteration. */
+	restoreBefore: '{/*__ft*/__ftC(__ft);',
+	restoreBeforeEnd: '/*__ft*/}',
 
 	/** At the start of a `finally` block, where control arrives after frames were left without their exit. */
 	restore: '__ftC(__ft);',
 	/** At the start of a `catch` block. */
 	caught: '__ftK(__ft);',
-	/** After a statement, which can end without a semicolon. */
-	restoreAfterStatement: ';__ftC(__ft);',
 
 	/** Around the first argument of `eval()`. */
 	evalCode: '__ftV(eval,',
@@ -96,6 +104,15 @@ export const TEXTS = {
 	/** Between a keyword and a hook, where the original had none: `yield/re/`. */
 	separator: '/*__ft*/',
 } as const;
+
+/**
+ * The functions that instrumented code calls. A realm without the runtime gets others with these names, which return
+ * their second argument. So a hook that takes a value has to take it there.
+ */
+export function hookNames(): string[] {
+	const texts = [...Object.values(PROLOGUES), ...Object.values(TEXTS)];
+	return [...new Set(texts.flatMap((text) => text.match(/__ft[A-Z]+/g) ?? []))];
+}
 
 export function withId(text: string, id: number): string {
 	return text.replace('#', String(id));

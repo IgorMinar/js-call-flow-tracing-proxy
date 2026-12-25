@@ -1,5 +1,7 @@
 import vm from 'node:vm';
 import { describe, expect, test, vi } from 'vitest';
+import { hookNames } from '../instrument/insertions.ts';
+import { instrumentSource, supportsUsing } from '../instrument/test-helpers.ts';
 import {
 	createPageScripts,
 	escapeForInlineScript,
@@ -101,6 +103,43 @@ describe('the guard', () => {
 		expect(requests).toEqual([
 			expect.stringContaining('https://app.test/__ft_1/warning The runtime is missing in https://app.test/page'),
 		]);
+	});
+
+	test.skipIf(!supportsUsing)('installs every hook, so that all code does the same without the runtime', async () => {
+		const source = `var result = (async () => {
+			const log = [];
+			const note = (value) => (log.push(value), value);
+			const nothing = () => {};
+			const resource = (name) => ({ [Symbol.dispose]: () => note(name) });
+			const indirectEval = eval;
+			class Item { size = note(1); static { note('static'); } }
+			function* inner() { note(yield 1); return 2; }
+			function* outer() { note(yield* inner()); }
+			async function* pages() { yield* outer(); yield; return note('returned'); }
+			function own(own) { function own() { return 'own'; } return own(); }
+			async function ownAsync(own) { function own() { return 'own async'; } return own(); }
+			for await (const page of pages()) note(page ?? 'no page');
+			for (const [x = await note(3)] of [[], [4]]) note(x);
+			const [y = await 5] = new Set();
+			{ using a = resource('using'); note(y); await null; }
+			{ await using b = resource('await using'); note('b'); }
+			for (await using c of [resource('c')]) note('loop');
+			try { nothing(); throw new Item().size; } catch (error) { note(error); } finally { note(own() + (await ownAsync())); }
+			note(eval('6') + indirectEval('7') + globalThis.eval('8'));
+			await import('data:text/javascript,').catch(nothing);
+			return log.join();
+		})()`;
+		const { code } = instrumentSource(source, 'script', { values: true });
+		expect(hookNames().filter((name) => !code.includes(`${name}(`))).toEqual([]);
+
+		const run = (code: string): unknown => {
+			const { context } = createRealm();
+			vm.runInContext(code, context);
+			return context.result;
+		};
+		const original = await run(source);
+		expect(await run(guard + code)).toBe(original);
+		expect(original).toContain('own async');
 	});
 
 	test('loads the runtime in a worker', () => {

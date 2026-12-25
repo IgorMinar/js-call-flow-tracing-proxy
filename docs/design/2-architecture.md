@@ -45,8 +45,12 @@ function total(items) {
 | `__ftY(token, value)`       | before `await` or `yield`: the activation leaves the stack                      |
 | `__ftR(token, value)`       | after `await` or `yield`: the activation returns to the stack                   |
 | `__ftK(token)`              | start of a `catch` block: repairs the stack, and records the exception          |
-| `__ftC(token)`              | start of a `finally` block, and after `for await`: repairs the stack            |
-| `__ftW(token, iterable)`    | the iterable of `for await`                                                     |
+| `__ftC(token)`              | start of a `finally` block, and after loops that wait: repairs the stack        |
+| `__ftW(token, iterable)`    | the iterable of `for await`: the activation is back before the loop goes on     |
+| `__ftD(token, iterable)`    | the iterable of `yield*`: the activation is back while its iterator runs        |
+| `__ftO(token, iterable)`    | an iterable that the function iterates over while it can wait in between        |
+| `__ftUC(token)`             | end of a block with `using`: does the same as `__ftC`. Used with `using`.       |
+| `__ftUY(token)`             | end of a block with `await using`: does the same as `__ftY`. Used with `using`. |
 | `__ftS(id)`, `__ftZ(id)`    | start and end of a classic script                                               |
 | `__ftV(eval, code)`         | the argument of a direct call of `eval`                                         |
 | `__ftQ(0, eval)`            | `eval` where its value is read, as in `const run = eval`                        |

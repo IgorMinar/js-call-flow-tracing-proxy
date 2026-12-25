@@ -1,10 +1,17 @@
 import { expect, it } from 'vitest';
+import { hookNames } from '../../instrument/insertions.ts';
 import { describeInBrowsers, pageWith } from '../testing/browsers.ts';
 import { dedent } from '../testing/dedent.ts';
 
 const DONE = 'document.documentElement.dataset.done = "";';
 
 describeInBrowsers('recording', (open) => {
+	it('has all the hooks that instrumented code calls', async () => {
+		const { page } = await open({ files: pageWith('') });
+		const isMissing = `(name) => typeof globalThis[name] !== 'function'`;
+		expect(await page.evaluate(`${JSON.stringify(hookNames())}.filter(${isMissing})`)).toEqual([]);
+	});
+
 	it('records calls, async functions, generators and caught errors', async () => {
 		const { finish } = await open({
 			files: pageWith(`
@@ -36,6 +43,53 @@ describeInBrowsers('recording', (open) => {
 						inner
 					inner
 					...numbers
+			`),
+		);
+	});
+
+	it('shows calls in the function whose iteration made them', async () => {
+		const { finish } = await open({
+			files: pageWith(`
+				function* numbers() { try { yield 1; yield 2; } finally { close(); } }
+				function close() {}
+				function* delegate() { yield* numbers(); }
+				function fallback() {}
+				async function* pages() { yield {}; }
+				async function loop(list) { for await (const { title = fallback() } of list) if (title) break; }
+				async function main() {
+					for (const n of delegate()) break;
+					await loop([{}, Promise.resolve({ title: 'x' })]);
+					await loop(pages());
+					${DONE}
+				}
+				main();
+			`),
+		});
+		const agent = await finish();
+		expect(agent.draw()).toBe(
+			dedent(`
+				[script]
+					(script)
+						main
+							delegate
+								numbers
+							...delegate
+								...numbers
+									close
+							...delegate
+							loop
+				...loop
+					fallback
+				...loop
+				...loop
+				...main
+					loop
+						pages
+				...loop
+					fallback
+					...pages
+				...loop
+				...main
 			`),
 		);
 	});

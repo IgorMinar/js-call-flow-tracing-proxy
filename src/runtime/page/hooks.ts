@@ -2,7 +2,17 @@ import { Op } from '../protocol.ts';
 import { isCodeUrl } from './code-urls.ts';
 import { createEvalHooks } from './eval.ts';
 import { DEPTH, EDGE, IMPLICIT, LENGTH } from './event-log.ts';
-import { apply, defineProperty, isCallable, isObject, toDomString, type Callable } from './intrinsics.ts';
+import {
+	apply,
+	defineProperty,
+	getOwnPropertyDescriptor,
+	getPrototypeOf,
+	hasOwn,
+	isCallable,
+	isObject,
+	toDomString,
+	type Callable,
+} from './intrinsics.ts';
 import type { Agent, Realm } from './agent.ts';
 import type { ExternalCause } from './stack.ts';
 import { describeValue } from './values.ts';
@@ -40,6 +50,11 @@ export function installHooks(agent: Agent, realm: Realm): void {
 	// Not all browsers have it. Those can't run the code that needs it, either.
 	const dispose: symbol | undefined = Symbol.dispose;
 	const nativeEval = global.eval;
+	const { Promise } = global;
+	// oxlint-disable-next-line typescript/unbound-method -- apply() sets `this`
+	const { resolve } = Promise;
+	// oxlint-disable-next-line typescript/unbound-method -- apply() sets `this`
+	const { then } = Promise.prototype;
 
 	/** String ids of the return values of synchronous calls, by depth. */
 	const values = new Int32Array(hasValues ? frames.length : 0);
@@ -158,35 +173,107 @@ export function installHooks(agent: Agent, realm: Realm): void {
 	}
 
 	/**
-	 * Wraps the iterable of `for await`. The loop waits after `next()` and `return()` hand out their promises, so that's
-	 * where the activation leaves the stack.
+	 * Wraps an iterable, so that the activation is on the stack whenever the browser calls a method of its iterator.
+	 *
+	 * @param leaves Whether the function waits, or gives control to its caller, after each of these calls. That's so in
+	 *   `for await` and `yield*`.
+	 * @param afterNext Gets the result of `next()`, and returns what the browser should get.
 	 */
-	function wrapAsyncIterable(activation: Activation, iterable: any): unknown {
+	function wrapIterable(
+		activation: Activation,
+		iterable: any,
+		leaves: boolean,
+		afterNext?: (activation: Activation, result: unknown, isAsync: boolean) => unknown,
+	): unknown {
 		if (iterable === null || iterable === undefined) return iterable;
-		const suspendAfter = (method: Callable, iterator: unknown): Callable =>
-			function () {
-				return suspend(activation, apply(method, iterator, arguments));
-			};
-		const wrapIterator = (iterator: any): unknown => {
+		const wrapIterator = (iterator: any, isAsync: boolean): unknown => {
 			if (!isObject(iterator)) return iterator;
-			const { next } = iterator as { next: unknown };
+			const methods = iterator as { next: unknown; return: unknown; throw: unknown };
+			const wrapMethod = (method: unknown, after?: typeof afterNext): unknown => {
+				if (!isCallable(method)) return method;
+				return function () {
+					restore(activation);
+					if (!leaves) return apply(method, iterator, arguments);
+					let result: unknown;
+					try {
+						result = apply(method, iterator, arguments);
+					} catch (error) {
+						// The browser turns the errors of a synchronous iterator into promises, and waits.
+						if (!isAsync) suspend(activation, undefined);
+						throw error;
+					}
+					suspend(activation, undefined);
+					return after ? after(activation, result, isAsync) : result;
+				};
+			};
 			return {
 				__proto__: null,
-				next: isCallable(next) ? suspendAfter(next, iterator) : next,
+				next: wrapMethod(methods.next, afterNext),
 				get return() {
-					const method = (iterator as { return?: unknown }).return;
-					return isCallable(method) ? suspendAfter(method, iterator) : method;
+					const method = methods.return;
+					// It also waits if a synchronous iterator has no such method.
+					if (leaves && !isAsync && !isCallable(method)) suspend(activation, undefined);
+					return wrapMethod(method);
+				},
+				get throw() {
+					return wrapMethod(methods.throw);
 				},
 			};
 		};
-		const wrapMethod = (method: unknown): unknown =>
-			isCallable(method) ? () => wrapIterator(apply(method, iterable, [])) : method;
+		const wrapFactory = (method: unknown, isAsync: boolean): unknown =>
+			isCallable(method) ? () => wrapIterator(apply(method, iterable, []), isAsync) : method;
+		return {
+			__proto__: null,
+			get [asyncIterator]() {
+				return wrapFactory(iterable[asyncIterator], true);
+			},
+			// The browser only reads it if it needs a synchronous iterator, or if there's no other.
+			get [iterator]() {
+				return wrapFactory(iterable[iterator], false);
+			},
+		};
+	}
 
-		// The browser converts a synchronous iterator itself, so tell it which kind this is.
-		const asyncMethod: unknown = iterable[asyncIterator];
-		return asyncMethod === undefined || asyncMethod === null
-			? { __proto__: null, [iterator]: wrapMethod(iterable[iterator]) }
-			: { __proto__: null, [asyncIterator]: wrapMethod(asyncMethod) };
+	/**
+	 * The head of a `for await` loop can call functions, as in `for await (const { a = f() } of list)`. So the activation
+	 * has to be back on the stack before that. The browser goes on in a reaction to a promise. Another reaction that is
+	 * registered right before it also runs right before it, so nothing can happen in between.
+	 */
+	function resumeInLoop(activation: Activation, result: unknown, isAsync: boolean): unknown {
+		const back = (): void => resume(activation);
+		const waitForOneMore = (): void => {
+			afterSettled(undefined, back);
+		};
+		if (isAsync) return afterSettled(result, back);
+		if (!isObject(result)) return result;
+		// The browser reads the same, and then waits for the value and for one more promise.
+		const { done, value } = result as IteratorResult<unknown>;
+		return {
+			__proto__: null,
+			done,
+			value: done ? value : afterSettled(value, waitForOneMore),
+		};
+	}
+
+	/**
+	 * Converts a value to a promise in the same way as `await`, and registers a callback on it. The callback must not return
+	 * a promise, because the browser would call its `then()`, which records it.
+	 *
+	 * @returns What the browser should wait for instead of the value, so that the conversion only happens once.
+	 */
+	function afterSettled(value: unknown, callback: () => void): unknown {
+		try {
+			// The browser reads `constructor` again. The application could only notice that if it replaced the property.
+			if (getOwnPropertyDescriptor(Promise.prototype, 'constructor')?.value !== Promise) return value;
+			const isPromise = isObject(value) && getPrototypeOf(value) === Promise.prototype;
+			if (isPromise && hasOwn(value, 'constructor')) return value;
+			const promise = apply(resolve, Promise, [value]);
+			apply(then, promise, [callback, callback]);
+			return promise;
+		} catch {
+			// The browser gets the same error for this value.
+			return value;
+		}
 	}
 
 	/** For `using`, which calls it at the end of the body. */
@@ -217,6 +304,8 @@ export function installHooks(agent: Agent, realm: Realm): void {
 			defineProperty(activation, dispose!, { value: () => exit(activation) });
 			return activation;
 		},
+		__ftUY: (activation: Activation) => ({ __proto__: null, [dispose!]: () => suspend(activation, undefined) }),
+		__ftUC: (activation: Activation) => ({ __proto__: null, [dispose!]: () => restore(activation) }),
 		__ftY: suspend,
 		__ftR<T>(activation: Activation, value: T): T {
 			restore(activation);
@@ -224,7 +313,9 @@ export function installHooks(agent: Agent, realm: Realm): void {
 		},
 		__ftC: restore,
 		__ftK: noteCaught,
-		__ftW: wrapAsyncIterable,
+		__ftW: (activation: Activation, iterable: unknown) => wrapIterable(activation, iterable, true, resumeInLoop),
+		__ftD: (activation: Activation, iterable: unknown) => wrapIterable(activation, iterable, true),
+		__ftO: (activation: Activation, iterable: unknown) => wrapIterable(activation, iterable, false),
 		__ftS(fn: number) {
 			realm.originalMarkup?.restoreCurrentScript();
 			stack.beginScript(agent.dynamicCode.causeOf(fn) ?? realm.scriptSource, fn);

@@ -2,10 +2,8 @@
  * The code that the proxy adds to documents, workers and scripts. The runtime itself comes from `src/runtime`; this is
  * only what connects it to the page.
  */
+import { hookNames } from '../instrument/insertions.ts';
 import { HOOK_PREFIX, type RuntimeConfig } from '../runtime/protocol.ts';
-
-/** Suffixes of all the hooks that instrumented code calls. */
-const HOOKS = ['E', 'X', 'A', 'N', 'U', 'UA', 'Y', 'R', 'C', 'K', 'W', 'S', 'Z', 'V', 'Q', 'G', 'I', 'P'];
 
 /** The last characters of a guard. */
 const GUARD_END = `/*${HOOK_PREFIX}Guard*/`;
@@ -118,9 +116,8 @@ function createGuard(path: string): string {
 			try{for(let w=g;!source&&w.parent&&w!==w.parent;){w=w.parent;if(w.${HOOK_PREFIX}E)source=w}}catch{}
 			if(!source&&g.importScripts&&!g.${HOOK_PREFIX}Error)try{importScripts(g.origin+"${path}/runtime.js")}catch{}
 			if(g.${HOOK_PREFIX}E)return;
-			for(const name of "${HOOKS.join(' ')}".split(" "))
-				Object.defineProperty(g,"${HOOK_PREFIX}"+name,
-					{configurable:true,writable:true,value:source?source["${HOOK_PREFIX}"+name]:(token,value)=>value});
+			for(const name of "${hookNames().join(' ')}".split(" "))
+				Object.defineProperty(g,name,{configurable:true,writable:true,value:source?source[name]:(token,value)=>value});
 			if(!source)try{
 				fetch(g.origin+"${path}/warning",{method:"POST",mode:"no-cors",
 					body:"The runtime is missing in "+g.location.href+", so its calls aren't recorded. "+(g.${HOOK_PREFIX}Error||"")}).catch(()=>{})

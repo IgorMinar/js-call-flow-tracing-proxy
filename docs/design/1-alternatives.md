@@ -132,7 +132,7 @@ Development only: TypeScript, Vitest, tsdown, cspell and changesets, as in Web F
 ## Known limits
 
 - Instrumented code runs slower: 1.1 to 1.8 times on React benchmarks, and up to 3.8 times on tight numeric loops.
-- Code that depends on very deep recursion can run out of stack sooner. In one test, 5,000 nested calls still worked and 7,000 didn't.
+- Code that depends on very deep recursion can run out of stack sooner. In one test, 5,000 nested calls still worked and 7,000 didn't. Generators that call themselves with `yield*` reach about half of the depth.
 - An application that inspects itself can notice the instrumentation, for example through extra lines in `Error.stack`.
-- With `yield*`, `await using`, and default values in the head of a `for await` loop, some calls are shown under the wrong parent. It's the same in every recording, so it doesn't cause false differences.
+- A few calls are shown below the caller of a function, or without a parent, instead of in the function itself. `await using` makes them to dispose of something, and the browser makes them to close an iterator if a function ends while it waits in some array patterns, such as `const { a: [b = await c] } = d` or `a = [b = await c] = d`. It's the same in every recording, so it doesn't cause false differences.
 - We haven't tested a production site that uses Web Fragments, Safari itself, or a regular Firefox release yet.
