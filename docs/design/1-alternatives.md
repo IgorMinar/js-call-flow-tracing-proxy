@@ -133,11 +133,21 @@ Development only: TypeScript, Vitest, tsdown, cspell and changesets, as in Web F
 
 - Instrumented code runs slower: 1.1 to 1.8 times on React benchmarks, and up to 3.8 times on tight numeric loops.
 - Code that depends on very deep recursion can run out of stack sooner. In one test, 5,000 nested calls still worked and 7,000 didn't. Generators that call themselves with `yield*` reach about half of the depth.
-- An application that inspects itself can notice the instrumentation, for example through extra lines in `Error.stack`.
+- An application that inspects itself can notice the instrumentation, for example through extra lines in `Error.stack`, or through the browser's message about a value that can't be iterated with `yield*` or `for await`.
+- With Trusted Types, a `default` policy gets the instrumented code of `eval()` instead of the original. In Chromium and WebKit, a new script whose code comes from a text node also runs, although the browser would refuse it.
+- In code that `new Function()` or `(0, eval)()` creates, a relative `import()` is relative to the page, and not to the script that creates the code.
+- On plain HTTP, other than for `localhost`, browsers don't tell the proxy what a request is for. So a script that the application loads with `fetch()` contains trace calls there.
 - The `srcdoc` attribute of an iframe has the changed document. The runtime hides it from the application, except in CSS selectors, in XPath, and in the `nodeValue` and `textContent` of the attribute node.
 - A few calls are shown below the caller of a function, or without a parent, instead of in the function itself. `await using` makes them to dispose of something, and the browser makes them to close an iterator if a function ends while it waits in some array patterns, such as `const { a: [b = await c] } = d` or `a = [b = await c] = d`. It's the same in every recording, so it doesn't cause false differences.
-- A custom element that observes an attribute such as `onclick` gets two more calls of `attributeChangedCallback()`, with instrumented code as one of the values.
+- A custom element that observes an attribute such as `onclick` gets two more calls of `attributeChangedCallback()`, with instrumented code as one of the values. A customized `<script>` element that gets its code after it was added gets them for `type`.
 - A mutation observer also gets what happens in an element that was removed earlier in the same task. It misses that if the application adds a script or an event handler attribute in between, because the runtime then changes for a moment what the observer watches.
+- While a page loads, mutation observers can run before promise callbacks that were registered earlier. That only happens after changes by a script without instrumentation, or by a custom element that is part of the HTML.
+- While a page loads, scripts can read instrumented code in templates and in declarative shadow roots, and in the last inline script that the browser has read, until it runs. If an application adds several scripts at once, the first ones can read it in the others.
+- In an iframe with `sandbox="allow-same-origin"`, but without scripts, nothing removes the inserted code. The page around it can read it.
+- The attribute `integrity` of a script or a link moves to the end of its attributes.
+- If a `catch` block catches a `Proxy`, the runtime calls the proxy's traps to read the name and the message of the error.
+- In Chromium, once an iframe is removed, its `queueMicrotask()` and its mutation observers don't call functions of the page around it anymore.
+- If a page uses the same file as code and as data, or as a script and as a module, the browser loads it again for each use, because it gets different answers.
 - The virtual clock doesn't change performance entries, such as those of `performance.mark()`, and the time of animations. They show the real time, so they can be ahead of `performance.now()`.
 - Two iframes of the same origin inside a page of another origin are recorded like separate windows, because the runtime finds the others through the windows around them. A call from one to the other has no caller in the recording, and their virtual clocks can differ by up to 50 ms.
 - We haven't tested a production site that uses Web Fragments, Safari itself, or a regular Firefox release yet.
