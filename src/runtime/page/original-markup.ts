@@ -42,8 +42,9 @@ export function createOriginalMarkup(
 	const disconnect = methodOf(MutationObserver.prototype, 'disconnect');
 	const addListener = methodOf(EventTarget.prototype, 'addEventListener');
 
-	/** Whether the parser is done with an element. The browser only reads a script at its end tag. */
+	/** Whether the browser is done with what the proxy changed in an element. It only reads a script at its end tag. */
 	function isComplete(element: Element): boolean {
+		if (dom.localName(element) !== 'script') return true;
 		for (let node: Node | null = element; node; node = parentOf(node)) if (nextSiblingOf(node)) return true;
 		return false;
 	}

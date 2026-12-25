@@ -435,7 +435,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 					finish();
 				});
 			`,
-			`<div>
+			`<div onclick="'ancestor'">
 				<script>const seen = [];</script>
 				<script type="module">() => 1</script>
 				<p id="first" onclick="'before ' + this.id"></p>
@@ -449,7 +449,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 			{ '/sync.js': takeOver('sync'), '/async.js': takeOver('async'), '/slow.css': '' },
 		);
 		const inModule = '<script type="module">() => 1</script>';
-		expect(plain[0]).toContain(`sync; 'before ' + this.id; id,onclick; ${inModule}; `);
+		expect(plain[0]).toContain(`sync; 'ancestor'; onclick; sync; 'before ' + this.id; id,onclick; ${inModule}; `);
 		expect(plain[0]).toContain(`async; 2; onclick; async; 'before the last one'; onclick; ${inModule}; `);
 		expect(traced).toEqual(plain);
 	});
