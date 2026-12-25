@@ -37,8 +37,11 @@ export interface TaskCounter {
 /** Between two reactions of the application there can be microtasks of the browser. It takes at most 12 of them. */
 const MAX_IDLE_MICROTASKS = 12;
 
-/** `requestAnimationFrame()` gives a parent document and an iframe the same time, but relative to different origins. */
-const FRAME_TIME_TOLERANCE = 1;
+/**
+ * `requestAnimationFrame()` gives a parent document and an iframe the same time, but relative to different origins.
+ * Browsers round both the time and the origin.
+ */
+const FRAME_TIME_TOLERANCE = 2;
 
 /**
  * Finds out which callbacks ran in the same task. Browsers don't tell that to a page, but a task ends when no microtask

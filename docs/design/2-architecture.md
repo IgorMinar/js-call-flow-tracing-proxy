@@ -60,7 +60,7 @@ Function ids are numbers. The recorder gives each script a block of ids, startin
 
 - One stack and one event buffer per agent. A same-origin iframe uses the state of its parent window, because they share an event loop. Each realm gets its own hooks.
 - It wraps the browser's scheduling functions to learn which call registered a callback. If a wrapper is missing, the calls are still recorded, under a root of kind `unknown`. We can lose a cause, but never a call.
-- The virtual clock stands still during a task, except that each reading moves it forward by 1/64 ms. That keeps code such as React's scheduler from taking a different path in each run.
+- The virtual clock stands still during a task, except that each reading moves it forward by about a microsecond. That keeps code such as React's scheduler from taking a different path in each run. A page and its iframes of the same origin share one clock.
 - `Function.prototype.toString()` returns the original source, and so do the DOM's ways to read markup, scripts and attributes. Elements that the proxy changed have the attribute `__ft`, which says what to give back. The runtime removes it before the application can see it.
 - Code that never goes through the network is instrumented in the page: `eval()`, `new Function()`, inserted scripts and markup, event handler attributes, `srcdoc`, and `blob:` and `data:` URLs. That's why the runtime contains the instrumenter.
 - It reports errors that the application doesn't catch. They can be the only sign that something is wrong.

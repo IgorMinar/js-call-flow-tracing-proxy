@@ -1,26 +1,31 @@
 import type { Agent, Realm } from './agent.ts';
-import { replaceConstructor, replaceMethod } from './patching.ts';
-import { apply, construct, floor, methodOf, round, type Constructor } from './intrinsics.ts';
+import { replaceConstructor, replaceGetter, replaceMethod } from './patching.ts';
+import { apply, construct, floor, methodOf, type Constructor } from './intrinsics.ts';
 
-/** Shows the virtual clock to the application, in `performance.now()` and `Date`. */
+/** Shows the virtual clock to the application. */
 export function installTime(agent: Agent, realm: Realm): void {
 	const { originals, clock } = agent;
 	if (!clock) return;
 	const { global } = realm;
-	const { performance } = global;
 
-	const elapsed = (): number => {
+	const read = (): number => {
 		// Reading the clock on an empty stack doesn't happen in traced code, but it must not stop the clock forever.
 		if (agent.stack.isIdle()) agent.startRoot('microtask');
-		return clock.read() - realm.clockOffset;
+		return clock.read();
 	};
-	const today = (): number => floor(round(performance.timeOrigin) + elapsed());
+	const today = (): number => agent.timeOrigin + floor(read());
 
 	replaceMethod(originals, global.Performance.prototype, 'now', (native) => ({
 		now(this: unknown) {
 			// The native method checks `this`.
 			apply(native, this, []);
-			return elapsed();
+			return read() - realm.clockOffset;
+		},
+	}));
+	replaceGetter(originals, global.Performance.prototype, 'timeOrigin', (native) => ({
+		timeOrigin(this: unknown) {
+			apply(native, this, []);
+			return agent.timeOrigin + realm.clockOffset;
 		},
 	}));
 

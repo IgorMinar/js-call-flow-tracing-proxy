@@ -190,6 +190,55 @@ describeInBrowsers('the virtual clock', (open) => {
 		});
 	});
 
+	it('is one clock for a page and its iframes', async () => {
+		const { problems } = await evaluate(
+			`async () => {
+				const problems = [];
+				const addFrame = (src) => new Promise((resolve) => {
+					const frame = document.createElement('iframe');
+					if (src) Object.assign(frame, { src, onload: () => resolve(frame.contentWindow) });
+					document.body.append(frame);
+					// Now the window already has the runtime when the page loads, and some browsers use the same window for it.
+					frame.contentWindow.performance.now();
+					if (!src) resolve(frame.contentWindow);
+				});
+				const windows = [window, await addFrame(), await addFrame('/frame.html'), await addFrame('/slow-frame.html')];
+				let last = 0;
+				const check = () => {
+					for (const { performance, Date, Event } of [...windows, ...windows]) {
+						const times = {
+							now: performance.timeOrigin + performance.now(),
+							event: performance.timeOrigin + new Event('x').timeStamp,
+							date: Date.now() + 1,
+							newDate: +new Date() + 1,
+						};
+						for (const name in times) if (times[name] < last) problems.push(name + ' ' + (times[name] - last));
+						last = times.now;
+						if (times.date - 1 > last) problems.push('date is ahead');
+						if (performance.now() < 0) problems.push('negative');
+					}
+				};
+				for (const { setTimeout, requestAnimationFrame, performance } of [...windows]) {
+					check();
+					await new Promise((resolve) => setTimeout(resolve, 3));
+					check();
+					const frame = performance.timeOrigin + await new Promise((resolve) => requestAnimationFrame(resolve));
+					if (frame < last) problems.push('frame ' + (frame - last));
+					for (const start = real(); real() - start < 10;);
+					// The time stands still, so this window is newer than the current time.
+					windows.push(await addFrame());
+					check();
+				}
+				const removed = windows[2];
+				document.querySelectorAll('iframe')[1].remove();
+				if (Math.abs(removed.Date.now() - Date.now()) > 1) problems.push('removed iframe');
+				return { problems };
+			}`,
+			{ '/frame.html': '<!doctype html>', '/slow-frame.html': '<!doctype html>' },
+		);
+		expect(problems).toEqual([]);
+	});
+
 	it('lets an application wait in a loop', async () => {
 		const { waited } = await evaluate(`async () => {
 			const start = real();

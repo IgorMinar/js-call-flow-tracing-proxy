@@ -9,7 +9,7 @@ import { createEventLog, type EventLog } from './event-log.ts';
 import { createEventRegistry, type EventRegistry } from './event-registry.ts';
 import type { OriginalMarkup } from './original-markup.ts';
 import type { Originals } from './patching.ts';
-import { append, apply, floor, methodOf, round, type Callable } from './intrinsics.ts';
+import { append, apply, floor, methodOf, min, type Callable } from './intrinsics.ts';
 import { createStack, type ExternalCause, type Stack, type TurnSource } from './stack.ts';
 import { createTrust, type Trust } from './trusted-types.ts';
 import { createTaskCounter, type FrameCallback, type Phase, type TaskCounter } from './tasks.ts';
@@ -43,7 +43,7 @@ export interface Realm {
 	readonly scriptSource: TurnSource;
 	/** Finds out why code runs on an empty stack. */
 	findExternalCause: () => ExternalCause | undefined;
-	/** What to subtract from the agent's time to get the realm's time. */
+	/** What to subtract from the agent's time to get the realm's time, in whole ms. */
 	clockOffset: number;
 	/** Allows the runtime's own scripts, when the page has a content security policy. */
 	nonce: string;
@@ -72,6 +72,8 @@ export interface Agent {
 	readonly log: EventLog;
 	readonly stack: Stack;
 	readonly tasks: TaskCounter;
+	/** The time origin of the first realm, rounded down to whole ms. `Date` and the time origins of all realms start here. */
+	readonly timeOrigin: number;
 	/** Undefined when the application sees the real time. */
 	readonly clock: Clock | undefined;
 	readonly dynamicCode: DynamicCode;
@@ -116,7 +118,8 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 	const { performance, setTimeout, queueMicrotask } = global;
 	const now: () => number = methodOf(global.Performance.prototype, 'now').bind(undefined, performance);
 	const startTime = now();
-	const timeOrigin = performance.timeOrigin;
+	const exactTimeOrigin = performance.timeOrigin;
+	const timeOrigin = floor(exactTimeOrigin);
 	const origin = originOf(global, config);
 
 	const originals: Originals = new WeakMap();
@@ -146,7 +149,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 		stack.unwindAll();
 		endRoot();
 	});
-	const clock = config.virtualClock ? createClock(now) : undefined;
+	const clock = config.virtualClock ? createClock(() => now() + (exactTimeOrigin - timeOrigin)) : undefined;
 	const stack = createStack(log, {
 		onRootStart: startRoot,
 		onRootEnd: endRoot,
@@ -202,12 +205,21 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 		}, FLUSH_DELAY);
 	}
 
+	function offsetOf({ performance }: RealmGlobal): number {
+		const offset = floor(performance.timeOrigin) - timeOrigin;
+		if (!clock) return offset;
+		if (stack.isIdle()) clock.advance();
+		// A window that is created during a task is newer than the time that stands still.
+		return min(offset, floor(clock.peek()));
+	}
+
 	return {
 		config: { ...config, origin },
 		runtimeSource,
 		log,
 		stack,
 		tasks,
+		timeOrigin,
 		clock,
 		dynamicCode,
 		eventRegistry,
@@ -229,7 +241,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 				global: realmGlobal,
 				scriptSource: { kind: log.stringId('script'), reg: 0, realm: id, phase: 'task' },
 				findExternalCause: () => undefined,
-				clockOffset: round(realmGlobal.performance.timeOrigin - timeOrigin),
+				clockOffset: offsetOf(realmGlobal),
 				nonce: nonceOf(realmGlobal),
 				trust: createTrust(realmGlobal, policies),
 			};
@@ -238,7 +250,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 		updateRealm(realm) {
 			const message = realmMessages[realm.id]!;
 			message.url = realm.global.location.href;
-			realm.clockOffset = round(realm.global.performance.timeOrigin - timeOrigin);
+			realm.clockOffset = offsetOf(realm.global);
 			realm.nonce = nonceOf(realm.global);
 			realm.trust.renew();
 			connection.sendMessage(message);

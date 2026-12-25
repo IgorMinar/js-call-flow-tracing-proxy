@@ -19,7 +19,7 @@ async function runBoth(open: Open, script: string, body = ''): Promise<{ plain: 
 	);
 	const results: string[][] = [];
 	for (const path of ['/plain/index.html', '/index.html']) {
-		const { page } = await open({ files }, path);
+		const { page } = await open({ files, virtualClock: true }, path);
 		const root = page.locator('html[data-done]');
 		await root.waitFor({ state: 'attached', timeout: 10_000 });
 		results.push(JSON.parse((await root.getAttribute('data-log'))!) as string[]);
@@ -60,6 +60,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				describe(HTMLElement.prototype, 'onclick');
 				describe(Promise.prototype, 'then');
 				describe(Performance.prototype, 'now');
+				describe(Performance.prototype, 'timeOrigin');
 				describe(Function.prototype, 'toString');
 				log(MutationObserver.prototype.constructor === MutationObserver, Date.prototype.constructor === Date);
 				log((() => {}).constructor === Function, new Date() instanceof Date, Function('') instanceof Function);
@@ -94,6 +95,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				attempt(() => new Function('}'));
 				attempt(() => Worker('x'));
 				attempt(() => Performance.prototype.now.call({}));
+				attempt(() => Performance.prototype.timeOrigin);
 				attempt(() => document.body.setAttribute('1', 'x'));
 				attempt(() => document.body.setAttribute('onclick'));
 				attempt(() => Function.prototype.toString.call({}));
