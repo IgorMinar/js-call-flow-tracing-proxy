@@ -27,6 +27,14 @@ describe('instrumentMarkup', () => {
 		],
 		['<p>1<script>a</script><script>b</script>', '<p>1<script>[script:a]</script><script>[script:b]</script>'],
 		['<p title=">" class=a">1<script>a</script>', '<p title=">" class=a">1<script>[script:a]</script>'],
+		[
+			'<template><template shadowrootmode=open></template><script>a</script></template><script>b</script>',
+			'<template><template shadowrootmode=open></template><script>a</script></template><script>[script:b]</script>',
+		],
+		[
+			'<template shadowrootmode=open><template></template><script>a</script></template>',
+			'<template shadowrootmode=open><template></template><script>[script:a]</script></template>',
+		],
 	])('finds the scripts in %s', (html, expected) => {
 		expect(mark(html)).toBe(expected);
 	});

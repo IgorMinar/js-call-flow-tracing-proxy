@@ -7,9 +7,10 @@ const ATTRIBUTES = `(?:[^>=]|=(?!\\s*["'])|=\\s*(?:"[^"]*"|'[^']*'))*`;
 const TEXT_ELEMENTS = new RegExp(
 	`<!--[^]*?(?:-->|$)|(<script(?=[\\s/>])(${ATTRIBUTES})>)([^]*?)(</script\\s*>|$)` +
 		`|<(style|textarea|title|xmp|noembed|noframes)(?=[\\s/>])${ATTRIBUTES}>[^]*?(?:</\\5\\s*>|$)` +
-		`|(<iframe(?=[\\s/>]))(${ATTRIBUTES})>|<[a-z]${ATTRIBUTES}>`,
+		`|(<iframe(?=[\\s/>]))(${ATTRIBUTES})>|</?[a-z]${ATTRIBUTES}>`,
 	'gi',
 );
+const TEMPLATE = /^<(\/?)template(?=[\s/>])/i;
 const ATTRIBUTE_WITH_VALUE = /([^\s"'>/=]+)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/g;
 
 /** Finds an attribute in the text of a tag. The value is in one of the groups. */
@@ -121,11 +122,21 @@ export interface InstrumentedMarkup {
  */
 export function instrumentMarkup(html: string, { instrument, changeFrame }: MarkupChanges): InstrumentedMarkup {
 	let isCut = false;
+	/** Number of templates around the current position, apart from those that become a shadow root. */
+	let templates = 0;
 	const instrumented = html.replace(
 		TEXT_ELEMENTS,
 		(all: string, tag?: string, attributes = '', code = '', end = '', _name?: string, frame?: string, values = '') => {
 			if (frame !== undefined) return `${frame}${changeFrameAttributes(values, changeFrame)}>`;
-			if (tag === undefined || !instrument) return all;
+			if (tag === undefined) {
+				const template = TEMPLATE.exec(all);
+				if (!template) return all;
+				if (template[1] === '') templates += templates > 0 || !/\sshadowrootmode\s*=/i.test(all) ? 1 : 0;
+				else if (templates > 0) templates--;
+				return all;
+			}
+			// A script in a template only runs once the application copies it to a document. Then the runtime sees it.
+			if (!instrument || templates > 0) return all;
 			const kind = scriptKindOf(valueOf(TYPE, attributes), valueOf(LANGUAGE, attributes));
 			if (!kind || SOURCE.test(attributes)) return all;
 			if (end === '') isCut = true;

@@ -117,6 +117,9 @@ const INSERTIONS: Record<string, string> = {
 		const box = document.createElement('div');
 		box.innerHTML = '<button onclick="' + CODE + '">';
 		box.cloneNode(true).firstChild.click();`,
+	'a script in a written template': `
+		document.write('<template><script>' + CODE + '<' + '/script></template>');
+		document.body.append(document.querySelector('template').content.cloneNode(true));`,
 	'an event handler in an imported template that never gets into the page': `
 		const template = document.createElement('template');
 		template.innerHTML = '<button onclick="' + CODE + '">';
@@ -299,6 +302,9 @@ describeInBrowsers('code that the application inserts', (open) => {
 				(text) => text.replace(url, 'URL'),
 			);
 
+			document.write('<template><script>f()</' + 'script></template>');
+			result.template = document.querySelector('template').innerHTML;
+
 			const box = document.createElement('div');
 			box.innerHTML = '<i onclick="d()"></i>';
 			result.handler = [box.innerHTML, String(box.firstChild.onclick)];
@@ -336,6 +342,7 @@ describeInBrowsers('code that the application inserts', (open) => {
 				expect.stringMatching(/^<iframe srcdoc="(<i><\/i>|&lt;i&gt;&lt;\/i&gt;)"><\/iframe>$/),
 			],
 			frameUrl: ['URL', 'URL', '<iframe src="URL"></iframe>'],
+			template: '<script>f()</script>',
 			handler: ['<i onclick="d()"></i>', expect.stringMatching(/^function onclick\(event\) \{\s*d\(\)\s*\}$/)],
 			removedHandler: null,
 			module: '<script type="module">let e = () => {};</script>',
