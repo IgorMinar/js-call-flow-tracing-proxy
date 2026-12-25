@@ -36,6 +36,7 @@ export function installMarkupChanges(
 	installInsertions();
 	installAttributes();
 	installFrameAttributes();
+	installScriptTexts();
 	installHtml();
 	installWrite();
 	warnAboutLinks();
@@ -53,17 +54,19 @@ export function installMarkupChanges(
 		};
 		for (const name of ['appendChild', 'insertBefore', 'replaceChild']) replaceInsertion(Node.prototype, name);
 		for (const { prototype } of [Element, Document, DocumentFragment]) {
-			for (const name of ['append', 'prepend', 'replaceChildren', 'moveBefore']) replaceInsertion(prototype, name);
+			for (const name of ['append', 'prepend', 'replaceChildren']) replaceInsertion(prototype, name);
+			// A script doesn't start when a text node only moves into it.
+			replaceInsertion(prototype, 'moveBefore', (self) => (isScript(self) ? null : self));
 		}
 		for (const { prototype } of [Element, CharacterData]) {
-			for (const name of ['before', 'after', 'replaceWith']) replaceInsertion(prototype, name);
+			for (const name of ['before', 'after', 'replaceWith']) replaceInsertion(prototype, name, parentOf);
 		}
 		replaceInsertion(Element.prototype, 'insertAdjacentElement');
 		const startContainerOf = getterOf(findOwner(Range.prototype, 'startContainer'), 'startContainer')!;
 		for (const name of ['insertNode', 'surroundContents']) replaceInsertion(Range.prototype, name, startContainerOf);
 	}
 
-	/** @param target A node of the document that the nodes are going to be in. */
+	/** @param target The node that gets the new children, or null. It can also be one of their neighbors. */
 	function insert(insertThem: () => unknown, nodes: unknown[], target: unknown): unknown {
 		const late = handlers.areUsed() && isFinalTarget(target) ? adoptHandlers(nodes) : [];
 		try {
@@ -93,6 +96,7 @@ export function installMarkupChanges(
 
 	function insertScripts(insertThem: () => unknown, nodes: unknown[], target: unknown): unknown {
 		if (!isInDocument(target)) return insertThem();
+		if (isScript(target)) return changeContents(target, insertThem);
 		const found = parts.scripts.find(nodes);
 		const isEmpty = found.scripts.length === 0 && found.iframes.length === 0;
 		if (isEmpty || !prepareDocument(agent, realm, target)) return insertThem();
@@ -124,6 +128,14 @@ export function installMarkupChanges(
 		} catch {
 			return false;
 		}
+	}
+
+	const isScript = (node: unknown): boolean => dom.nodeType(node) === 1 && dom.localName(node) === 'script';
+
+	/** Runs a function that changes the contents of a node. If it's a script in a document, that can start the script. */
+	function changeContents<T>(node: unknown, change: () => T): T {
+		const canStart = isInDocument(node) && isScript(node) && prepareDocument(agent, realm, node);
+		return canStart ? parts.scripts.changeChildren(node as Element, change) : change();
 	}
 
 	/** The arguments that are nodes. The others become text, or the browser refuses them. */
@@ -223,6 +235,22 @@ export function installMarkupChanges(
 		}));
 	}
 
+	/** Scripts have properties of their own for their text. */
+	function installScriptTexts(): void {
+		for (const name of ['text', 'textContent', 'innerText']) {
+			replaceSetter(originals, HTMLScriptElement.prototype, name, (native) => ({
+				set(this: unknown, value: unknown) {
+					changeContents(this, () => apply(native, this, [value]));
+				},
+			}));
+		}
+		replaceMethod(originals, Element.prototype, 'insertAdjacentText', (native) => ({
+			insertAdjacentText(this: unknown, ...args: unknown[]) {
+				changeContents(this, () => apply(native, this, args));
+			},
+		}));
+	}
+
 	function installHtml(): void {
 		/** Scripts in this HTML never run, but handlers do. */
 		const afterParsing = (value: unknown, root: unknown): void => {
@@ -239,13 +267,13 @@ export function installMarkupChanges(
 		for (const { prototype } of [Element, ShadowRoot]) {
 			replaceSetter(originals, prototype, 'innerHTML', (native) => ({
 				innerHTML(this: unknown, value: unknown) {
-					apply(native, this, [value]);
+					changeContents(this, () => apply(native, this, [value]));
 					afterParsing(value, this);
 				},
 			}));
 			replaceMethod(originals, prototype, 'setHTMLUnsafe', (native) => ({
 				setHTMLUnsafe(this: unknown, ...args: unknown[]) {
-					apply(native, this, args);
+					changeContents(this, () => apply(native, this, args));
 					afterParsing(args[0], this);
 				},
 			}));

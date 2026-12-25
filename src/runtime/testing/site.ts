@@ -257,11 +257,12 @@ function prepareScript(source: string, isWorker: boolean, table: FunctionTable, 
 function prepareDocument(html: string, table: FunctionTable, scripts: PageScripts, prelude: string): string {
 	const instrumented = html.replace(
 		/(<script(?![^>]*\bsrc=)([^>]*)>)([^]*?)<\/script>| (on\w+)="([^"]*)"/g,
-		(_text, tag: string | undefined, attributes: string, source: string, handler: string, handlerCode: string) => {
+		(text, tag: string | undefined, attributes: string, source: string, handler: string, handlerCode: string) => {
 			if (tag === undefined) {
 				const code = table.instrument(handlerCode, 'handler').replaceAll('"', '&quot;');
 				return ` ${MARKER_ATTRIBUTE}="" ${handler}="${code}"`;
 			}
+			if (source === '') return text;
 			const kind = attributes.includes('module') ? 'module' : 'script';
 			const code = prependToScript(scripts.guard, table.instrument(source, kind), kind);
 			return `${kind === 'module' ? markElement(tag) : tag}${escapeForInlineScript(code)}</script>`;

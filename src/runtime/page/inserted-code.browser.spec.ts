@@ -3,6 +3,10 @@ import { describeInBrowsers, pageWith } from '../testing/browsers.ts';
 
 const DONE = 'document.documentElement.dataset.done = "";';
 
+const LATE_SCRIPT =
+	'<script type="text/javascript">result.running = ' +
+	'[document.currentScript.outerHTML, document.currentScript.firstChild === lateText];</script>';
+
 /** In all of these, `CODE` is a string with JavaScript that calls the page's function `run()`. */
 const INSERTIONS: Record<string, string> = {
 	'an inline script': `
@@ -41,6 +45,21 @@ const INSERTIONS: Record<string, string> = {
 		} catch {
 			document.body.append(script);
 		}`,
+	'a script that gets its text after the insertion': `
+		const script = document.createElement('script');
+		document.body.append(script);
+		script.textContent = CODE;`,
+	'a module that gets its text after the insertion': `
+		const script = document.createElement('script');
+		script.type = 'module';
+		document.body.append(script);
+		script.innerHTML = CODE;`,
+	'a script that gets a text node after the insertion': `
+		const script = document.createElement('script');
+		document.body.append(script);
+		script.append('', document.createComment(''), Object.assign(document.createElement('i'), { textContent: 'fail()' }));
+		script.lastChild.before(CODE);`,
+	'an empty script in the page that gets its text later': `document.querySelector('#empty').text = CODE;`,
 	'document.write()': `document.write('<p>text</p><script>' + CODE + '<' + '/script>');`,
 	'a blob URL': `
 		const script = document.createElement('script');
@@ -121,11 +140,14 @@ const INSERTIONS: Record<string, string> = {
 describeInBrowsers('code that the application inserts', (open) => {
 	it.each(Object.entries(INSERTIONS))('is recorded in %s', async (_name, insert) => {
 		const { finish, problems } = await open({
-			files: pageWith(`
+			files: pageWith(
+				`
 				const CODE = '(function inserted() { run(); })();';
 				function run() { setTimeout(() => { ${DONE} }); }
 				(() => {${insert}})();
-			`),
+			`,
+				'<script id="empty"></script>',
+			),
 		});
 		const agent = await finish();
 		expect(problems).toEqual([]);
@@ -162,7 +184,7 @@ describeInBrowsers('code that the application inserts', (open) => {
 
 	it('looks like the original to the application', async () => {
 		const script = `
-			const result = {};
+			var result = {};
 			result.own = document.currentScript.textContent.trim().slice(0, 18);
 			result.staticHandler = document.querySelector('p').outerHTML;
 
@@ -170,6 +192,18 @@ describeInBrowsers('code that the application inserts', (open) => {
 			inline.textContent = 'function a() {}';
 			document.body.append(inline);
 			result.inline = inline.outerHTML;
+
+			const late = document.createElement('script');
+			late.type = 'text/javascript';
+			document.body.append(late);
+			window.lateText = document.createTextNode('result.running = ');
+			late.append(lateText, '[document.currentScript.outerHTML, document.currentScript.firstChild === lateText];');
+			result.late = [late.outerHTML, late.firstChild === lateText, lateText.data];
+
+			const changed = document.createElement('script');
+			changed.text = 'document.currentScript.text = "changed"';
+			document.body.append(changed);
+			result.changed = changed.text;
 
 			const external = document.createElement('script');
 			external.src = 'data:text/javascript,function b() {}';
@@ -202,9 +236,12 @@ describeInBrowsers('code that the application inserts', (open) => {
 		await finish();
 		expect(problems).toEqual([]);
 		expect(JSON.parse((await page.locator('html').getAttribute('data-result'))!)).toEqual({
-			own: 'const result = {};',
+			own: 'var result = {};\n\t',
 			staticHandler: '<p onclick="c()"></p>',
 			inline: '<script>function a() {}</script>',
+			running: [LATE_SCRIPT, true],
+			late: [LATE_SCRIPT, true, 'result.running = '],
+			changed: 'changed',
 			external: [
 				'<script src="data:text/javascript,function b() {}"></script>',
 				'data:text/javascript,function b() {}',
@@ -216,7 +253,7 @@ describeInBrowsers('code that the application inserts', (open) => {
 		});
 	});
 
-	it('only runs once a script with a new type moves', async () => {
+	it('only runs scripts when the browser would', async () => {
 		const { page, finish, problems } = await open({
 			files: pageWith(
 				`
@@ -228,6 +265,9 @@ describeInBrowsers('code that the application inserts', (open) => {
 				copy.id = 'copy';
 				replaced.parentNode.replaceChild(copy, replaced);
 				moved.parentNode.insertBefore(document.createElement('p'), moved);
+				const [empty, text] = [document.createElement('script'), document.createTextNode('run()')];
+				document.body.append(empty, text);
+				empty.moveBefore?.(text, null);
 				ran.push('move');
 				box.append(moved);
 				document.documentElement.dataset.result = JSON.stringify(ran);
@@ -333,9 +373,11 @@ describeInBrowsers('code that the application inserts', (open) => {
 				document.body.innerHTML = '<a href="javascript:run()">a</a><a href="javascript:void(0)">b</a>';
 				for (const link of document.querySelectorAll('a')) link.click();
 				document.body.insertAdjacentHTML('beforeend', '<iframe srcdoc="<script>parent.run()<' + '/script>"></iframe>');
-				const late = document.createElement('script');
-				document.body.append(late);
-				late.text = 'run()';
+				// SVG has no property that only scripts have.
+				document.body.insertAdjacentHTML('beforeend', '<svg></svg>');
+				const late = document.createElementNS('http://www.w3.org/2000/svg', 'script');
+				document.querySelector('svg').append(late);
+				late.textContent = 'run()';
 				document.write('<script>run();');
 				document.write('</' + 'script>');
 				setTimeout(() => { ${DONE} });

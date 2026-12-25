@@ -29,6 +29,11 @@ export interface ScriptElements {
 	find(nodes: ArrayLike<unknown>): FoundElements;
 	/** Gives the elements their instrumented code. The browser reads it at the moment when it gets them. */
 	prepare(elements: Element[]): Undo;
+	/**
+	 * Runs a function that changes the children of a script in a document. The browser runs a script that was empty before
+	 * as soon as it has code.
+	 */
+	changeChildren<T>(script: Element, change: () => T): T;
 	/** Prepares a script in a document that is about to get this URL. Returns the URL that it should get instead. */
 	prepareUrl(script: Element, url: string): { url: string; undo: Undo };
 	/** Gives a script that the proxy instrumented its original text back, once the browser has read it. */
@@ -37,6 +42,8 @@ export interface ScriptElements {
 
 /** What scripts have for a URL. In SVG it's one of the last two. */
 const URL_ATTRIBUTES = ['src', 'href', 'xlink:href'];
+
+const keep: Undo = () => {};
 
 export function createScriptElements(
 	agent: Agent,
@@ -47,6 +54,9 @@ export function createScriptElements(
 	const { MutationObserver } = global;
 	const observe = methodOf(MutationObserver.prototype, 'observe');
 	const disconnect = methodOf(MutationObserver.prototype, 'disconnect');
+
+	/** Watch the scripts that are still empty. */
+	const watchers = new WeakMap<object, MutationObserver>();
 
 	const originalOf = (text: string): string => log.quietly(() => strip(text));
 	const kindOf = (script: Element): 'script' | 'module' | undefined =>
@@ -91,24 +101,22 @@ export function createScriptElements(
 			const name = URL_ATTRIBUTES[i]!;
 			const url = dom.getAttribute(script, name);
 			if (url === null) continue;
-			weakMapSet(startedScripts, script, true);
+			weakMapSet(startedScripts, script, keep);
 			if (!isCodeUrl(url)) return hideIntegrity(script, dom.urlOf(script), steps);
 			const instrumentedUrl = instrumentUrl(url, kind);
 			if (instrumentedUrl !== url) change(script, name, instrumentedUrl, steps);
 			return;
 		}
-		const text = dom.textOf(script);
-		// The browser waits until there is some.
-		if (text === '') return watchEmptyScript(script);
-		weakMapSet(startedScripts, script, true);
-		// The proxy already instrumented it if the application moves a script from HTML to another document.
-		if (originalOf(text) !== text) return append(steps, () => restoreText(script));
-		const code = dynamicCode.instrumentInline(text, kind);
-		if (code === text) return;
-		if (!dom.isConnected(script)) return append(steps, dom.replaceText(script, trust.script(code)));
-		// The application moves a script that didn't run before, for example because it had another type.
-		const undo = whileInert(script, () => dom.replaceText(script, trust.script(code)));
-		append(steps, () => whileInert(script, undo));
+		// The browser waits until there is some code.
+		if (dom.textOf(script) === '') return watchEmptyScript(script);
+		if (!dom.isConnected(script)) {
+			dom.replaceText(script, takeCode(script, kind));
+			append(steps, () => restoreText(script));
+		} else {
+			// The application moves a script that didn't run before, for example because it had another type.
+			whileInert(script, () => dom.replaceText(script, takeCode(script, kind)));
+			append(steps, () => whileInert(script, () => restoreText(script)));
+		}
 	}
 
 	/** Runs a function that changes the children of a script in a document, without starting the script. */
@@ -122,22 +130,71 @@ export function createScriptElements(
 		}
 	}
 
+	/** Empties a script that the browser is about to read, and returns what it should read instead. */
+	function takeCode(script: Element, kind: 'script' | 'module'): string {
+		const text = dom.textOf(script);
+		const original = originalOf(text);
+		const undo = dom.replaceText(script, trust.script(''));
+		// The proxy already instrumented the text if the application moves a script from HTML to another document.
+		const isInstrumented = original !== text;
+		weakMapSet(startedScripts, script, isInstrumented ? () => dom.replaceText(script, trust.script(original)) : undo);
+		return trust.script(isInstrumented ? text : dynamicCode.instrumentInline(text, kind));
+	}
+
+	function changeChildren<T>(script: Element, changeThem: () => T): T {
+		const kind = kindOf(script);
+		if (!kind || weakMapGet(startedScripts, script) || hasUrl(script)) return changeThem();
+		const watcher = weakMapGet(watchers, script);
+		if (watcher) disconnect(watcher);
+		let code: string | undefined;
+		try {
+			return whileInert(script, () => {
+				try {
+					return changeThem();
+				} finally {
+					if (dom.textOf(script) !== '') code = takeCode(script, kind);
+				}
+			});
+		} finally {
+			if (code === undefined) {
+				watchEmptyScript(script);
+			} else {
+				dom.replaceText(script, code);
+				restoreText(script);
+			}
+		}
+	}
+
 	function restoreText(script: Element): void {
-		weakMapSet(startedScripts, script, true);
+		const undo = weakMapGet(startedScripts, script);
+		weakMapSet(startedScripts, script, keep);
+		if (undo) return undo();
 		const text = dom.textOf(script);
 		const original = originalOf(text);
 		if (original !== text) dom.replaceText(script, trust.script(original));
 	}
 
-	/** Rare enough to only say so, instead of looking at every change of every text. */
+	/** Some browsers also run a script when the application changes a text node in it. That's too rare to look for it. */
 	function watchEmptyScript(script: Element): void {
-		const observer = new MutationObserver(() => {
-			disconnect(observer);
-			if (weakMapGet(startedScripts, script) || dom.textOf(script) === '') return;
-			const message = "A script isn't recorded, because it got its code after it was added to the document.";
-			connection.sendMessage({ type: 'warning', message });
-		});
-		observe(observer, script, { childList: true });
+		let observer = weakMapGet(watchers, script);
+		if (!observer) {
+			observer = new MutationObserver(() => {
+				if (dom.textOf(script) === '') return;
+				disconnect(observer!);
+				if (weakMapGet(startedScripts, script)) return;
+				const message = "A script isn't recorded, because it got its code after it was added to the document.";
+				connection.sendMessage({ type: 'warning', message });
+			});
+			weakMapSet(watchers, script, observer);
+		}
+		observe(observer, script, { childList: true, characterData: true, subtree: true });
+	}
+
+	function hasUrl(script: Element): boolean {
+		for (let i = 0; i < URL_ATTRIBUTES.length; i++) {
+			if (dom.getAttribute(script, URL_ATTRIBUTES[i]!) !== null) return true;
+		}
+		return false;
 	}
 
 	function instrumentUrl(url: string, kind: 'script' | 'module'): string {
@@ -180,11 +237,12 @@ export function createScriptElements(
 			}
 			return undoAll(steps);
 		},
+		changeChildren,
 		prepareUrl(script, url) {
 			const steps: Undo[] = [];
 			const kind = kindOf(script);
 			if (!kind || weakMapGet(startedScripts, script)) return { url, undo: undoAll(steps) };
-			weakMapSet(startedScripts, script, true);
+			weakMapSet(startedScripts, script, keep);
 			if (isCodeUrl(url)) return { url: instrumentUrl(url, kind), undo: undoAll(steps) };
 			hideIntegrity(script, url, steps);
 			return { url, undo: undoAll(steps) };

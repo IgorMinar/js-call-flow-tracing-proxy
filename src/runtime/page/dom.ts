@@ -28,7 +28,7 @@ export interface Dom {
 	isInShadowRoot(node: unknown): boolean;
 	/** The absolute URL of an HTML script or a link. */
 	urlOf(element: unknown): string;
-	/** The text of a script. */
+	/** The code of a script. An element in the script isn't part of it. */
 	textOf(script: unknown): string;
 	/** Replaces the text of a script. Returns a function that brings back the nodes that it had before. */
 	replaceText(script: Element, text: string): () => void;
@@ -54,6 +54,8 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 	const shadowRootOf = getterOf(Element.prototype, 'shadowRoot')!;
 	const contentOf = getterOf(global.HTMLTemplateElement.prototype, 'content')!;
 	const setTextContent = setterOf(Node.prototype, 'textContent')!;
+	const textContentOf = getterOf(Node.prototype, 'textContent')!;
+	const textOf = getterOf(global.HTMLScriptElement.prototype, 'text')!;
 	const setText = setterOf(global.HTMLScriptElement.prototype, 'text')!;
 	const { replaceChildren } = Element.prototype as Record<string, any>;
 	const ownChanges = createOwnChanges(global);
@@ -89,7 +91,13 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 			return nodeType(root) === 11 && 'host' in root;
 		},
 		urlOf: (element) => (localName(element) === 'script' ? sourceOf(element) : linkOf(element)),
-		textOf: getterOf(Node.prototype, 'textContent')!,
+		textOf(script) {
+			try {
+				return textOf(script);
+			} catch {
+				return textContentOf(script); // SVG has script elements of its own.
+			}
+		},
 		replaceText(script, text) {
 			// A copy, because the list changes with the element.
 			const nodes: Node[] = [];
@@ -102,7 +110,6 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 					// This property also takes trusted text.
 					setText(script, text);
 				} catch {
-					// SVG has script elements of its own.
 					setTextContent(script, text);
 				}
 			});
