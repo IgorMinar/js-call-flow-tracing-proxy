@@ -163,7 +163,9 @@ class TextReport {
 		if (source) {
 			this.#lines.push(`  source: ${source.source.file}`, ...this.#excerpt(source.lines));
 		}
-		this.#lines.push(`  next: ${this.#sentence(nextStep(finding, this.#view.placeToOpen(finding)))}`);
+		this.#lines.push(
+			`  next: ${this.#sentence(nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding)))}`,
+		);
 	}
 
 	#excerpt(lines: readonly { line: number; parts: string[] }[]): string[] {

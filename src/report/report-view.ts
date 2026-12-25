@@ -1,4 +1,5 @@
-import type { DiffReport, Finding, FunctionRef, PathStep } from '../diff/types.ts';
+import { AuthoredPaths } from '../diff/authored-paths.ts';
+import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep } from '../diff/types.ts';
 import type { Recording } from '../trace/types.ts';
 import { type ExcerptLine, type ExcerptOptions, excerpt, findCalls, type SourceRange } from './excerpts.ts';
 import { RecordedSources, type SourceText, TOP_LEVEL } from './source-maps.ts';
@@ -28,13 +29,21 @@ export interface PlaceSource {
 	definition?: FunctionRef;
 }
 
+/** The path of a script file. The characters are harmless in a shell, which people copy the path to. */
+const SCRIPT_PATH = /^\/[\w@.+~/-]+\.[cm]?[jt]sx?$/;
+
 /** Names, places and source code for the functions in a report. */
 export class ReportView {
 	readonly sources: RecordedSources;
+	readonly #report: DiffReport;
+	readonly #recordings: readonly Recording[];
 	readonly #origins: Set<string>;
+	readonly #filesWithoutLabel: Map<string, string[]> = new Map();
 
 	constructor(report: DiffReport, recordings: readonly Recording[]) {
 		this.sources = new RecordedSources(recordings);
+		this.#report = report;
+		this.#recordings = recordings;
 		this.#origins = new Set([report.a.url, report.b.url].map((url) => parseUrl(url)?.origin ?? ''));
 	}
 
@@ -109,7 +118,9 @@ export class ReportView {
 		}
 		const text = this.sources.served(script);
 		if (!text) return undefined;
-		const offset = text.offsetAt(line, column);
+		// Inline scripts usually start with a line break.
+		const [space] = /^\s*/.exec(text.content.slice(text.offsetAt(line, column)))!;
+		const offset = text.offsetAt(line, column) + space.length;
 		return {
 			key: script,
 			file: this.servedPlace(fn).file,
@@ -173,6 +184,37 @@ export class ReportView {
 		const place = formatPlace({ file: source.file, line: line + source.lineOffset, column });
 		const { definition } = source;
 		return definition && !this.isTopLevel(definition) ? [place, ', where ', definition, ' is defined'] : [place];
+	}
+
+	/**
+	 * A pattern for `--transparent` that hides a script which only one version loads. Undefined if it would also hide
+	 * something in the other version, because a real difference could then disappear.
+	 */
+	hidingPattern({ a, b, in: place }: Finding): string | undefined {
+		const fn = a ?? b;
+		if (!fn || !this.isTopLevel(fn) || place.type !== 'root') return undefined;
+		const path = parseUrl(fn.location.url)?.pathname ?? '';
+		if (!SCRIPT_PATH.test(path)) return undefined;
+		const files = this.#filesWithout(a ? this.#report.a : this.#report.b);
+		return files.length === 0 || files.some((file) => file.includes(path)) ? undefined : path;
+	}
+
+	/** The files of the other version, by URL and by path in a source map. Empty if the recordings don't tell. */
+	#filesWithout({ label }: ModeSummary): string[] {
+		let files = this.#filesWithoutLabel.get(label);
+		if (files) return files;
+		// Recordings with the same label are of the same version.
+		const recordings = this.#recordings.filter(({ info }) => info.label !== label);
+		const scripts = new Map(
+			recordings.flatMap((recording) => recording.scripts.map((script) => [script.hash + script.url, script])),
+		);
+		const authoredPaths = new AuthoredPaths(recordings);
+		files = [...scripts.values()].flatMap((script) => [
+			script.url,
+			...new Set(script.functions.map((fn) => authoredPaths.pathOf(script, fn) ?? '')),
+		]);
+		this.#filesWithoutLabel.set(label, files);
+		return files;
 	}
 
 	/** The lines to show for a finding. */

@@ -10,6 +10,7 @@ import {
 	inconclusiveReport,
 	SHOP,
 	testRecording,
+	type TestScript,
 } from './test-fixtures.ts';
 import { formatText } from './text.ts';
 
@@ -137,14 +138,47 @@ describe('formatText', () => {
 		expect(what({ kind: 'replaced', a })).toBe('A and B continue in different ways');
 	});
 
-	it('suggests to hide a script that only one version loads', () => {
-		const script = named('(top level)', 'https://shop.example/assets/shell.js?v=2');
-		const text = formatText(
-			reportWith({ kind: 'extra', in: { type: 'root', label: 'the page' }, a: undefined, b: script }),
-		);
-		expect(text).toContain(
-			"next: Find out why A doesn't load this script. If it only belongs to the framework that you are testing, hide it with --transparent /shell.js",
-		);
+	describe('about a script that only one version loads', () => {
+		const url = 'https://shop.example/shell/index.js?v=2';
+		const map = JSON.stringify({ version: 3, sources: ['/src/shell/index.js'], names: [], mappings: 'AAAA' });
+
+		/** What to do next if B also loads the script at `added`, and A has the script `other`. */
+		function advice(added: string, other: TestScript, labels: [string, string] = ['before', 'after']): string {
+			const a = testRecording([other], labels[0]);
+			const b = testRecording([{ url: added, source: 'boot()' }, other], labels[1]);
+			const report = reportWith(
+				{ kind: 'extra', in: { type: 'root', label: 'the page' }, a: undefined, b: functionRef(b, added) },
+				{ a: { ...equivalentReport().a, label: labels[0] }, b: { ...equivalentReport().b, label: labels[1] } },
+			);
+			return /^ {2}next: (.*)$/m.exec(formatText(report, { recordings: [a, b] }))![1]!;
+		}
+
+		it('suggests to hide it', () => {
+			expect(advice(url, { url: 'https://shop.example/index.js', source: 'start()' })).toBe(
+				"Find out why A doesn't load this script. If it only belongs to the framework that you are testing, hide it with --transparent /shell/index.js",
+			);
+		});
+
+		const other = { url: APP_URL, source: 'start()' };
+		it.each<[string, ...Parameters<typeof advice>]>([
+			['the other version has a file with this URL', url, { ...other, url: 'https://cdn.example/a/shell/index.js' }],
+			['the other version has a file with this path in a source map', url, { ...other, map }],
+			['nobody knows which recording is from which version', url, other, ['same', 'same']],
+			['it is an inline script', 'https://shop.example/', other],
+			['only the query looks like a file', 'https://shop.example/cart?from=/app.js', other],
+			['a shell would run a part of the path', 'https://shop.example/$(id).js', other],
+		])('gives no pattern if %s', (_reason, added, script, labels) => {
+			expect(advice(added, script, labels)).toBe("Find out why A doesn't load this script.");
+		});
+	});
+
+	it('points at the first code of an inline script', () => {
+		const url = 'https://shop.example/';
+		const recording = testRecording([{ url, source: '\n\n\tstart();\n', inline: { line: 7, column: 9 } }]);
+		const script = functionRef(recording, url);
+		const page = { type: 'root', label: 'the page' } as const;
+		const report = reportWith({ kind: 'extra', in: page, path: [page], after: undefined, a: undefined, b: script });
+		expect(formatText(report, { recordings: [recording] })).toContain('\n  > 9 | \tstart();\n      | \t^^^^^\n');
 	});
 
 	it('says what an equivalent verdict leaves open', () => {

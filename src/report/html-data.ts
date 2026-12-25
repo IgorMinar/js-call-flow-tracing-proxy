@@ -208,7 +208,7 @@ export class ReportDataBuilder {
 			b: this.#text(b, embed),
 			hasPlace: { a: finding.a !== undefined, b: finding.b !== undefined },
 			path: this.#path(finding.path, embed),
-			next: this.#text(nextStep(finding, this.#view.placeToOpen(finding)), embed),
+			next: this.#text(nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding)), embed),
 			seen,
 			...(loop === undefined ? {} : { loop }),
 			...(counts ? { counts: { a: times(counts.a), b: times(counts.b) } } : {}),

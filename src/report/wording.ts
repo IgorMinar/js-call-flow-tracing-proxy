@@ -230,8 +230,11 @@ export const KIND_LABELS: Record<FindingKind, string> = {
 	canceled: 'Callbacks that one version cancels',
 };
 
-/** What to do about a finding, as a full sentence. `line` says where to look in the source code. */
-export function nextStep(finding: Finding, line: Phrase): Phrase {
+/**
+ * What to do about a finding, as a full sentence. `line` says where to look in the source code, and `hidingPattern` how
+ * to hide the script that only one version loads.
+ */
+export function nextStep(finding: Finding, line: Phrase, hidingPattern: string | undefined): Phrase {
 	const { kind, a, b, counts, consequenceOf } = finding;
 	if (consequenceOf !== undefined) {
 		return [`Look at #${consequenceOf + 1} first. This difference is probably a result of it.`];
@@ -242,10 +245,8 @@ export function nextStep(finding: Finding, line: Phrase): Phrase {
 		case 'extra': {
 			const other = kind === 'missing' ? 'B' : 'A';
 			if (fn?.name === TOP_LEVEL && finding.in.type === 'root') {
-				const file = fn.location.url.split(/[?#]/, 1)[0]!.split('/').at(-1);
-				return [
-					`Find out why ${other} doesn't load this script. If it only belongs to the framework that you are testing, hide it with --transparent /${file}`,
-				];
+				const advice = `If it only belongs to the framework that you are testing, hide it with --transparent ${hidingPattern}`;
+				return [`Find out why ${other} doesn't load this script.${hidingPattern ? ` ${advice}` : ''}`];
 			}
 			if (fn && isRepeat(finding)) return phrase`Open ${line}, and find out why ${other} calls ${fn} less often.`;
 			return fn
