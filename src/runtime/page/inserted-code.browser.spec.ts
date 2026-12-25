@@ -459,13 +459,14 @@ describeInBrowsers('code that the application inserts', (open) => {
 				const late = document.createElementNS('http://www.w3.org/2000/svg', 'script');
 				document.querySelector('svg').append(late);
 				late.textContent = 'run()';
+				document.body.setHTMLUnsafe('<div><template shadowrootmode=closed><p onclick="run()"></p></template></div>');
 				document.write('<script>run();');
 				document.write('</' + 'script>');
 				setTimeout(() => { ${DONE} });
 			`),
 		});
 		const agent = await finish();
-		await site.until(() => agent.all('warning').length >= 4, 'the warnings');
+		await site.until(() => agent.all('warning').length >= 5, 'the warnings');
 		expect(
 			agent
 				.all('warning')
@@ -474,9 +475,35 @@ describeInBrowsers('code that the application inserts', (open) => {
 		).toEqual([
 			"A script isn't recorded, because it got its code after it was added to the document.",
 			"A script isn't recorded, because the application wrote it in parts with document.write().",
+			"Event handlers in a closed shadow root aren't recorded, because it was part of other HTML.",
 			"The code in a javascript: URL isn't recorded: javascript:run()",
 			"The srcdoc of an iframe isn't recorded, because it was part of other HTML.",
 		]);
+	});
+
+	it('says so when new methods run scripts in HTML', async () => {
+		const { page, finish, problems } = await open({
+			files: pageWith(`
+				const isSupported = !!document.body.streamHTMLUnsafe;
+				document.documentElement.dataset.result = isSupported;
+				if (isSupported) {
+					document.body.appendHTMLUnsafe('<script>1</' + 'script>', { runScripts: true });
+					document.body.streamHTMLUnsafe();
+				}
+				${DONE}
+			`),
+		});
+		const agent = await finish();
+		expect(problems).toEqual([]);
+		const isSupported = (await page.locator('html').getAttribute('data-result')) === 'true';
+		expect(agent.all('warning').map(({ message }) => message)).toEqual(
+			isSupported
+				? [
+						"Scripts in HTML aren't recorded with appendHTMLUnsafe() and its option runScripts.",
+						"Scripts and event handlers in HTML aren't recorded with streamHTMLUnsafe().",
+					]
+				: [],
+		);
 	});
 });
 

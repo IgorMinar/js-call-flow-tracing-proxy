@@ -10,6 +10,7 @@ import {
 	append,
 	apply,
 	includes,
+	isObject,
 	methodOf,
 	startsWith,
 	toDomString,
@@ -18,6 +19,17 @@ import {
 } from './intrinsics.ts';
 
 const NESTED_FRAME = /<iframe\b[^>]*\ssrcdoc\s*=/i;
+const CLOSED_ROOT = /<template\b[^>]*\sshadowrootmode\s*=\s*["']?closed/i;
+
+/** Where the methods that also accept shadow roots in HTML put it. One of them replaces the contents of the element. */
+const UNSAFE_METHODS = {
+	setHTMLUnsafe: undefined,
+	beforeHTMLUnsafe: 'beforebegin',
+	prependHTMLUnsafe: 'afterbegin',
+	appendHTMLUnsafe: 'beforeend',
+	afterHTMLUnsafe: 'afterend',
+	replaceWithHTMLUnsafe: 'itself',
+};
 
 /** Wraps everything that puts elements into a document, or that turns text into elements. */
 export function installMarkupChanges(
@@ -180,6 +192,11 @@ export function installMarkupChanges(
 		return nodes;
 	}
 
+	function warnAboutClosedRoots(html: string): void {
+		if (!log.quietly(() => CLOSED_ROOT.test(html))) return;
+		warn("Event handlers in a closed shadow root aren't recorded, because it was part of other HTML.");
+	}
+
 	/** The arguments that are nodes. The others become text, or the browser refuses them. */
 	function keepNodes(args: unknown[]): unknown[] {
 		const nodes: unknown[] = [];
@@ -300,6 +317,7 @@ export function installMarkupChanges(
 			const html = toDomString(value);
 			if (log.quietly(() => mayHaveHandlers(html))) {
 				for (let i = 0; i < nodes.length; i++) handlers.adoptAll(nodes[i]);
+				warnAboutClosedRoots(html);
 			}
 			if (!includes(toLowerCase(html), '<iframe')) return;
 			prepareEmptyFrames(agent, realm, parts.scripts.find(nodes).iframes);
@@ -314,12 +332,29 @@ export function installMarkupChanges(
 					afterParsing(value, [this]);
 				},
 			}));
-			replaceMethod(originals, prototype, 'setHTMLUnsafe', (native) => ({
-				setHTMLUnsafe(this: unknown, ...args: unknown[]) {
-					changeContents(this, () => apply(native, this, args));
-					afterParsing(args[0], [this]);
-				},
-			}));
+			for (const [name, position] of Object.entries(UNSAFE_METHODS)) {
+				replaceMethod(originals, prototype, name, (native) => ({
+					setHTMLUnsafe(this: unknown, ...args: unknown[]) {
+						const set = (): unknown => apply(native, this, args);
+						const nodes = position ? addHtml(this, position, set) : [this];
+						if (!position) changeContents(this, set);
+						afterParsing(args[0], nodes);
+						if (isObject(args[1]) && (args[1] as { runScripts?: unknown }).runScripts && isInDocument(this)) {
+							warn(`Scripts in HTML aren't recorded with ${name}() and its option runScripts.`);
+						}
+					},
+				}));
+			}
+			for (const name of Object.getOwnPropertyNames(prototype)) {
+				if (!/^stream.*HTMLUnsafe$/.test(name)) continue;
+				replaceMethod(originals, prototype, name, (native) => ({
+					stream(this: unknown, ...args: unknown[]) {
+						const stream: unknown = apply(native, this, args);
+						warn(`Scripts and event handlers in HTML aren't recorded with ${name}().`);
+						return stream;
+					},
+				}));
+			}
 		}
 		replaceSetter(originals, Element.prototype, 'outerHTML', (native) => ({
 			outerHTML(this: unknown, value: unknown) {
@@ -391,7 +426,9 @@ export function installMarkupChanges(
 					}
 					// Otherwise, the browser gets exactly what the application passed.
 					apply(native, this, instrumented === html ? args : [trust.htmlLike(args[0], instrumented)]);
-					if (log.quietly(() => mayHaveHandlers(html))) handlers.adoptAll(this);
+					if (!log.quietly(() => mayHaveHandlers(html))) return;
+					handlers.adoptAll(this);
+					warnAboutClosedRoots(html);
 				},
 			}));
 		}
