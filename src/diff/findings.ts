@@ -18,6 +18,7 @@ const KINDS: Record<Exclude<Operation, 'moved'>, FindingKind> = {
 	canceled: 'canceled',
 	order: 'order',
 	await: 'await',
+	nested: 'nested',
 };
 
 const LOOPS: Record<LoopKind, Finding['loop']> = {
@@ -104,9 +105,9 @@ export function createFindings(
 	});
 }
 
-/** A difference is described from the side of A, unless it only exists in B. */
-function isInA({ a }: PlacedDifference): boolean {
-	return a !== -1;
+/** A difference is described from the side of A, unless what it's about only exists in B. */
+function isInA({ a, nestedIn }: PlacedDifference): boolean {
+	return nestedIn ? nestedIn === 'a' : a !== -1;
 }
 
 /** What was thrown before the catch blocks that only ran in this mode, as far as the recording says so. */
@@ -194,7 +195,7 @@ function describeDifference(a: ComparedMode, b: ComparedMode, difference: Placed
 	const last = lastCommon === -1 ? undefined : describer.functionOf(lastCommon);
 	if (last) description.after = last;
 	if (difference.waitsIn) description.waitsIn = difference.waitsIn;
-	if (operation === 'replaced') {
+	if (operation === 'replaced' || operation === 'nested') {
 		const causes = { a: causeOf(a, nodeA), b: causeOf(b, nodeB) };
 		if (causes.a ?? causes.b) {
 			description.scheduledAs = { ...(causes.a && { a: causes.a }), ...(causes.b && { b: causes.b }) };

@@ -52,6 +52,8 @@ export interface CausalTree {
 	value: Int32Array;
 	/** A `RegistrationState`. */
 	state: Uint8Array;
+	/** For a listener that ran while the application was in another call, the label of its cause, or 0. */
+	nestedCause: Int32Array;
 	/** 1 for nodes that count when trees are compared, and 0 for registrations whose callback called nothing. */
 	isCompared: Uint8Array;
 	/** Positions in the order in which things were observed. The last event of a registration is when it was canceled. */
@@ -614,6 +616,7 @@ function numberNodes(raw: RawTree, callback: Int32Array, hashes: Hashes, labels:
 		callback: pick(callback),
 		value: pick(raw.value),
 		state: pickBytes(raw.state),
+		nestedCause: pick(raw.nestedCause),
 		isCompared: pickBytes(hashes.isCompared),
 		isAfterAwait: pickBytes(hashes.isAfterAwait),
 		hasWaited: pickBytes(raw.hasWaited),

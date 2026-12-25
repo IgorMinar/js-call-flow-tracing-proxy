@@ -65,6 +65,8 @@ export class RawTree {
 	firstEvent: Int32Array = new Int32Array(1024);
 	lastEvent: Int32Array = new Int32Array(1024);
 	state: Uint8Array = new Uint8Array(1024);
+	/** For a listener that ran while the application was in another call, the label of its cause, or 0. */
+	nestedCause: Int32Array = new Int32Array(1024);
 
 	/** Number of calls, without the calls of transparent functions. */
 	calls: number = 0;
@@ -116,6 +118,7 @@ export class RawTree {
 		this.value = numbers(this.value, 0);
 		this.firstEvent = numbers(this.firstEvent, 0);
 		this.lastEvent = numbers(this.lastEvent, 0);
+		this.nestedCause = numbers(this.nestedCause, 0);
 	}
 }
 
@@ -141,6 +144,8 @@ class AgentReader {
 	/** Number of frames that are calls, and of those that aren't hidden. */
 	#callDepth: number = 0;
 	#visibleDepth: number = 0;
+	/** The label of the cause of a turn inside of a call, until its listener is called, or 0. */
+	#nestedCause: number = 0;
 
 	#registrations: Map<number, number> = new Map();
 	#activations: Map<number, number> = new Map();
@@ -256,6 +261,10 @@ class AgentReader {
 		const parent = isScript ? 0 : this.#parent(position);
 		const type = isHidden ? NodeType.Hidden : isScript ? NodeType.Script : NodeType.Call;
 		const node = tree.add(type, label, parent, position);
+		if (type === NodeType.Call) {
+			tree.nestedCause[node] = this.#nestedCause;
+			this.#nestedCause = 0;
+		}
 		if (!isHidden) tree.calls++;
 		if (activation !== 0) this.#activations.set(activation, node);
 		this.#push(isHidden ? FrameType.Hidden : FrameType.Call, node, activation);
@@ -298,6 +307,7 @@ class AgentReader {
 		if (this.#visibleDepth > 0) {
 			// The application dispatched the event itself, for example with `element.click()`. That's a normal call.
 			this.#push(FrameType.Turn, this.#parent(position), 0);
+			this.#nestedCause = this.#labels.text(event.kind);
 		} else if (registration !== undefined) {
 			// Also when a framework dispatches the event, because without the framework the browser does.
 			this.#push(FrameType.Turn, tree.add(NodeType.Firing, 0, registration, position), 0);
@@ -310,6 +320,7 @@ class AgentReader {
 	}
 
 	#endTurn(): void {
+		this.#nestedCause = 0;
 		while (this.#frameTypes.length > 0) {
 			const type = this.#frameTypes.at(-1);
 			this.#pop();

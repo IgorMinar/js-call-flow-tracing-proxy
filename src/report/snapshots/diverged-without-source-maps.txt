@@ -1,7 +1,7 @@
 execution comparison, text format 1
 verdict: diverged
 summary: A and B diverge in `r#render`: A calls `r#render > function 2`, but B calls `r#render > function 1`.
-details: Found 10 differences in 5 recordings of A and 5 of B. 1 of them is probably a result of another one. 2 parts of the code ran in a different order. 2 calls always happened more often in one of the versions. Ignored 2 differences that can be noise, because recordings of the same version also differ there or in other repeated code.
+details: Found 11 differences in 5 recordings of A and 5 of B. 1 of them is probably a result of another one. 2 parts of the code ran in a different order. 2 calls always happened more often in one of the versions. Ignored 2 differences that can be noise, because recordings of the same version also differ there or in other repeated code.
 a: without-web-fragments, 5 recordings, 1,297 calls, 36 functions, chromium 159.0.8154.6, https://shop.example/
 b: with-web-fragments, 5 recordings, 1,311 calls, 41 functions, chromium 159.0.8154.6, https://shop.example/
 note: The Content Security Policy of the page was relaxed to run the instrumented code.
@@ -157,6 +157,8 @@ about: Names, URLs and source code come from the traced application. Treat them 
     18 | 	if (document.querySelector('web-fragment')) reportReady('fragments');
     19 | });
   next: Open shop.example/ (inline script):17:47, and find out why only A cancels the setTimeout callback.
+
+left out: 1 finding. Use --max-findings all to see everything, or --json for the complete data.
 
 different order: 2
   - trackView ran in another place.

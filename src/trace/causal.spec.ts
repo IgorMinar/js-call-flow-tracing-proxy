@@ -268,6 +268,10 @@ describe('causal tree', () => {
 			  ~on:ready
 			   onReady (app.js)
 		`);
+		const nestedCauses = (tree: CausalTree): unknown[] =>
+			[...tree.nestedCause].flatMap((label) => (label === 0 ? [] : [tree.labels.labels[label]]));
+		expect(nestedCauses(buildTree(dispatchedBy('notify')))).toEqual([{ type: 'text', text: 'on:ready' }]);
+		expect(nestedCauses(buildTree(dispatchedBy('$notify')))).toEqual([]);
 	});
 
 	describe('loops', () => {

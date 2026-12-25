@@ -84,7 +84,7 @@ describe.each([
 			'B with-web-fragments',
 			'First difference',
 			'Calls around the first difference',
-			'Other differences (9)',
+			'Other differences (10)',
 			'Different order (2)',
 			'Different number of repeats (2)',
 			'Ignored (2)',
@@ -190,14 +190,14 @@ describe.each([
 	it('filters the differences', async () => {
 		const page = await open(divergedReport());
 		const numbers = (): Promise<string[]> => page.locator('.finding .index').allInnerTexts();
-		expect(await numbers()).toEqual(['#2', '#3', '#4', '#5', '#6', '#7', '#8', '#9', '#10']);
+		expect(await numbers()).toEqual(['#2', '#3', '#4', '#5', '#6', '#7', '#8', '#9', '#10', '#11']);
 		await page.getByLabel('Show', { exact: true }).selectOption('Calls only in B (1)');
 		expect(await numbers()).toEqual(['#4']);
-		expect(await page.getByRole('status').innerText()).toBe('Showing 1 of 9.');
-		await page.getByLabel('Show', { exact: true }).selectOption('All (9)');
+		expect(await page.getByRole('status').innerText()).toBe('Showing 1 of 10.');
+		await page.getByLabel('Show', { exact: true }).selectOption('All (10)');
 		await page.getByLabel('Hide code that runs several times').check();
 		await page.getByLabel('Hide probable results of others').check();
-		expect(await numbers()).toEqual(['#2', '#4', '#5', '#6', '#8', '#9']);
+		expect(await numbers()).toEqual(['#2', '#4', '#5', '#6', '#8', '#9', '#11']);
 		await page.getByLabel('Function or file').fill('renderInShadow'.toUpperCase());
 		expect(await numbers()).toEqual(['#5']);
 		expect(problems).toEqual([]);

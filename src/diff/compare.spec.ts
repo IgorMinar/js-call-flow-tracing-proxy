@@ -687,6 +687,69 @@ describe('compareRecordings', () => {
 		expect(findings[0]!.scheduledAs).toEqual({ b: 'then' });
 	});
 
+	describe('a listener that runs inside of a call in one version only', () => {
+		const load = (id: number, ...inside: string[]): string[] => [`T on:load ${id} 0 3 9`, ...inside, '.'];
+		/** The top level calls `main`, which adds the listeners. A click calls `remove`. */
+		const record = (ids: number[], afterClick: string[], ...insideOfRemove: string[]): Recording =>
+			writeTraceWith(
+				{ scripts: [{ functions: ['main', 'onClick', 'remove', 'onLoad', 'onReady', '$run'] }] },
+				'T script 0 0 1 0',
+				'>app.js',
+				...call('main', ...ids.map((id) => `+${id} on:load`), '+9 on:click'),
+				'<',
+				'.',
+				'T on:click 9 0 2 9',
+				...call('onClick', ...call('remove', ...insideOfRemove)),
+				'.',
+				...afterClick,
+			);
+		const [onLoad, onReady] = [load(1, ...call('onLoad')), load(2, ...call('onReady'))];
+		const compare = (a: Recording, b: Recording): Finding[] =>
+			compareRecordings(repeat(a), repeat(b), { transparent: isTransparent }).findings;
+
+		it('is one finding', () => {
+			const nested = record([1], [], ...onLoad);
+			const alone = record([1], onLoad);
+			for (const [findings, side, other] of [
+				[compare(nested, alone), 'a', 'b'],
+				[compare(alone, nested), 'b', 'a'],
+			] as const) {
+				expect(findings.map(findingText)).toEqual(['nested in remove, a: onLoad, b: onLoad']);
+				expect(findings[0]).toMatchObject({ side, scheduledAs: { [other]: 'on:load' } });
+				expect(findings[0]!.path.map(stepText)).toContain('onClick');
+			}
+			const wrapped = record([1], [], ...load(1, ...call('$run', ...call('onLoad'))));
+			expect(compare(wrapped, alone).map(findingText)).toEqual(['nested in remove, a: onLoad, b: onLoad']);
+		});
+
+		it('is one finding for each listener', () => {
+			const findings = compare(record([1, 2], [], ...onLoad, ...onReady), record([1, 2], [...onLoad, ...onReady]));
+			expect(findings.map(findingText)).toEqual([
+				'nested in remove, a: onLoad, b: onLoad',
+				'nested in remove, a: onReady, b: onReady',
+			]);
+		});
+
+		it('is not mixed up with another listener that calls the same function', () => {
+			const again = load(3, ...call('onLoad'));
+			// The third listener never runs in A.
+			const both = compare(record([1, 3], [], ...onLoad), record([1, 3], [...onLoad, ...again]));
+			expect(both.map(findingText)).toEqual(['not-fired in main, b: onLoad', 'nested in remove, a: onLoad, b: onLoad']);
+			// Each version runs another one of the two.
+			const one = compare(record([1, 3], [], ...again), record([1, 3], onLoad));
+			expect(one.map(findingText)).toEqual(['nested in remove, a: onLoad, b: onLoad']);
+		});
+
+		it('is something else than a direct call, or a listener that never runs', () => {
+			const [nested, called] = [record([1], [], ...onLoad), record([1], [], ...call('onLoad'))];
+			expect(compare(called, record([1], onLoad)).map(findingText)).toEqual([
+				'not-fired in main, b: onLoad',
+				'missing in remove, a: onLoad',
+			]);
+			expect(compare(nested, record([1], [])).map(findingText)).toEqual(['missing in remove, a: onLoad']);
+		});
+	});
+
 	describe('the code of the function with the difference', () => {
 		/** `load` calls `show` in A only. */
 		const compareCode = (codeA: string, codeB: string): Finding => {

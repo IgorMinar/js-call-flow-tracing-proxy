@@ -50,7 +50,12 @@ export type FindingKind =
 	 * Only one mode cancels a callback before it runs, for example with `clearTimeout()`. `a` or `b` is the function that
 	 * scheduled it, which is the same as `in`. The recordings don't know the callback itself.
 	 */
-	| 'canceled';
+	| 'canceled'
+	/**
+	 * A listener runs inside of a call of `in` in one mode only, which is `side`, for example because that call causes the
+	 * event. In the other mode, it runs on its own.
+	 */
+	| 'nested';
 
 /** The smallest and the largest number in the recordings of a mode. */
 export type CountRange = [min: number, max: number];
@@ -82,7 +87,10 @@ export interface Finding {
 	counts?: { a: CountRange; b: CountRange };
 	/** Only for `await`. */
 	waitsIn?: 'a' | 'b';
-	/** Only for `replaced`: what `a` or `b` is a callback of, if the mode schedules the function and doesn't call it. */
+	/**
+	 * Only for `replaced` and `nested`: what `a` or `b` is a callback of, if the mode schedules the function and doesn't
+	 * call it.
+	 */
 	scheduledAs?: { a?: string; b?: string };
 	/** Only for `outcome`: the name and the message of the exception, if the recording has them. */
 	error?: string;

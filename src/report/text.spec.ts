@@ -21,7 +21,7 @@ describe('the text format', () => {
 	it.each([
 		['equivalent', enrichReport(equivalentReport(), recordings), { recordings }],
 		['inconclusive', enrichReport(inconclusiveReport(), recordings), { recordings }],
-		['diverged', enrichReport(divergedReport(), recordings), { recordings }],
+		['diverged', enrichReport(divergedReport(), recordings), { recordings, maxFindings: Infinity }],
 		['diverged-without-source-maps', divergedReport(), { recordings }],
 		['diverged-without-recordings', divergedReport(), {}],
 	])('%s', async (name, report, options) => {
@@ -43,9 +43,9 @@ describe('formatText', () => {
 		const text = formatText(divergedReport(), { maxFindings: 2 });
 		expect(text.match(/^#\d+ .*/gm)).toEqual(['#1 replaced, start here', '#2 not-fired']);
 		expect(text).toContain(
-			'\nleft out: 8 findings. Use --max-findings all to see everything, or --json for the complete data.\n',
+			'\nleft out: 9 findings. Use --max-findings all to see everything, or --json for the complete data.\n',
 		);
-		expect(formatText(divergedReport(), { maxFindings: 9, seeAll: 'Pass all.' })).toContain(
+		expect(formatText(divergedReport(), { maxFindings: 10, seeAll: 'Pass all.' })).toContain(
 			'\nleft out: 1 finding. Pass all.\n',
 		);
 		expect(formatText(divergedReport(), { maxFindings: Infinity })).not.toContain('left out');
@@ -142,6 +142,13 @@ describe('formatText', () => {
 		expect(what({ kind: 'not-fired', b: a })).toBe('A and B both schedule `parse`, but it runs only in B');
 		expect(what({ kind: 'missing', a: named('(top level)') })).toBe('Only A runs the script /assets/app.js');
 		expect(what({ kind: 'extra', after: a, b: a })).toBe('B calls `parse` more often than A');
+		const nested = { kind: 'nested', in: call(other), a, b: a } as const;
+		expect(what({ ...nested, side: 'a', scheduledAs: { b: 'on:load' } })).toBe(
+			'A runs the load listener `parse` inside of `load`, but B runs it on its own',
+		);
+		expect(what({ ...nested, side: 'b', scheduledAs: { a: 'on:load' } })).toBe(
+			'B runs the load listener `parse` inside of `load`, but A runs it on its own',
+		);
 		expect(what({ kind: 'missing' })).toBe("A does something that B doesn't");
 		expect(what({ kind: 'extra' })).toBe("B does something that A doesn't");
 		expect(what({ kind: 'replaced', a })).toBe('A and B continue in different ways');

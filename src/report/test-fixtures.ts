@@ -389,6 +389,16 @@ export function divergedReport(): DiffReport {
 				a: inline('function onReady'),
 				path: [{ type: 'async', cause: 'timeout' }, call(inline('function onReady')), script(INLINE_URL)],
 			},
+			{
+				...common,
+				kind: 'nested',
+				side: 'b',
+				in: call(app('function(){a.load')),
+				a: inline('function onReady'),
+				b: inline('function onReady'),
+				scheduledAs: { a: 'on:readystatechange' },
+				path: [call(app('function(){a.load')), call(app()), script(APP_URL)],
+			},
 		],
 		reorderings: [
 			{

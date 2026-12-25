@@ -22,7 +22,9 @@ export type Operation =
 	/** The function around the call waited before it in one tree only. */
 	| 'await'
 	/** The same calls under another parent. */
-	| 'moved';
+	| 'moved'
+	/** A listener that runs inside of a call in one tree only, see `nested-listeners.ts`. The place is the one of this call. */
+	| 'nested';
 
 /** The kinds of loops, in which the number of iterations isn't compared. The higher ones say less about the program. */
 export const LoopKind = {
@@ -57,6 +59,8 @@ export interface Difference {
 	loop: LoopKind;
 	/** For `await`, the tree in which the function waited. */
 	waitsIn?: 'a' | 'b';
+	/** For `nested`, the tree in which the listener runs inside of a call. */
+	nestedIn?: 'a' | 'b';
 	/** For `exception`, the node of the catch block. */
 	caught?: number;
 	/** For `exception`, the first call that didn't happen because of it, in the tree without the exception. */

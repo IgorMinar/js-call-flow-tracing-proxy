@@ -87,7 +87,7 @@ Function ids are numbers. The recorder gives each script a block of ids, startin
 
 ## Comparing
 
-1. Build the causal tree of each recording. A callback is a child of the call that registered it. Code after an `await` stays in its own function, and the tree says which calls come after an `await`.
+1. Build the causal tree of each recording. A callback is a child of the call that registered it. Code after an `await` stays in its own function, and the tree says which calls come after an `await`. A listener that runs while the application is in a call, for example because of `element.click()`, is a child of that call. If it runs on its own in the other mode, the two differences are joined to one finding.
 2. Match the functions of both modes by content: script hash and index first, then the text of the function, then its shape. What is left was changed, and is matched by its name or its place among its siblings, if the rest of the script matches. Never by URL or position. A script without functions, such as the inline script with data that a server writes for each request, is matched by its code without the data. Only the top levels of scripts that have nothing in common are matched by their address.
 3. Remove transparent functions, such as a framework that only one mode uses, and attach their children to the parent. The helpers and module wrappers of bundlers are always transparent, because they aren't the application's code.
 4. Choose the most typical recording of each mode. Fold loops, hash the subtrees, skip equal ones and align the rest. Calls in one synchronous stretch are paired by their order, so that a difference in one of three equal widgets isn't blamed on another.

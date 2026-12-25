@@ -32,8 +32,8 @@ export function headline(report: DiffReport): Phrase {
 			return [["These recordings don't give a clear answer yet.", ...report.notes.slice(0, 1)].join(' ')];
 		case 'diverged':
 			if (!first) return ['A and B ran differently.'];
-			// This one already says where it is.
-			if (first.kind === 'outcome') return phrase`A and B diverge: ${difference(first)}.`;
+			// These already say where it is.
+			if (first.kind === 'outcome' || first.kind === 'nested') return phrase`A and B diverge: ${difference(first)}.`;
 			return phrase`A and B diverge in ${placeName(first.in)}: ${difference(first)}.`;
 	}
 }
@@ -114,7 +114,18 @@ export function difference(finding: Finding): Phrase {
 			const side = a && !b ? 'A' : b && !a ? 'B' : 'one version';
 			return [`only ${side} ${cancelVerb(finding)}s a ${callbackName(finding)}`];
 		}
+		case 'nested': {
+			const [version, other] = finding.side === 'a' ? ['A', 'B'] : ['B', 'A'];
+			return phrase`${version} runs ${listener(finding)} inside of ${placeName(finding.in)}, but ${other} runs it on its own`;
+		}
 	}
+}
+
+/** The function of a `nested` finding, for example "the load listener `showPage`". */
+function listener({ a, b, scheduledAs }: Finding): Phrase {
+	const cause = scheduledAs?.a ?? scheduledAs?.b;
+	const fn = a ?? b;
+	return [`the ${cause ? describeCause(cause) : 'listener'}`, ...(fn ? [' ', fn] : [])];
 }
 
 /** Whether both versions make the call, but one of them once more in a row, for example in a loop. */
@@ -254,6 +265,11 @@ export function sides(finding: Finding): { a: Phrase; b: Phrase } {
 			const waits = phrase`schedules ${fn}, but never runs it`;
 			return a ? { a: runs, b: waits } : { a: waits, b: runs };
 		}
+		case 'nested': {
+			const inside = phrase`runs ${listener(finding)} inside of this call`;
+			const alone = phrase`runs ${listener(finding)} on its own`;
+			return finding.side === 'a' ? { a: inside, b: alone } : { a: alone, b: inside };
+		}
 	}
 }
 
@@ -269,6 +285,7 @@ export const KIND_LABELS: Record<FindingKind, string> = {
 	value: 'Different return values',
 	'not-fired': 'Callbacks that ran in one version',
 	canceled: 'Callbacks that one version cancels',
+	nested: 'Listeners that run inside of a call in one version',
 };
 
 /**
@@ -320,6 +337,10 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 			return phrase`Set a breakpoint where ${fn ?? 'the function'} returns, and compare the values and what they were computed from.`;
 		case 'not-fired':
 			return phrase`Open ${line}, and find out why ${fn ?? 'the callback'} didn\'t run everywhere: it may have been canceled, its event may never have happened, or the recording ended first.`;
+		case 'nested': {
+			const event = (finding.scheduledAs?.a ?? finding.scheduledAs?.b)?.replace('on:', '') ?? 'same';
+			return phrase`Open ${line}, and find out why the ${event} event happens there only in ${finding.side.toUpperCase()}.`;
+		}
 	}
 }
 

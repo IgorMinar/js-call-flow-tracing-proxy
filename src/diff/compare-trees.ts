@@ -28,6 +28,7 @@ import { NodeDescriber } from './describe.ts';
 import { ExtraScripts } from './extra-scripts.ts';
 import type { ComparedMode } from './findings.ts';
 import type { FunctionCatalog, FunctionSource } from './functions.ts';
+import { joinNestedListeners } from './nested-listeners.ts';
 import { NoiseModel, placeDifferences, siteOfNode, type PlacedDifference } from './noise.ts';
 import type { ScriptOrder } from './script-order.ts';
 import {
@@ -240,7 +241,7 @@ export function compareTrees(
 	);
 	return {
 		typical: { a: modeA, b: modeB },
-		real: rankDifferences(left, rank),
+		real: rankDifferences(joinNestedListeners(left, treeA, treeB), rank),
 		moved,
 		noise: places.list(),
 		uncertain: hasMany ? 0 : smallPairs.length,
