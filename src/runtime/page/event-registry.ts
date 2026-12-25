@@ -29,6 +29,13 @@ export interface EventRegistry {
 	handlers: WeakMap<object, Callable>;
 	/** The registrations of these properties, by target, then by event type. */
 	handlerRegistrations: WeakMap<object, Map<string, number>>;
+	/** The browser's accessors of these properties, by the object that has them, then by name. */
+	handlerAccessors: WeakMap<object, Record<string, HandlerAccessors>>;
+}
+
+export interface HandlerAccessors {
+	get: Callable;
+	set: Callable;
 }
 
 /** Creates an empty registry for an agent. */
@@ -38,5 +45,6 @@ export function createEventRegistry(): EventRegistry {
 		listeners: new WeakMap(),
 		handlers: new WeakMap(),
 		handlerRegistrations: new WeakMap(),
+		handlerAccessors: new WeakMap(),
 	};
 }

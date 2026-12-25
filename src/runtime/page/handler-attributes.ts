@@ -1,7 +1,7 @@
 import type { Agent, Realm } from './agent.ts';
 import type { Dom } from './dom.ts';
-import { findOwner, originalOf } from './patching.ts';
-import { apply, includes, isCallable, startsWith, weakMapGet, weakMapSet, type Callable } from './intrinsics.ts';
+import type { HandlerAccessors } from './event-registry.ts';
+import { apply, getPrototypeOf, includes, isCallable, startsWith, weakMapGet, weakMapSet } from './intrinsics.ts';
 import { strip } from '../../instrument/strip.ts';
 
 const BLOCKED_HANDLER =
@@ -25,16 +25,15 @@ export interface HandlerAttributes {
  * and sets it as the property. A function that is created in any other way would have another scope.
  */
 export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom): HandlerAttributes {
-	const { originals, dynamicCode, log, eventRegistry, connection } = agent;
+	const { dynamicCode, log, eventRegistry, connection } = agent;
 	/** The code of each attribute that has been taken care of, by element. */
 	const adopted = new WeakMap<object, Record<string, string>>();
 	let areUsed = false;
 
-	const isHandler = (element: object, name: string): boolean => startsWith(name, 'on') && name in element;
-
 	function adoptAttribute(element: Element, name: string): void {
 		const value = dom.getAttribute(element, name);
-		if (!value || !isHandler(element, name)) return;
+		const accessors = nativeAccessors(element, name);
+		if (!value || !accessors) return;
 		areUsed = true;
 		// The proxy instruments the attributes in the HTML.
 		const isInstrumented = includes(value, '__ft');
@@ -43,7 +42,7 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 		remember(element, name, original);
 		if (code === original) return;
 
-		const { get, set } = nativeProperty(element, name);
+		const { get, set } = accessors;
 		// Without a function, a policy forbids the code, or the element is in a document without a window.
 		let handler: unknown = apply(get, element, []);
 		const isFromAttribute = isCallable(handler) && !weakMapGet(eventRegistry.handlers, handler);
@@ -62,9 +61,13 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 		else weakMapSet(adopted, element, { __proto__: null, [name]: code } as never);
 	}
 
-	function nativeProperty(element: Element, name: string): { get: Callable; set: Callable } {
-		const { get, set } = Object.getOwnPropertyDescriptor(findOwner(element, name)!, name) as never;
-		return { get: originalOf(originals, get), set: originalOf(originals, set) };
+	/** The application can define such a property itself. That doesn't change what the browser does with the attribute. */
+	function nativeAccessors(element: Element, name: string): HandlerAccessors | undefined {
+		for (let owner: object | null = element; owner; owner = getPrototypeOf(owner)) {
+			const accessors = weakMapGet(eventRegistry.handlerAccessors, owner)?.[name];
+			if (accessors) return accessors;
+		}
+		return undefined;
 	}
 
 	function adopt(element: Element): void {

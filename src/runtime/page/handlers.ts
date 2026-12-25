@@ -1,9 +1,11 @@
 import type { Agent, Realm } from './agent.ts';
 import type { Dispatch } from './event-dispatch.ts';
+import type { HandlerAccessors } from './event-registry.ts';
 import { disguise } from './patching.ts';
 import {
 	apply,
 	defineProperty,
+	getOwnPropertyDescriptor,
 	isCallable,
 	isObject,
 	mapDelete,
@@ -18,9 +20,14 @@ import type { TurnSource } from './stack.ts';
 /** Wraps all properties such as `onclick`, on every kind of object that has them. */
 export function installHandlers(agent: Agent, realm: Realm, dispatch: Dispatch): void {
 	for (const owner of ownersOfHandlers(realm.global)) {
+		const accessors: Record<string, HandlerAccessors> = { __proto__: null } as never;
 		for (const name of Object.getOwnPropertyNames(owner)) {
-			if (name.startsWith('on')) replaceHandler(agent, realm, dispatch, owner, name);
+			const descriptor = name.startsWith('on') && getOwnPropertyDescriptor(owner, name);
+			if (!descriptor || !descriptor.get || !descriptor.set) continue;
+			accessors[name] = descriptor as HandlerAccessors;
+			if (descriptor.configurable) replaceHandler(agent, realm, dispatch, { owner, name, descriptor });
 		}
+		weakMapSet(agent.eventRegistry.handlerAccessors, owner, accessors);
 	}
 }
 
@@ -30,15 +37,24 @@ function ownersOfHandlers(global: object): Set<object> {
 	for (const name of Object.getOwnPropertyNames(global)) {
 		if (!/^[A-Z]/.test(name)) continue;
 		// Only look at values, because some getters have side effects.
-		const value: unknown = Object.getOwnPropertyDescriptor(global, name)?.value;
+		const value: unknown = getOwnPropertyDescriptor(global, name)?.value;
 		if (isCallable(value) && isObject(value.prototype)) owners.add(value.prototype);
 	}
 	return owners;
 }
 
-function replaceHandler(agent: Agent, realm: Realm, dispatch: Dispatch, owner: object, name: string): void {
-	const descriptor = Object.getOwnPropertyDescriptor(owner, name);
-	if (!descriptor?.get || !descriptor.set || !descriptor.configurable) return;
+interface HandlerProperty {
+	owner: object;
+	name: string;
+	descriptor: PropertyDescriptor;
+}
+
+function replaceHandler(
+	agent: Agent,
+	realm: Realm,
+	dispatch: Dispatch,
+	{ owner, name, descriptor }: HandlerProperty,
+): void {
 	const { get: nativeGet, set: nativeSet } = descriptor as { get: Callable; set: Callable };
 	const { originals, stack, log, eventRegistry } = agent;
 	const { handlers, handlerRegistrations } = eventRegistry;

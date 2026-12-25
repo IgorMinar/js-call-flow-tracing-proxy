@@ -165,6 +165,36 @@ describeInBrowsers('a traced application', (open, browserName) => {
 		expect(traced).toEqual(plain);
 	});
 
+	it('can replace the properties of event handlers', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				// zone.js does it like this. Its getter turns the function of an attribute into a listener.
+				const { get, set, ...rest } = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'onclick');
+				Object.defineProperty(HTMLElement.prototype, 'onclick', {
+					...rest,
+					get() { log('get'); const handler = get.call(this); if (handler) this.removeAttribute('onclick'); return handler; },
+					set(value) { log('set'); set.call(this, value); },
+				});
+				const button = document.createElement('button');
+				document.body.append(button);
+				button.setAttribute('onclick', 'log("replaced", this === event.target)');
+				button.click();
+				log(button.getAttribute('onclick'));
+				log(typeof button.onclick, button.getAttribute('onclick'));
+				const other = document.createElement('button');
+				document.body.append(other);
+				Object.defineProperty(other, 'onclick', { value: 'own' });
+				other.setAttribute('onclick', 'log("own property")');
+				other.click();
+				log(other.onclick);
+				finish();
+			`,
+		);
+		expect(plain).toEqual(['replaced true', expect.any(String), 'get', 'function null', 'own property', 'own']);
+		expect(traced).toEqual(plain);
+	});
+
 	it('can replace and break built-in functions', async () => {
 		const { finish, problems } = await open({
 			files: pageWith(`
