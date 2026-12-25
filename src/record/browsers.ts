@@ -2,6 +2,7 @@
 
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -114,13 +115,23 @@ async function launch(type: BrowserType, name: BrowserName, options: LaunchOptio
 	try {
 		return await type.launch(options);
 	} catch (error) {
-		if (!/Executable doesn't exist|is not found at/.test((error as Error).message)) throw error;
+		const [message = ''] = (error as Error).message.split('\n');
+		if (!/Executable doesn't exist|is not found at/.test(message)) throw error;
 		const advice =
-			name === 'chrome'
-				? 'Install Google Chrome, or use another browser.'
-				: `Install it with: npx playwright-core install ${name}`;
-		throw new Error(`${name} isn't installed. ${advice}`, { cause: error });
+			name === 'chrome' ? 'Install Google Chrome, or use another browser.' : `Install it with: ${installCommand(name)}`;
+		// The other lines are Playwright's own advice, which only works in a project that has Playwright.
+		throw new Error(`${name} isn't installed. ${advice}`, { cause: message });
 	}
+}
+
+/**
+ * Each version of Playwright needs its own build of a browser. `npx playwright-core` would get another version, unless
+ * the package manager happens to put this one where npx finds it. So it's the path of the one that is used here.
+ */
+function installCommand(name: BrowserName): string {
+	const manifest = createRequire(import.meta.url).resolve('playwright-core/package.json');
+	const cli = path.relative('', path.join(path.dirname(manifest), 'cli.js'));
+	return `node ${/\s/.test(cli) ? `"${cli}"` : cli} install ${name}`;
 }
 
 /**

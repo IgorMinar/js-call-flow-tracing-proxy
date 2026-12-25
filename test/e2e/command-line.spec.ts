@@ -1,11 +1,12 @@
 /** Runs the built command line, like a user does. */
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { exec, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { text } from 'node:stream/consumers';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { chromium, type Page } from 'playwright-core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startOrigin } from '../../src/proxy/testing/origin.ts';
@@ -36,9 +37,14 @@ interface RunningCommand {
 	result: Promise<Result>;
 }
 
+interface ProcessOptions {
+	cwd?: string;
+	env?: NodeJS.ProcessEnv;
+}
+
 function start(...args: string[]): RunningCommand;
-function start(options: { cwd: string }, ...args: string[]): RunningCommand;
-function start(first: string | { cwd: string }, ...rest: string[]): RunningCommand {
+function start(options: ProcessOptions, ...args: string[]): RunningCommand;
+function start(first: string | ProcessOptions, ...rest: string[]): RunningCommand {
 	const [options, args] = typeof first === 'string' ? [{}, [first, ...rest]] : [first, rest];
 	const process = spawn(globalThis.process.execPath, [CLI, ...args], {
 		...options,
@@ -157,6 +163,19 @@ describe('The command line in chromium', () => {
 		expect(stdout).toBe('');
 		expect(stderr).toContain(`Error: The tracing proxy can't load ${app.url}.`);
 		expect(await readdir(out)).toEqual([]);
+	});
+
+	it('says how to install the browser that it needs', { timeout: TIMEOUT }, async () => {
+		const app = await startWidgets();
+		const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: inFolder('browsers') };
+		const { exitCode, stderr } = await start({ env }, 'record', app.url, '--out', inFolder('uninstalled')).result;
+		expect(exitCode).toBe(2);
+		const [, command = ''] = /^Error: chromium isn't installed\. Install it with: (.*)$/m.exec(stderr) ?? [];
+		const [, missing] = /Executable doesn't exist at (.*?-\d+)\//.exec(stderr) ?? [];
+		const { stdout } = await promisify(exec)(`${command} --dry-run`, { env });
+		expect(stdout).toContain(`Install location:    ${missing}\n`);
+		// Playwright's own advice doesn't work here.
+		expect(stderr).not.toContain('playwright install');
 	});
 
 	it('stops on Ctrl+C, and leaves nothing unfinished', { timeout: TIMEOUT }, async () => {
