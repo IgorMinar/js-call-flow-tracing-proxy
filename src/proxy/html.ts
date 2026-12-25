@@ -186,6 +186,8 @@ class HtmlRewriter {
 	#hasBaseElement = false;
 	#needsRuntime: boolean;
 	#script: PendingScript | undefined;
+	/** Number of `<template>` elements around the current position. */
+	#templates = 0;
 
 	constructor(context: HtmlContext, policies: string[] = context.document.policies) {
 		this.#context = context;
@@ -281,6 +283,7 @@ class HtmlRewriter {
 	#handleStartTag(tag: StartTag, raw: string): void {
 		const { tagName } = tag;
 		if (tagName !== 'html' && tagName !== 'head') this.#addRuntime();
+		if (tagName === 'template' && !this.#stream.inForeignContent) this.#templates++;
 		this.#rewriteStartTag(tag, raw);
 		if (tagName === 'head') this.#addRuntime();
 	}
@@ -330,6 +333,7 @@ class HtmlRewriter {
 			this.#script = undefined;
 			this.#emit(script.kind === 'importmap' ? this.#rewriteImportMap(script) : this.#instrumentInlineScript(script));
 		}
+		if (tag.tagName === 'template' && this.#templates > 0) this.#templates--;
 		if (END_TAGS_THAT_IMPLY_HEAD.has(tag.tagName)) this.#addRuntime();
 		this.#emit(raw);
 	}
@@ -435,6 +439,7 @@ class HtmlRewriter {
 
 		const { endLine: line, endCol: column } = script.tag.sourceCodeLocation ?? { endLine: 1, endCol: 1 };
 		const { kind } = script;
+		const isInTemplate = this.#templates > 0;
 		return this.#context
 			.instrument({ source: text, kind, url: this.#context.url, inline: { line, column } })
 			.then((code) => {
@@ -445,8 +450,9 @@ class HtmlRewriter {
 					this.#context.warn(`An inline script in ${this.#context.url} can't be changed in ${decoded.encoding}.`);
 					return original;
 				}
-				// The runtime knows when a classic script runs, but it can't recognize the element of a module.
-				const edits: AttributeEdits = isRealmKnown && kind === 'module' ? { [MARKER_ATTRIBUTE]: '' } : {};
+				// The runtime knows when a classic script runs, unless it's in a shadow root. It doesn't know it for modules.
+				const needsMarker = isRealmKnown && (kind === 'module' || isInTemplate);
+				const edits: AttributeEdits = needsMarker ? { [MARKER_ATTRIBUTE]: '' } : {};
 				return this.#editScriptTag(script, needsNonce, edits) + bytes.toString('latin1');
 			});
 	}

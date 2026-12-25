@@ -90,6 +90,29 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 		expect(recording.info.warnings.filter((warning) => !warning.includes('proxy'))).toEqual([]);
 	});
 
+	it('sees its own markup in templates and shadow roots', async () => {
+		const { original, recorded, recording } = await runBoth({
+			'/': `<!doctype html><title>x</title><script>const calls = []; function called(by) { calls.push(by); }</script>
+				<div><template shadowrootmode="open"><button onclick="called('shadow')"></button><script>called('classic')</script>
+					<script type="module">called('module')</script></template></div>
+				<template><button onclick="called('template')"></button><script>called('cloned')</script>
+					<template><p onclick="called()"></p></template></template>
+				<script type="module">
+					const [host, template] = document.querySelectorAll('div, template');
+					const box = document.createElement('div');
+					document.body.append(box);
+					box.append(template.content.cloneNode(true));
+					const buttons = [host.shadowRoot, box].map((root) => root.querySelector('button'));
+					for (const button of buttons) button.click();
+					const result = [host.shadowRoot, template, box].map((root) => root.innerHTML);
+					document.documentElement.dataset.result = JSON.stringify([...result, ...buttons.map(({ onclick }) => String(onclick)), calls]);
+				</script>`,
+		});
+		expect(recorded).toEqual(original);
+		expect(original).toContainEqual(['classic', 'module', 'cloned', 'shadow', 'template']);
+		expect(callNames(recording).filter((name) => name === 'called')).toHaveLength(5);
+	});
+
 	it('computes the same if it is minified and its return values are recorded', async () => {
 		const code = await minify(`
 			const log = [];

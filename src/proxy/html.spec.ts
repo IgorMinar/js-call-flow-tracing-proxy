@@ -224,6 +224,17 @@ describe('inline scripts', () => {
 		expect(html).toContain('<script type="inert">GUARD;/*I*/a()</script>');
 	});
 
+	test('in templates have a mark, because the runtime does not see them run', async () => {
+		const { html } = await rewrite(
+			'<div><template shadowrootmode=open><script>a()</script><template></template><script>b()</script></template></div>' +
+				'<svg><template /></svg><script>c()</script>',
+		);
+		expect(html).toBe(
+			`${RUNTIME}<div><template shadowrootmode=open><script __ft="">/*I*/a()</script><template></template>` +
+				'<script __ft="">/*I*/b()</script></template></div><svg><template /></svg><script>/*I*/c()</script>',
+		);
+	});
+
 	test('know their position', async () => {
 		const { scripts } = await rewrite('<title>x</title>\n  <script>a()</script>');
 		expect(scripts[0]).toMatchObject({ url: 'https://app.test/dir/page', inline: { line: 2, column: 11 } });

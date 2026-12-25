@@ -58,6 +58,18 @@ export function createOriginalMarkup(
 		handlers.adopt(element);
 	}
 
+	/** Restores the elements in templates and shadow roots. */
+	function restoreInnerRoots(root: unknown): void {
+		const elements = dom.findAll(root, '*');
+		for (let i = 0; i < elements.length; i++) {
+			const inner = dom.innerRootOf(elements[i]);
+			if (!inner) continue;
+			const changed = dom.findAll(inner, `[${MARKER_ATTRIBUTE}]`);
+			for (let j = 0; j < changed.length; j++) restore(changed[j]!);
+			restoreInnerRoots(inner);
+		}
+	}
+
 	return {
 		watch({ hasHandlers }) {
 			const { document } = global;
@@ -69,6 +81,8 @@ export function createOriginalMarkup(
 			};
 			const finish = (): void => {
 				restoreAll(false);
+				// Nothing says when one of these is new, and looking at all elements again and again takes too long.
+				restoreInnerRoots(document);
 				if (hasHandlers) handlers.adoptAll(document);
 			};
 			if (readyStateOf(document) !== 'loading') return finish();

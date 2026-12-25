@@ -29,6 +29,7 @@ quasis
 requestfailed
 requestfinished
 serviceworker
+shadowrootmode
 sharedworker
 srcdoc
 subresource

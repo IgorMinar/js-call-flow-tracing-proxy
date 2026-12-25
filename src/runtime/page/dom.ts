@@ -22,6 +22,8 @@ export interface Dom {
 	removeAttribute(element: unknown, name: string): void;
 	/** Finds elements in an element, a document or a fragment. */
 	findAll(root: unknown, selector: string): ArrayLike<Element>;
+	/** What `findAll()` doesn't look into: the open shadow root of an element, or the contents of a `<template>`. */
+	innerRootOf(element: unknown): DocumentFragment | null;
 	/** Whether a node is in a shadow root, or is one. */
 	isInShadowRoot(node: unknown): boolean;
 	/** The absolute URL of an HTML script or a link. */
@@ -49,6 +51,8 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 	const localName = getterOf(Element.prototype, 'localName')!;
 	const sourceOf = getterOf(global.HTMLScriptElement.prototype, 'src')!;
 	const linkOf = getterOf(global.HTMLLinkElement.prototype, 'href')!;
+	const shadowRootOf = getterOf(Element.prototype, 'shadowRoot')!;
+	const contentOf = getterOf(global.HTMLTemplateElement.prototype, 'content')!;
 	const setTextContent = setterOf(Node.prototype, 'textContent')!;
 	const setText = setterOf(global.HTMLScriptElement.prototype, 'text')!;
 	const { replaceChildren } = Element.prototype as Record<string, any>;
@@ -72,6 +76,14 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 		setAttribute: method(Element.prototype, 'setAttribute'),
 		removeAttribute: method(Element.prototype, 'removeAttribute'),
 		findAll: (root, selector) => findIn[nodeType(root)]?.(root, selector) ?? [],
+		innerRootOf(element) {
+			if (localName(element) !== 'template') return shadowRootOf(element);
+			try {
+				return contentOf(element);
+			} catch {
+				return null; // It's in SVG, where the name means nothing.
+			}
+		},
 		isInShadowRoot(node) {
 			const root = rootOf(node);
 			return nodeType(root) === 11 && 'host' in root;

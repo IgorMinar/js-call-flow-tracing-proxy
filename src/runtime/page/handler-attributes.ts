@@ -38,6 +38,13 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 		const original = log.quietly(() => strip(value));
 		// The proxy instruments the attributes in the HTML.
 		const isInstrumented = original !== value;
+		if (!dom.windowOf(dom.ownerDocument(element))) {
+			// It only gets its handlers when it moves to another document.
+			if (isInstrumented) {
+				dom.ownChanges.hideAttributes(element, () => dom.setAttribute(element, name, trust.script(original)));
+			}
+			return;
+		}
 		const code = isInstrumented ? value : dynamicCode.instrument(value, 'handler');
 		remember(element, name, original);
 		if (code === original) return;
