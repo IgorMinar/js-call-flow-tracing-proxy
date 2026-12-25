@@ -169,6 +169,24 @@ const INSERTIONS: Record<string, string> = {
 		const frame = document.createElement('iframe');
 		frame.srcdoc = '<!doctype html><script>' + CODE.replace('run', 'parent.run') + '<' + '/script>';
 		document.body.append(frame);`,
+	'an iframe with srcdoc in other HTML': `
+		const code = CODE.replace('run', 'parent.run');
+		document.body.innerHTML = '<iframe srcdoc="<!doctype html><script>' + code + '<' + '/script>"></iframe>';`,
+	'an iframe in an iframe with srcdoc': `
+		const inner = '<iframe srcdoc="<script>' + CODE.replace('run', 'top.run') + '<' + '/script>"></iframe>';
+		const frame = document.createElement('iframe');
+		frame.srcdoc = inner;
+		document.body.append(frame);`,
+	'an iframe with srcdoc from an attribute node': `
+		const frame = document.createElement('iframe');
+		const attribute = document.createAttribute('srcdoc');
+		attribute.value = '<script>' + CODE.replace('run', 'parent.run') + '<' + '/script>';
+		frame.setAttributeNode(attribute);
+		document.body.append(frame);`,
+	'an iframe with a blob URL in other HTML': `
+		const html = '<script>' + CODE.replace('run', 'parent.run') + '<' + '/script>';
+		const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+		document.body.insertAdjacentHTML('beforeend', '<iframe src="' + url + '"></iframe>');`,
 	'an iframe with a blob URL': `
 		const frame = document.createElement('iframe');
 		const html = '<script>' + CODE.replace('run', 'parent.run') + '<' + '/script>';
@@ -272,7 +290,14 @@ describeInBrowsers('code that the application inserts', (open) => {
 			const frame = document.createElement('iframe');
 			frame.srcdoc = '<i></i>';
 			document.body.append(frame);
-			result.srcdoc = [frame.srcdoc, frame.getAttribute('srcdoc')];
+			result.srcdoc = [frame.srcdoc, frame.cloneNode().getAttribute('srcdoc'), frame.outerHTML];
+
+			const url = URL.createObjectURL(new Blob(['<i></i>'], { type: 'text/html' }));
+			const copy = document.createElement('div');
+			copy.innerHTML = '<iframe src="' + url + '"></iframe>';
+			result.frameUrl = [copy.firstChild.src, copy.firstChild.getAttribute('src'), copy.innerHTML].map(
+				(text) => text.replace(url, 'URL'),
+			);
 
 			const box = document.createElement('div');
 			box.innerHTML = '<i onclick="d()"></i>';
@@ -305,7 +330,12 @@ describeInBrowsers('code that the application inserts', (open) => {
 				'<script src="data:text/javascript,function b() {}"></script>',
 				'data:text/javascript,function b() {}',
 			],
-			srcdoc: ['<i></i>', '<i></i>'],
+			srcdoc: [
+				'<i></i>',
+				'<i></i>',
+				expect.stringMatching(/^<iframe srcdoc="(<i><\/i>|&lt;i&gt;&lt;\/i&gt;)"><\/iframe>$/),
+			],
+			frameUrl: ['URL', 'URL', '<iframe src="URL"></iframe>'],
 			handler: ['<i onclick="d()"></i>', expect.stringMatching(/^function onclick\(event\) \{\s*d\(\)\s*\}$/)],
 			removedHandler: null,
 			module: '<script type="module">let e = () => {};</script>',
@@ -466,7 +496,6 @@ describeInBrowsers('code that the application inserts', (open) => {
 				function run() {}
 				document.body.innerHTML = '<a href="javascript:run()">a</a><a href="javascript:void(0)">b</a>';
 				for (const link of document.querySelectorAll('a')) link.click();
-				document.body.insertAdjacentHTML('beforeend', '<iframe srcdoc="<script>parent.run()<' + '/script>"></iframe>');
 				// SVG has no property that only scripts have.
 				document.body.insertAdjacentHTML('beforeend', '<svg></svg>');
 				const late = document.createElementNS('http://www.w3.org/2000/svg', 'script');
@@ -479,7 +508,7 @@ describeInBrowsers('code that the application inserts', (open) => {
 			`),
 		});
 		const agent = await finish();
-		await site.until(() => agent.all('warning').length >= 5, 'the warnings');
+		await site.until(() => agent.all('warning').length >= 4, 'the warnings');
 		expect(
 			agent
 				.all('warning')
@@ -490,7 +519,6 @@ describeInBrowsers('code that the application inserts', (open) => {
 			"A script isn't recorded, because the application wrote it in parts with document.write().",
 			"Event handlers in a closed shadow root aren't recorded, because it was part of other HTML.",
 			"The code in a javascript: URL isn't recorded: javascript:run()",
-			"The srcdoc of an iframe isn't recorded, because it was part of other HTML.",
 		]);
 	});
 

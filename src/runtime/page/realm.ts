@@ -4,7 +4,7 @@ import { installEventDispatch } from './event-dispatch.ts';
 import { installCodeUrls, type CodeUrls } from './code-urls.ts';
 import { installErrorReports } from './errors.ts';
 import { installEval } from './eval.ts';
-import { createFrameElements } from './frame-elements.ts';
+import { installFrameElements } from './frame-elements.ts';
 import { installFunctionConstructors } from './function-constructors.ts';
 import { installFunctionText } from './function-text.ts';
 import { installImportScripts } from './import-scripts.ts';
@@ -85,7 +85,7 @@ function installMarkup(agent: Agent, realm: Realm, codeUrls: CodeUrls): void {
 	if (!dom) return;
 	const handlers = createHandlerAttributes(agent, realm, dom);
 	const scripts = createScriptElements(agent, realm, { dom, codeUrls });
-	const frames = createFrameElements(agent, realm, codeUrls);
+	const frames = installFrameElements(agent, realm, dom, codeUrls);
 	installMarkupChanges(agent, realm, { dom, scripts, handlers, frames });
 	realm.originalMarkup = createOriginalMarkup(agent, realm, { dom, scripts, handlers });
 }

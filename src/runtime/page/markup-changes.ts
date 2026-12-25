@@ -2,8 +2,8 @@ import type { Agent, Realm } from './agent.ts';
 import type { Dom } from './dom.ts';
 import { warnAboutJavaScriptUrl, type FrameElements } from './frame-elements.ts';
 import type { HandlerAttributes } from './handler-attributes.ts';
-import { instrumentMarkup, mayHaveHandlers } from './markup.ts';
-import { findOwner, getterOf, replaceGetter, replaceMethod, replaceSetter } from './patching.ts';
+import { mayHaveHandlers } from './markup.ts';
+import { findOwner, getterOf, replaceMethod, replaceSetter } from './patching.ts';
 import type { ScriptElements } from './script-elements.ts';
 import { prepareDocument, prepareEmptyFrames } from './windows.ts';
 import {
@@ -18,7 +18,6 @@ import {
 	type Callable,
 } from './intrinsics.ts';
 
-const NESTED_FRAME = /<iframe\b[^>]*\ssrcdoc\s*=/i;
 const CLOSED_ROOT = /<template\b[^>]*\sshadowrootmode\s*=\s*["']?closed/i;
 
 /** Where the methods that also accept shadow roots in HTML put it. One of them replaces the contents of the element. */
@@ -51,6 +50,7 @@ export function installMarkupChanges(
 	const previousOf = getterOf(Node.prototype, 'previousSibling')!;
 	const nextOf = getterOf(Node.prototype, 'nextSibling')!;
 	const ownerOf = getterOf(Attr.prototype, 'ownerElement')!;
+	const nameOf = getterOf(Attr.prototype, 'localName')!;
 
 	/** Where HTML can go, with the names of `insertAdjacentHTML()`. The neighbors can be null. */
 	type Place = { parent: unknown; previous: unknown; next: unknown };
@@ -238,7 +238,7 @@ export function installMarkupChanges(
 			const name = typeof args[nameIndex] === 'string' ? toLowerCase(args[nameIndex]) : '';
 			if (name === 'src' && self instanceof HTMLScriptElement) return setScriptUrl(self as Element, value, set);
 			if ((name === 'src' || name === 'srcdoc') && self instanceof HTMLIFrameElement) {
-				return setFrameContents(self as Element, name, value, set);
+				return setFrameContents(name, value, set);
 			}
 			const result: unknown = apply(native, self, args);
 			if (startsWith(name, 'on')) handlers.adoptAttribute(self as Element, name);
@@ -254,9 +254,17 @@ export function installMarkupChanges(
 				return args[0] ? apply(native, this, args) : setAttribute(native, this, args, 1);
 			},
 		}));
+		/** Takes care of an attribute that the browser has already read. An iframe then loads the changed document instead. */
 		const adoptOwner = (attribute: unknown): void => {
 			const element: Element | null = ownerOf(attribute);
-			if (element) handlers.adopt(element);
+			if (!element) return;
+			handlers.adopt(element);
+			const name = nameOf(attribute);
+			if (dom.localName(element) !== 'iframe' || (name !== 'src' && name !== 'srcdoc')) return;
+			const value = dom.getAttribute(element, name)!;
+			const changed = parts.frames.instrument(name, value);
+			if (changed === value) return;
+			dom.ownChanges.hideAttributes(element, () => dom.setAttribute(element, name, trust.html(changed)));
 		};
 		const setters: [object, string[]][] = [
 			[Element.prototype, ['setAttributeNode', 'setAttributeNodeNS']],
@@ -293,10 +301,10 @@ export function installMarkupChanges(
 		}));
 	}
 
-	function setFrameContents(iframe: Element, name: string, value: unknown, set: (value: unknown) => unknown): unknown {
+	function setFrameContents(name: string, value: unknown, set: (value: unknown) => unknown): unknown {
 		if (typeof value !== 'string' && !trust.isHtml(value)) return set(value);
 		const original = toDomString(value);
-		const changed = parts.frames.instrument(iframe, name, original);
+		const changed = parts.frames.instrument(name, original);
 		return set(changed === original ? value : trust.htmlLike(value, changed));
 	}
 
@@ -304,20 +312,10 @@ export function installMarkupChanges(
 		for (const name of ['src', 'srcdoc']) {
 			replaceSetter(originals, HTMLIFrameElement.prototype, name, (native) => ({
 				set(this: Element, value: unknown) {
-					setFrameContents(this, name, value, (contents) => apply(native, this, [contents]));
-				},
-			}));
-			replaceGetter(originals, HTMLIFrameElement.prototype, name, (native) => ({
-				get(this: object) {
-					return parts.frames.originalOf(this, apply(native, this, []));
+					setFrameContents(name, value, (contents) => apply(native, this, [contents]));
 				},
 			}));
 		}
-		replaceMethod(originals, Element.prototype, 'getAttribute', (native) => ({
-			getAttribute(this: object, ...args: unknown[]) {
-				return parts.frames.originalOf(this, apply(native, this, args));
-			},
-		}));
 	}
 
 	/** Scripts have properties of their own for their text. */
@@ -347,24 +345,33 @@ export function installMarkupChanges(
 			}
 			if (!includes(toLowerCase(html), '<iframe')) return;
 			prepareEmptyFrames(agent, realm, parts.scripts.find(nodes).iframes);
-			if (log.quietly(() => NESTED_FRAME.test(html))) {
-				warn("The srcdoc of an iframe isn't recorded, because it was part of other HTML.");
-			}
+		};
+		/** Instruments the documents of iframes in HTML before the browser loads them. Returns the original argument. */
+		const changeFrames = (args: unknown[], index = 0): unknown => {
+			const value = args[index];
+			if (typeof value !== 'string' && !trust.isHtml(value)) return value;
+			const html = toDomString(value);
+			if (!includes(toLowerCase(html), '<iframe')) return value;
+			const { html: changed } = log.quietly(() => parts.frames.instrumentIn(html));
+			if (changed !== html) args[index] = trust.htmlLike(value, changed);
+			return value;
 		};
 		for (const { prototype } of [Element, ShadowRoot]) {
 			replaceSetter(originals, prototype, 'innerHTML', (native) => ({
-				innerHTML(this: unknown, value: unknown) {
-					changeContents(this, () => apply(native, this, [value]));
-					afterParsing(value, [this]);
+				innerHTML(this: unknown, ...args: unknown[]) {
+					const html = changeFrames(args);
+					changeContents(this, () => apply(native, this, args));
+					afterParsing(html, [this]);
 				},
 			}));
 			for (const [name, position] of Object.entries(UNSAFE_METHODS)) {
 				replaceMethod(originals, prototype, name, (native) => ({
 					setHTMLUnsafe(this: unknown, ...args: unknown[]) {
+						const html = changeFrames(args);
 						const set = (): unknown => apply(native, this, args);
 						const nodes = position ? addHtml(this, position, set) : [this];
 						if (!position) changeContents(this, set);
-						afterParsing(args[0], nodes);
+						afterParsing(html, nodes);
 						if (isObject(args[1]) && (args[1] as { runScripts?: unknown }).runScripts && isInDocument(this)) {
 							warn(`Scripts in HTML aren't recorded with ${name}() and its option runScripts.`);
 						}
@@ -383,22 +390,25 @@ export function installMarkupChanges(
 			}
 		}
 		replaceSetter(originals, Element.prototype, 'outerHTML', (native) => ({
-			outerHTML(this: unknown, value: unknown) {
-				const nodes = addHtml(this, 'itself', () => apply(native, this, [value]));
-				afterParsing(value, nodes);
+			outerHTML(this: unknown, ...args: unknown[]) {
+				const html = changeFrames(args);
+				const nodes = addHtml(this, 'itself', () => apply(native, this, args));
+				afterParsing(html, nodes);
 			},
 		}));
 		replaceMethod(originals, Element.prototype, 'insertAdjacentHTML', (native) => ({
 			insertAdjacentHTML(this: unknown, ...args: unknown[]) {
+				const html = changeFrames(args, 1);
 				args[0] = toDomString(args[0]);
 				const nodes = addHtml(this, toLowerCase(args[0] as string), () => apply(native, this, args));
-				afterParsing(args[1], nodes);
+				afterParsing(html, nodes);
 			},
 		}));
 		replaceMethod(originals, Range.prototype, 'createContextualFragment', (native) => ({
 			createContextualFragment(this: unknown, ...args: unknown[]) {
+				const html = changeFrames(args);
 				const fragment: unknown = apply(native, this, args);
-				afterParsing(args[0], [fragment]);
+				afterParsing(html, [fragment]);
 				return fragment;
 			},
 		}));
@@ -410,8 +420,10 @@ export function installMarkupChanges(
 		for (const [owner, name] of parsers) {
 			replaceMethod(originals, owner, name, (native) => ({
 				parse(this: unknown, ...args: unknown[]) {
+					// `parseFromString()` also reads XML, where the syntax is different.
+					const html = typeof args[1] !== 'string' || args[1] === 'text/html' ? changeFrames(args) : args[0];
 					const parsed: unknown = apply(native, this, args);
-					afterParsing(args[0], [parsed]);
+					afterParsing(html, [parsed]);
 					return parsed;
 				},
 			}));
@@ -439,7 +451,7 @@ export function installMarkupChanges(
 					let html = '';
 					for (let i = 0; i < args.length; i++) html += toDomString(args[i]);
 					const { html: instrumented, isCut } = log.quietly(() =>
-						instrumentMarkup(html, agent.dynamicCode.instrumentInline),
+						parts.frames.instrumentIn(html, agent.dynamicCode.instrumentInline),
 					);
 					if (isCut) {
 						warn(`A script isn't recorded, because the application wrote it in parts with document.${name}().`);

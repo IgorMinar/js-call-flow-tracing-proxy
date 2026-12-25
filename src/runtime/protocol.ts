@@ -27,7 +27,7 @@ export const TRUSTED_TYPES_POLICY = 'trace-proxy';
 
 /**
  * Marks the elements that the proxy changed. The runtime changes them back, and removes the attribute. Its value is the
- * original `integrity` attribute, if the element had one.
+ * original `integrity` attribute of a script or link.
  */
 export const MARKER_ATTRIBUTE = '__ft';
 

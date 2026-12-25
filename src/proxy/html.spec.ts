@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import fc from 'fast-check';
 import { describe, expect, test } from 'vitest';
 import { DocumentRecord, ScriptHints } from './documents.ts';
+import { describeOriginal } from '../runtime/page/markup.ts';
 import { rewriteHtml, type HtmlContext, type InlineScript } from './html.ts';
 
 const sha256 = (text: string) => `sha256-${createHash('sha256').update(text).digest('base64')}`;
@@ -443,7 +444,7 @@ test('srcdoc documents are rewritten, too', async () => {
 		},
 	);
 	expect(html).toBe(
-		`${RUNTIME}<iframe srcdoc="<script nonce=&quot;P&quot;>RUNTIME</script><p>&#xe9;</p>` +
+		`${RUNTIME}<iframe srcdoc="<script nonce=&quot;P&quot;>${describeOriginal('<p>é</p><script>a("é")</script>')}RUNTIME</script><p>&#xe9;</p>` +
 			`<script>/*I*/a(&quot;&#xe9;&quot;)</script>" name=x></iframe>`,
 	);
 	expect(scripts).toMatchObject([{ url: 'about:srcdoc', source: 'a("é")' }]);

@@ -1,14 +1,16 @@
 /** Finds the code in HTML that the application creates as text. */
 
-/** The attributes of a tag, between its name and the `>`. */
-const ATTRIBUTES = `(?:[^>"']|"[^"]*"|'[^']*')*`;
+/** The attributes of a tag, between its name and the `>`. A quote only means something after a `=`. */
+const ATTRIBUTES = `(?:[^>=]|=(?!\\s*["'])|=\\s*(?:"[^"]*"|'[^']*'))*`;
 
-/** Comments, and elements whose contents are only text to the browser. The first group is the script's attributes. */
+/** Scripts, iframes, and everything that can contain the same text without the same meaning. */
 const TEXT_ELEMENTS = new RegExp(
 	`<!--[^]*?(?:-->|$)|(<script(?=[\\s/>])(${ATTRIBUTES})>)([^]*?)(</script\\s*>|$)` +
-		`|<(style|textarea|title|xmp|noembed|noframes)(?=[\\s/>])${ATTRIBUTES}>[^]*?(?:</\\5\\s*>|$)`,
+		`|<(style|textarea|title|xmp|noembed|noframes)(?=[\\s/>])${ATTRIBUTES}>[^]*?(?:</\\5\\s*>|$)` +
+		`|(<iframe(?=[\\s/>]))(${ATTRIBUTES})>|<[a-z]${ATTRIBUTES}>`,
 	'gi',
 );
+const ATTRIBUTE_WITH_VALUE = /([^\s"'>/=]+)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/g;
 
 /** Finds an attribute in the text of a tag. The value is in one of the groups. */
 function attribute(name: string): RegExp {
@@ -48,6 +50,59 @@ export function mayHaveHandlers(html: string): boolean {
 	return HANDLER.test(html);
 }
 
+/** Is in every changed `srcdoc`. */
+export const ORIGINAL = '__ftOriginal:';
+const ORIGINAL_COMMENT = `/\\*${ORIGINAL}([\\w %]*)\\*/`;
+const CHANGED_DOCUMENT = new RegExp(`^[^]*?<script[^>]*>${ORIGINAL_COMMENT}`);
+const CHANGED_SRCDOC = new RegExp(`\\bsrcdoc="[^"]*?${ORIGINAL_COMMENT}[^"]*"`, 'g');
+const CODE_URL = /\bsrc="((?:blob|data):[^"]*)"/g;
+
+/**
+ * Returns a comment for the start of the runtime, in a document that the tool changed for the `srcdoc` of an iframe. An
+ * application can read such an attribute in many ways, and copy it. The browser would load the document again if the
+ * runtime set the original back. So the attribute says itself what the application should see.
+ */
+export function describeOriginal(html: string): string {
+	const hex = (character: string): string => character.charCodeAt(0).toString(16).padStart(4, '0');
+	return `/*${ORIGINAL}${html.replace(/[^\w ]/g, (character) => `%${hex(character)}`)}*/`;
+}
+
+function readOriginal(description: string): string {
+	return description.replace(/%(....)/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+/** Returns the original of a changed `srcdoc`, and any other text as it is. */
+export function originalDocumentOf(srcdoc: string): string {
+	const description = srcdoc.includes(ORIGINAL) ? CHANGED_DOCUMENT.exec(srcdoc)?.[1] : undefined;
+	return description === undefined ? srcdoc : readOriginal(description);
+}
+
+/** What `restoreFrames()` needs to know. */
+export interface FrameOriginals {
+	/** Escapes the value of an attribute like the browser does. */
+	escape: (value: string) => string;
+	/** The original URLs, by the ones of the changed documents. */
+	urls: ReadonlyMap<string, string>;
+}
+
+/** Brings back the original attributes of iframes in HTML or XML from the browser. */
+export function restoreFrames(markup: string, { escape, urls }: FrameOriginals): string {
+	return markup
+		.replace(CHANGED_SRCDOC, (_, description: string) => `srcdoc="${escape(readOriginal(description))}"`)
+		.replace(CODE_URL, (all, url: string) => {
+			const original = urls.get(url);
+			return original === undefined ? all : `src="${escape(original)}"`;
+		});
+}
+
+/** What to do with the code in HTML. */
+export interface MarkupChanges {
+	/** Returns the instrumented code. Without it, the scripts stay as they are. */
+	instrument?: ((code: string, kind: 'script' | 'module') => string) | undefined;
+	/** Returns a new value for the attribute of an iframe, if it needs one. The values are escaped, and have quotes. */
+	changeFrame: (name: 'src' | 'srcdoc', value: string) => string | undefined;
+}
+
 /** See `instrumentMarkup()`. */
 export interface InstrumentedMarkup {
 	html: string;
@@ -56,22 +111,21 @@ export interface InstrumentedMarkup {
 }
 
 /**
- * Instruments the inline scripts in HTML.
+ * Instruments the inline scripts and the iframes in HTML.
  *
  * ```js
- * instrumentMarkup('<p>1</p><script>f()</script>', (code) => `/* traced *\/${code}`).html;
+ * const changes = { instrument: (code) => `/* traced *\/${code}`, changeFrame: () => undefined };
+ * instrumentMarkup('<p>1</p><script>f()</script>', changes).html;
  * // '<p>1</p><script>/* traced *\/f()</script>'
  * ```
  */
-export function instrumentMarkup(
-	html: string,
-	instrument: (code: string, kind: 'script' | 'module') => string,
-): InstrumentedMarkup {
+export function instrumentMarkup(html: string, { instrument, changeFrame }: MarkupChanges): InstrumentedMarkup {
 	let isCut = false;
 	const instrumented = html.replace(
 		TEXT_ELEMENTS,
-		(all: string, tag: string | undefined, attributes = '', code = '', end = '') => {
-			if (tag === undefined) return all;
+		(all: string, tag?: string, attributes = '', code = '', end = '', _name?: string, frame?: string, values = '') => {
+			if (frame !== undefined) return `${frame}${changeFrameAttributes(values, changeFrame)}>`;
+			if (tag === undefined || !instrument) return all;
 			const kind = scriptKindOf(valueOf(TYPE, attributes), valueOf(LANGUAGE, attributes));
 			if (!kind || SOURCE.test(attributes)) return all;
 			if (end === '') isCut = true;
@@ -81,6 +135,15 @@ export function instrumentMarkup(
 		},
 	);
 	return { html: instrumented, isCut };
+}
+
+function changeFrameAttributes(attributes: string, change: MarkupChanges['changeFrame']): string {
+	return attributes.replace(ATTRIBUTE_WITH_VALUE, (all, name: string, separator: string, value: string) => {
+		const lowerName = name.toLowerCase();
+		if (lowerName !== 'src' && lowerName !== 'srcdoc') return all;
+		const newValue = change(lowerName, value);
+		return newValue === undefined ? all : name + separator + newValue;
+	});
 }
 
 /** Puts a script in front of everything else in a document. */

@@ -5,7 +5,7 @@
  * exactly as it came in, also when it's malformed or in an unknown encoding.
  */
 import { RewritingStream } from 'parse5-html-rewriting-stream';
-import { scriptKindOf } from '../runtime/page/markup.ts';
+import { describeOriginal, scriptKindOf } from '../runtime/page/markup.ts';
 import { MARKER_ATTRIBUTE } from '../runtime/protocol.ts';
 import type { ScriptKind } from '../trace/types.ts';
 import {
@@ -504,7 +504,14 @@ class HtmlRewriter {
 
 	/** A `srcdoc` document inherits the policies of its parent, and needs its own runtime. */
 	async #rewriteSrcdoc(html: string): Promise<AttributeEdits> {
-		const context: HtmlContext = { ...this.#context, url: 'about:srcdoc', type: 'document', encoding: 'utf-8' };
+		const runtime = describeOriginal(html) + this.#context.runtime;
+		const context: HtmlContext = {
+			...this.#context,
+			url: 'about:srcdoc',
+			type: 'document',
+			encoding: 'utf-8',
+			runtime,
+		};
 		const rewriter = new HtmlRewriter(context, [...this.#policies]);
 		rewriter.#baseUrl = this.#baseUrl;
 		let latin1 = '';

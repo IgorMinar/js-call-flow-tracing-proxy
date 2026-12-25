@@ -14,10 +14,11 @@ export interface Trust {
 	 */
 	scriptLike(original: unknown, text: string): string;
 	scriptUrl(url: string): string;
+	html(text: string): string;
 	/** Whether a value is a `TrustedHTML`. */
 	isHtml(value: unknown): boolean;
 	/** Like `scriptLike()`, for HTML. */
-	htmlLike(original: unknown, html: string): string;
+	htmlLike(original: unknown, text: string): string;
 	/** Called when the window has a new document. In WebKit, policies don't outlive the document that created them. */
 	renew(): void;
 }
@@ -44,6 +45,7 @@ export function createTrust(global: RealmGlobal, policies: WeakMap<object, any>)
 		TrustedScript !== undefined && isObject(value) && value instanceof TrustedScript;
 	const isHtml = (value: unknown): boolean =>
 		TrustedHTML !== undefined && isObject(value) && value instanceof TrustedHTML;
+	const html = (text: string): string => getPolicy()?.createHTML(text) ?? text;
 	const script = (text: string): string => getPolicy()?.createScript(text) ?? text;
 	return {
 		isScript,
@@ -51,7 +53,8 @@ export function createTrust(global: RealmGlobal, policies: WeakMap<object, any>)
 		scriptLike: (original, text) => (isScript(original) ? script(text) : text),
 		scriptUrl: (url) => getPolicy()?.createScriptURL(url) ?? url,
 		isHtml,
-		htmlLike: (original, html) => (isHtml(original) ? getPolicy().createHTML(html) : html),
+		html,
+		htmlLike: (original, text) => (isHtml(original) ? html(text) : text),
 		renew() {
 			const policy = createPolicy && weakMapGet(policies, trustedTypes);
 			try {

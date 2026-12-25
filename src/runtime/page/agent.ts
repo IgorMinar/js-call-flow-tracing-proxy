@@ -101,6 +101,8 @@ export interface Agent {
 	readonly blobTexts: WeakMap<object, string>;
 	/** Blobs by their `blob:` URLs. */
 	readonly blobUrls: Map<string, Blob>;
+	/** The application's URLs of documents for iframes, by the URLs of the changed documents. */
+	readonly changedUrls: Map<string, string>;
 	/** Script elements that the browser has already read, with a function that gives them their own text back. */
 	readonly startedScripts: WeakMap<object, () => void>;
 	/** The callback that was scheduled last with a function that returns a number for it, such as `setTimeout()`. */
@@ -254,6 +256,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 		evalReplacements: new WeakMap(),
 		blobTexts: new WeakMap(),
 		blobUrls: new Map(),
+		changedUrls: new Map(),
 		startedScripts: new WeakMap(),
 		lastCallback: { id: undefined, count: 0 },
 		nextActivation: () => ++lastActivation,

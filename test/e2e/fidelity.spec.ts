@@ -1,3 +1,5 @@
+// cspell:ignore eacute
+
 /** Checks that an application can't tell that it's being recorded. */
 
 import { createHash } from 'node:crypto';
@@ -78,8 +80,10 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 				const other = await (await fetch('/other.html')).text();
 				const text = await (await fetch('/late.js', { integrity: '${sha256('late()')}' })).text();
 				return [other, text, scripts[0].outerHTML, scripts[1].outerHTML, scripts[2].textContent.length,
-					scripts.length, document.querySelector('p').outerHTML, scripts[1].integrity, document.body.childNodes.length];`,
-				`<p onclick="called(1)">text</p><script type="module">let own = () => {};</script>
+					scripts.length, document.querySelector('iframe').attributes.length,
+					document.querySelector('p').outerHTML, scripts[1].integrity, document.body.childNodes.length];`,
+				`<iframe srcdoc="<p id=1>&amp;amp; &eacute;</p><script>let own;</script>" onload="called(2)"></iframe>
+				<p onclick="called(1)">text</p><script type="module">let own = () => {};</script>
 				<script src="/early.js" integrity="${sha256('function called() {}')}"></script>`,
 			),
 			'/early.js': 'function called() {}',
@@ -111,6 +115,50 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 		expect(recorded).toEqual(original);
 		expect(original).toContainEqual(['classic', 'module', 'cloned', 'shadow', 'template']);
 		expect(callNames(recording).filter((name) => name === 'called')).toHaveLength(5);
+	});
+
+	it('sees its own documents in iframes', async () => {
+		const inFrame = (name: string): string =>
+			`<p title='"x"'>&amp;&eacute;</p><script>(function ${name}() { parent.add('${name}'); })()</script>`;
+		const frameWith = (name: string): string =>
+			`<iframe srcdoc="${inFrame(name).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>`;
+		const inScript = (html: string): string => JSON.stringify(html).replaceAll('</', '<\\/');
+		const { original, recorded, recording } = await runBoth({
+			'/': page(
+				`const [first, template, box] = document.querySelectorAll('iframe, template, div');
+				const elements = [first, first.cloneNode(), template.content.cloneNode(true).firstChild];
+				elements.push(document.createElement('iframe'), document.createElement('iframe'));
+				elements[3].srcdoc = ${inScript(inFrame('byProperty'))};
+				const attribute = document.createAttribute('srcdoc');
+				attribute.value = elements[3].srcdoc.replaceAll('byProperty', 'byNode');
+				elements[4].setAttributeNode(attribute);
+				box.innerHTML = ${inScript(frameWith('inHtml'))};
+				elements.push(box.firstChild);
+				const observer = new MutationObserver(() => {});
+				observer.observe(elements[1], { attributeOldValue: true });
+				elements[1].srcdoc = 'changed';
+				const result = [observer.takeRecords()[0].oldValue];
+				document.body.append(...elements.slice(2, 5));
+				await new Promise((resolve) => (globalThis.add = (name) => names.push(name) === 5 && resolve()));
+				for (const element of elements) {
+					const node = element.getAttributeNode('srcdoc');
+					result.push([element.srcdoc, element.getAttribute('srcdoc'), element.getAttributeNS(null, 'srcdoc')]);
+					result.push([node.value, element.outerHTML, element.attributes.length, element.cloneNode().srcdoc]);
+					result.push(new XMLSerializer().serializeToString(element));
+				}
+				return [result, document.body.innerHTML, document.body.getHTML?.(), names.sort()];`,
+				`<script>const names = []; var add = (name) => names.push(name);</script>${frameWith('inPage')}
+					<template>${frameWith('inTemplate')}</template><div></div>`,
+			),
+		});
+		expect(recorded).toEqual(original);
+		const names = ['byNode', 'byProperty', 'inHtml', 'inPage', 'inTemplate'];
+		expect(original).toHaveProperty([3], names);
+		expect(
+			callNames(recording)
+				.filter((name) => names.includes(name))
+				.sort(),
+		).toEqual(names);
 	});
 
 	it('can load the same file as a classic script and as a module', async () => {

@@ -1,8 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { instrumentMarkup, mayHaveHandlers, prependScript, scriptKindOf } from './markup.ts';
+import {
+	describeOriginal,
+	instrumentMarkup,
+	mayHaveHandlers,
+	originalDocumentOf,
+	prependScript,
+	restoreFrames,
+	scriptKindOf,
+	type MarkupChanges,
+} from './markup.ts';
 
 /** Marks each piece of code that would be instrumented. */
-const mark = (html: string): string => instrumentMarkup(html, (code, kind) => `[${kind}:${code}]`).html;
+const changes: MarkupChanges = {
+	instrument: (code, kind) => `[${kind}:${code}]`,
+	changeFrame: (name, value) => (name === 'srcdoc' || value.includes('blob:') ? `[${name}:${value}]` : undefined),
+};
+const mark = (html: string): string => instrumentMarkup(html, changes).html;
 
 describe('instrumentMarkup', () => {
 	it.each([
@@ -13,8 +26,17 @@ describe('instrumentMarkup', () => {
 			"<script type='text/javascript' data-x='>'>[script:a()]</script>x",
 		],
 		['<p>1<script>a</script><script>b</script>', '<p>1<script>[script:a]</script><script>[script:b]</script>'],
+		['<p title=">" class=a">1<script>a</script>', '<p title=">" class=a">1<script>[script:a]</script>'],
 	])('finds the scripts in %s', (html, expected) => {
 		expect(mark(html)).toBe(expected);
+	});
+
+	it('finds the documents of iframes', () => {
+		expect(mark(`<iframe name=a srcdoc="<script>a('>')</script>"><IFRAME SrcDoc = 'b' src='blob:c'>`)).toBe(
+			`<iframe name=a srcdoc=[srcdoc:"<script>a('>')</script>"]><IFRAME SrcDoc = [srcdoc:'b'] src=[src:'blob:c']>`,
+		);
+		const { html } = instrumentMarkup('<script>a()</script><iframe srcdoc=b>', { changeFrame: () => '"c"' });
+		expect(html).toBe('<script>a()</script><iframe srcdoc="c">');
 	});
 
 	it.each([
@@ -27,14 +49,18 @@ describe('instrumentMarkup', () => {
 		'<!-- <script>a()</script> -->',
 		'<style>/* <script>a()</script> */</style>',
 		'<textarea><script>a()</script></textarea>',
+		'<p title="<script>a()</script>">',
+		'<iframe src="/a.html"></iframe>',
+		'<iframe name="src=blob: srcdoc=1"></iframe>',
+		'<iframes srcdoc="1">',
 		'plain text',
 	])('leaves %s alone', (html) => {
 		expect(mark(html)).toBe(html);
 	});
 
 	it('says when the text ends inside of a script', () => {
-		expect(instrumentMarkup('<script>a(', () => 'x')).toEqual({ html: '<script>a(', isCut: true });
-		expect(instrumentMarkup('<script>a()</script>', () => 'x').isCut).toBe(false);
+		expect(instrumentMarkup('<script>a(', changes)).toEqual({ html: '<script>a(', isCut: true });
+		expect(instrumentMarkup('<script>a()</script>', changes).isCut).toBe(false);
 	});
 });
 
@@ -64,6 +90,25 @@ describe('mayHaveHandlers', () => {
 		expect(mayHaveHandlers('<a onclick="x()">')).toBe(true);
 		expect(mayHaveHandlers("<a class='b'onclick = x()>")).toBe(true);
 		expect(mayHaveHandlers('<a class="button">one = 1</a>')).toBe(false);
+	});
+});
+
+describe('a changed document', () => {
+	const original = '<p title="*/">\r\né\ud83d %41</p><script>a()</script>';
+	const changed = `<!doctype html><script nonce="n">${describeOriginal(original)}runtime()</script><p>changed</p>`;
+	const escape = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+
+	it('knows its original', () => {
+		expect(originalDocumentOf(changed)).toBe(original);
+		expect(originalDocumentOf(original)).toBe(original);
+	});
+
+	it('has its original in the HTML of its iframe', () => {
+		const urls = new Map([['blob:changed', 'blob:original']]);
+		const html = (srcdoc: string, url: string): string =>
+			`<iframe class="a" srcdoc="${escape(srcdoc)}"></iframe><iframe src="${url}"></iframe><img src="blob:other">`;
+		const restored = restoreFrames(html(changed, 'blob:changed').repeat(2), { escape, urls });
+		expect(restored).toBe(html(original, 'blob:original').repeat(2));
 	});
 });
 
