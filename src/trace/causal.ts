@@ -272,6 +272,7 @@ function hashSubtrees(raw: RawTree): Hashes {
 			raw.resumptions[node] === 0
 				? joinChildren(raw, hashes, lengths, raw.firstChild[node]!)
 				: joinSegments(raw, hashes, lengths, node);
+		if (type === NodeType.Root) removeNotCompared(raw, hashes, children);
 		raw.firstChild[node] = children.first;
 		raw.lastChild[node] = children.last;
 		if (type === NodeType.Hidden) {
@@ -291,6 +292,23 @@ function hashSubtrees(raw: RawTree): Hashes {
 		hashes.isCompared[node] = type === NodeType.Firing && children.length === 0 ? 0 : 1;
 	}
 	return hashes;
+}
+
+/**
+ * Removes registrations whose callback called nothing from the top of the tree. The application's own ones are always in
+ * a call or a script, so these are from transparent code that nobody called. What such code does isn't part of the tree.
+ */
+function removeNotCompared(raw: RawTree, hashes: Hashes, children: Sequence): void {
+	let previous = -1;
+	for (let child = children.first; child !== -1; child = raw.nextSibling[child]!) {
+		if (hashes.isCompared[child] === 0) continue;
+		if (previous === -1) children.first = child;
+		else raw.nextSibling[previous] = child;
+		previous = child;
+	}
+	if (previous === -1) children.first = -1;
+	else raw.nextSibling[previous] = -1;
+	children.last = previous;
 }
 
 /** The nodes at the top have no order, so their hashes are added up. */

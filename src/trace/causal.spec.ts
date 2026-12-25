@@ -367,6 +367,19 @@ describe('causal tree', () => {
 		expect(buildTree(recording).structure1[0]).toBe(buildTree(without).structure1[0]);
 	});
 
+	it('leaves out registrations of a transparent function that nobody called', () => {
+		const register = ['+1 on:test', '-1', '+2 on:click', '<'];
+		const load = ['T script 0 0 1 0', '>app.js', '<', '.'];
+		const ownCode = writeTrace('>$probe', ...register, ...load);
+		expect(printTree(ownCode, { pending: true })).toBe('script app.js');
+		const calledByApplication = writeTrace('T script 0 0 1 0', '>app.js', '>$listen', ...register, '<', '.');
+		expect(printTree(calledByApplication, { pending: true })).toBe(lines`
+			script app.js
+			 ~on:test (canceled)
+			 ~on:click (never ran)
+		`);
+	});
+
 	it('shows where an exception was caught', () => {
 		const recording = writeTrace('T script 0 0 1 0', '>app.js', '>load', '<', '!', '>report', '<', '<', '.');
 		expect(printTree(recording)).toBe(lines`
