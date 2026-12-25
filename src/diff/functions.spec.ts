@@ -19,6 +19,7 @@ function recordingOf(...scripts: ScriptRecord[]): Recording {
 			baseId += script.functions.length;
 			return result;
 		}),
+		readSource: (hash) => sources.get(hash),
 	};
 }
 
@@ -38,7 +39,19 @@ function matchedNames(a: Recording, b: Recording): [string, string][] {
 	return [...names(a, 0)].flatMap(([label, name]) => (namesB.has(label) ? [[name, namesB.get(label)!]] : []));
 }
 
-const script = (url: string, source: string): ScriptRecord => describeScript(source, `https://example.test/${url}`);
+/** By the hash of the script. */
+const sources = new Map<string, string>();
+
+function script(url: string, source: string, details: Partial<ScriptRecord> = {}): ScriptRecord {
+	const described = describeScript(source, `https://example.test/${url}`, details);
+	sources.set(described.hash, source);
+	return described;
+}
+
+/** An inline script in the HTML of a page. */
+const inHtml = (url: string, source: string): ScriptRecord => script(url, source, { inline: { line: 1, column: 9 } });
+/** An inline script that code inserted. */
+const inserted = (url: string, source: string): ScriptRecord => script(url, source, { inline: { line: 1, column: 1 } });
 
 describe('matchFunctions', () => {
 	it('matches functions by content, whatever the URL is', () => {
@@ -159,10 +172,7 @@ describe('matchFunctions', () => {
 	});
 
 	it('matches scripts that have nothing in common but their address only if there is no doubt', () => {
-		const data = (value: number): ScriptRecord => ({
-			...script('page', `window.data${value} = ${value}`),
-			inline: { line: 3, column: 1 },
-		});
+		const data = (value: number): ScriptRecord => inHtml('page', `window.data${value} = ${value}`);
 		expect(matchedNames(recordingOf(data(1)), recordingOf(data(2)))).toEqual([['page#0', 'page#0']]);
 		expect(matchedNames(recordingOf(data(1)), recordingOf(data(2), data(3)))).toEqual([]);
 	});
@@ -171,7 +181,7 @@ describe('matchFunctions', () => {
 		const request = (id: string, mode: string): Recording =>
 			recordingOf(
 				script(`${mode}?${id}`, `state["${id}"] = [() => save(), () => load(), () => load()]`),
-				script(`${mode}?${id}`, `data["${id}"] = { time: 1 }`),
+				script(`${mode}?${id}`, `${mode}["${id}"] = { time: 1 }`),
 			);
 		const a = ['x1', 'x2', 'x3', 'x4'].map((id) => request(id, 'page'));
 		const b = ['y1', 'y2', 'y3'].map((id) => request(id, 'other'));
@@ -180,7 +190,7 @@ describe('matchFunctions', () => {
 		const labels = indexes.map((index) => [1, 2, 3, 4, 5].map((id) => index.labelOf(id)));
 		expect(new Set(labels[0]).size).toBe(5);
 		expect(labels.slice(1, 4)).toEqual([labels[0], labels[0], labels[0]]);
-		// The address of the second script is another one, and nothing else says that it's the same.
+		// The second script has other code at another address, so nothing says that it's the same.
 		expect(labels.slice(4).map((list) => list.slice(0, 4))).toEqual(b.map(() => labels[0]!.slice(0, 4)));
 		expect(new Set(labels.slice(4).map((list) => list[4])).size).toBe(1);
 	});
@@ -211,6 +221,82 @@ describe('matchFunctions', () => {
 			expect(first![0]).toBe(labelsOf(indexes[0]!, a)[0]);
 			expect(others).toEqual([first, first]);
 		});
+	});
+
+	describe('for scripts with data', () => {
+		const matches = (a: string, b: string): boolean =>
+			matchedNames(recordingOf(inHtml('fragment', a)), recordingOf(inserted('shell', b))).length > 0;
+
+		it.each([
+			['ids.push("x1")', "ids.push('y1 \\' 2')"],
+			['start(-1, 2.5e3, 0x1f, true, null)', 'start(20, 1n, .5, false, true)'],
+			['render(`one`)', 'render(`$2 {two}`)'],
+			['state = {"user": {"id": 1}, "items": ["a", "b"]}', 'state = {"user": null, "items": [],}'],
+			['state = { user: { id: 1 }, $items: [[1], [2, 3]] }', 'state = { user: { id: 2, name: "x" } }'],
+		])('matches %s and %s, wherever they are', (a, b) => {
+			expect(matches(a, b)).toBe(true);
+		});
+
+		it.each([
+			['ids.push("x1")', 'theme("x1")'],
+			['window.data1 = 1', 'window.data2 = 1'],
+			['render(`${first()}`)', 'render(`${first(1)}`)'],
+			['state = { user: load() }', 'state = { user: 1 }'],
+		])("doesn't match %s and %s", (a, b) => {
+			expect(matches(a, b)).toBe(false);
+		});
+
+		/** The label of the top level of each script. */
+		const topLevels = (groups: Recording[][]): number[][] => {
+			const { indexes } = matchFunctions(groups);
+			return groups.flat().map(({ scripts }, index) => scripts.map(({ baseId }) => indexes[index]!.labelOf(baseId)));
+		};
+
+		it('takes the last ones for new if one mode has more of them', () => {
+			const [[a], [b1, b2]] = topLevels([
+				[recordingOf(inHtml('page', 'ids.push("x1")'))],
+				[recordingOf(inHtml('page', 'ids.push("y1")'), inHtml('page', 'ids.push("y2")'))],
+			]) as [number[], number[]];
+			expect(b1).toBe(a);
+			expect(b2).not.toBe(a);
+		});
+
+		it('prefers the ones with the same address', () => {
+			const [a, b] = topLevels([
+				[recordingOf(inHtml('page', 'ids.push("x1")'), inHtml('frame', 'ids.push("x2")'))],
+				[recordingOf(inHtml('frame', 'ids.push("y1")'), inHtml('page', 'ids.push("y2")'))],
+			]) as [number[], number[]];
+			expect(b).toEqual(a.toReversed());
+		});
+
+		it('takes files with different names for different scripts', () => {
+			const icon = (name: string, folder: string): ScriptRecord =>
+				script(name, `export default "${folder}/${name}.svg"`);
+			const a = recordingOf(icon('cart', '/a'), icon('logo', '/a'));
+			const b = recordingOf(icon('menu', '/b'), icon('cart', '/b'));
+			expect(matchedNames(a, b)).toEqual([['cart#0', 'cart#0']]);
+		});
+
+		it("isn't confused by the scripts that only one mode inserts", () => {
+			const request = (id: string, ...others: ScriptRecord[]): Recording =>
+				recordingOf(inHtml('page', `ids.push("${id}")`), ...others);
+			const labels = topLevels([
+				['x1', 'x2', 'x3'].map((id) => request(id)),
+				['y1', 'y2', 'y3'].map((id) => request(id, inserted('page', 'window.lib = 1'))),
+			]);
+			const [[ids], , , [, lib]] = labels as [number[], number[], number[], number[]];
+			expect(lib).not.toBe(ids);
+			expect(labels).toEqual([[ids], [ids], [ids], [ids, lib], [ids, lib], [ids, lib]]);
+		});
+	});
+
+	it('tells the inline scripts in the HTML and the ones that code inserts apart if it only has their address', () => {
+		const page = recordingOf(inHtml('page', 'start()'));
+		const [changed, added] = [inHtml('page', 'start(1)'), inserted('page', 'start(1, 2)')];
+		const names = ['page#0', 'page#0'];
+		expect(matchedNames(page, recordingOf(changed))).toEqual([names]);
+		expect(matchedNames(page, recordingOf(added))).toEqual([]);
+		expect(matchedNames(page, recordingOf(changed, added))).toEqual([names]);
 	});
 
 	it('gives the same script the same labels in all recordings', () => {

@@ -15,7 +15,8 @@
  *
  * The last three are for functions that changed.
  *
- * The top levels of two different scripts are matched if the scripts have the most functions in common.
+ * The top levels of two different scripts are matched if the scripts have the most functions in common, or else if they
+ * have the same code with other data. What is left is matched by the address.
  */
 
 import { FunctionIndex, LabelTable, type IsTransparent } from '../trace/labels.ts';
@@ -37,7 +38,14 @@ export interface FunctionCatalog {
 
 /** Labels the functions of several groups of recordings, for example one group for each mode. */
 export function matchFunctions(groups: Recording[][], isTransparent: IsTransparent = () => false): FunctionCatalog {
-	const matcher = new FunctionMatcher(isTransparent);
+	const readSource = (hash: string): string | undefined => {
+		for (const recording of groups.flat()) {
+			const source = recording.readSource(hash);
+			if (source !== undefined) return source;
+		}
+		return undefined;
+	};
+	const matcher = new FunctionMatcher(isTransparent, readSource);
 	const indexes: FunctionIndex[] = [];
 	const sources = groups.map((recordings) => {
 		const sourcesOfGroup = new Map<number, FunctionSource>();
@@ -62,9 +70,13 @@ class FunctionMatcher {
 	/** The labels of every script so far, by content. */
 	#scripts: Map<string, { script: ScriptRecord; labels: Int32Array }> = new Map();
 	#isTransparent: IsTransparent;
+	#readSource: (hash: string) => string | undefined;
+	/** By the hash of the script. */
+	#codeWithoutData: Map<string, string> = new Map();
 
-	constructor(isTransparent: IsTransparent) {
+	constructor(isTransparent: IsTransparent, readSource: (hash: string) => string | undefined) {
 		this.#isTransparent = isTransparent;
+		this.#readSource = readSource;
 	}
 
 	labelsOf(script: ScriptRecord): Int32Array {
@@ -84,7 +96,7 @@ class FunctionMatcher {
 
 		const tableA = new FunctionTable([...known.values()]);
 		const tableB = new FunctionTable([...added.values()]);
-		new TableMatcher(tableA, tableB).run();
+		new TableMatcher(tableA, tableB, (script) => this.#withoutData(script)).run();
 		tableB.scripts.forEach(({ script, first }, position) => {
 			const labels = new Int32Array(script.functions.length);
 			script.functions.forEach((fn, index) => {
@@ -117,6 +129,16 @@ class FunctionMatcher {
 			const hasOthers = labels.some((label) => !found.has(label));
 			if (hasOthers && !known.has(labels[0]!)) known.set(labels[0]!, script);
 		}
+	}
+
+	#withoutData({ hash }: ScriptRecord): string {
+		let code = this.#codeWithoutData.get(hash);
+		if (code === undefined) {
+			const source = this.#readSource(hash);
+			code = source === undefined ? hash : withoutData(source);
+			this.#codeWithoutData.set(hash, code);
+		}
+		return code;
 	}
 
 	#labelInTable(table: FunctionTable, position: number): number {
@@ -162,18 +184,22 @@ class FunctionTable {
 class TableMatcher {
 	#a: FunctionTable;
 	#b: FunctionTable;
+	#codeOf: (script: ScriptRecord) => string;
 	/** Pairs of scripts in which the same function has the same name, so no minifier has renamed it in between. */
 	#pairsWithNames: Set<string> = new Set();
 
-	constructor(a: FunctionTable, b: FunctionTable) {
+	/** `codeOf` returns the code of a script without its data. */
+	constructor(a: FunctionTable, b: FunctionTable, codeOf: (script: ScriptRecord) => string) {
 		this.#a = a;
 		this.#b = b;
+		this.#codeOf = codeOf;
 	}
 
 	run(): void {
 		this.#matchUnique((fn) => `${fn.kind} ${fn.end - fn.start} ${fn.textHash}`);
 		this.#matchUnique((fn) => shapeKey(fn));
 		this.#matchScriptsByFunctions();
+		this.#matchScriptsWithOtherData();
 		this.#matchScriptsByAddress();
 		this.#findPairsWithNames();
 		while (this.#matchSiblings() || this.#matchChangedSiblings() || this.#matchSequences());
@@ -218,26 +244,44 @@ class TableMatcher {
 	}
 
 	/**
-	 * Matches scripts that have nothing in common but their address, such as an inline script that only has data for this
-	 * request. An address is no proof, so this is only for scripts that nothing else matched.
+	 * Matches scripts that have the same code with other data, such as an inline script that a server writes for each
+	 * request. If a micro-frontend is loaded into a page, instead of being a page of its own, its inline scripts have
+	 * another address, and code inserts them. If one mode has more of them, the last ones are new.
+	 */
+	#matchScriptsWithOtherData(): void {
+		const codeOf = (script: ScriptRecord): string => `${script.kind} ${this.#codeOf(script)}`;
+		const codeAndAddressOf = (script: ScriptRecord): string => `${codeOf(script)} ${withoutVersion(script.url)}`;
+		const codeOrFileOf = (script: ScriptRecord): string => (isFile(script) ? codeAndAddressOf : codeOf)(script);
+		for (const keyOf of [codeAndAddressOf, codeOrFileOf]) {
+			for (const [scriptsA, scriptsB] of this.#findSimilarScripts(keyOf)) {
+				scriptsB.slice(0, scriptsA.length).forEach((b, index) => this.#matchTopLevels(scriptsA[index]!, b));
+			}
+		}
+	}
+
+	/**
+	 * Matches scripts that have nothing in common but their address, such as a page's only inline script. An address is no
+	 * proof, so this is only for scripts that nothing else matched.
 	 */
 	#matchScriptsByAddress(): void {
-		const scriptsByAddress = (table: FunctionTable): Map<string, number[]> => {
-			const scripts = new Map<string, number[]>();
-			table.scripts.forEach(({ script, first }, position) => {
-				if (script.functions.length === 0 || table.partners[first] !== -1) return;
-				const key = `${script.kind} ${script.inline ? 'inline' : ''} ${withoutVersion(script.url)}`;
-				scripts.set(key, [...(scripts.get(key) ?? []), position]);
-			});
-			return scripts;
-		};
-		const scriptsB = scriptsByAddress(this.#b);
-		for (const [key, positionsA] of scriptsByAddress(this.#a)) {
-			const positionsB = scriptsB.get(key) ?? [];
+		const keyOf = (script: ScriptRecord): string => `${script.kind} ${originOf(script)} ${withoutVersion(script.url)}`;
+		for (const [scriptsA, scriptsB] of this.#findSimilarScripts(keyOf)) {
 			// With a different number of inline scripts there is no telling which one is new.
-			if (positionsA.length !== positionsB.length) continue;
-			positionsA.forEach((a, index) => this.#matchTopLevels(a, positionsB[index]!));
+			if (scriptsA.length !== scriptsB.length) continue;
+			scriptsA.forEach((a, index) => this.#matchTopLevels(a, scriptsB[index]!));
 		}
+	}
+
+	/** Lists the scripts of both sides that have the same key and no partner yet. */
+	#findSimilarScripts(keyOf: (script: ScriptRecord) => string): [number[], number[]][] {
+		const scriptsByKey = ({ scripts, partners }: FunctionTable): Map<string, number[]> => {
+			const isLeft = ({ script, first }: FunctionTable['scripts'][0]): boolean =>
+				script.functions.length > 0 && partners[first] === -1;
+			const left = [...scripts.keys()].filter((position) => isLeft(scripts[position]!));
+			return Map.groupBy(left, (position) => keyOf(scripts[position]!.script));
+		};
+		const scriptsB = scriptsByKey(this.#b);
+		return [...scriptsByKey(this.#a)].map(([key, scriptsA]) => [scriptsA, scriptsB.get(key) ?? []]);
 	}
 
 	#matchTopLevels(scriptA: number, scriptB: number): void {
@@ -431,6 +475,32 @@ function uniqueBy(
 	}
 	for (const key of repeated) positions.delete(key);
 	return positions;
+}
+
+/** Whether a script has an address of its own. All others have the address of the page. */
+function isFile({ kind, inline }: ScriptRecord): boolean {
+	return (kind === 'script' || kind === 'module') && !inline;
+}
+
+/** Tells the inline scripts in the HTML from those that code inserts. */
+function originOf({ inline }: ScriptRecord): 'html' | 'code' | undefined {
+	// In HTML, there's always a tag before the script.
+	return inline && (inline.line === 1 && inline.column === 1 ? 'code' : 'html');
+}
+
+const LITERALS =
+	/"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'|`[^`\\$]*(?:(?:\\.|\$(?!\{))[^`\\$]*)*`|(?<![\w$])(?:-?\.?\d[\w.]*|true|false|null)\b/gs;
+/** Lists and objects that only have literals. */
+const DATA = /\[[0,]*\]|\{(?:[\w$]+:0,?)*\}/g;
+
+/** Replaces the data in a script, because a server can write other data into it for each request. */
+function withoutData(source: string): string {
+	let code = source.replace(LITERALS, '0').replace(/\s+/g, '');
+	for (let previous = ''; code !== previous;) {
+		previous = code;
+		code = code.replace(DATA, '0');
+	}
+	return code;
 }
 
 function shapeKey(fn: FunctionRecord): string {
