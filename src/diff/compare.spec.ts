@@ -480,6 +480,21 @@ describe('compareRecordings', () => {
 			expect(findings[0]!.loop).toBe('await');
 		});
 
+		it('is not about the number of calls if both versions make equally many', () => {
+			const loadAll = (...iterations: string[][]): string[] => [
+				'>loadAll~1',
+				...iterations.flatMap((calls, index) => ['|1', index === 0 ? '<' : '.', ...resume, ...calls]),
+				'<~1',
+				'.',
+			];
+			const load = call('load');
+			const oneByOne = loadAll(load, load, load, load);
+			const inPairs = loadAll([...load, ...load], [...load, ...load]);
+			const { findings } = compareMain(oneByOne, inPairs, { recordings: 5 });
+			expect(findings.map(findingText)).toEqual(['extra in loadAll after load, b: load, in a loop']);
+			expect(findings[0]!.counts).toEqual({ a: [4, 4], b: [4, 4] });
+		});
+
 		it('comes in the order in which it diverged, but timers come last', () => {
 			const listener = (...calls: string[]): string[] => clicks(calls, calls).slice(1);
 			const later = (...calls: string[]): string[] => ['T on:load 2 0 3 9', '>onLoad', ...calls, '<', '.'];
@@ -615,7 +630,7 @@ describe('compareRecordings', () => {
 
 		it.each<[string, string[][], string[][], string[]]>([
 			['makes more calls in each iteration', save, twice, ['count in run after save, a: save, b: save, in a loop']],
-			['makes more calls at once', save, [twice.flat()], ['extra in run after save, b: save']],
+			['makes more calls at once', save, [twice.flat()], ['count in run after save, a: save, b: save']],
 			[
 				'sometimes waits',
 				twice,

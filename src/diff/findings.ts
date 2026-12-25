@@ -77,9 +77,9 @@ export function createFindings(
 		};
 		const loop = LOOPS[difference.loop];
 		if (loop) finding.loop = loop;
-		const counts = loop && countsFor(a.tree, b.tree, difference, countsOf);
+		const counts = loop || difference.isCounted ? countsFor(a.tree, b.tree, difference, countsOf) : undefined;
 		if (counts) finding.counts = counts;
-		if (difference.isCounted && counts && happens(counts.a) && happens(counts.b)) {
+		if (difference.isCounted && counts && happens(counts.a) && happens(counts.b) && !overlap(counts)) {
 			const fn = finding.a ?? finding.b;
 			if (fn) Object.assign(finding, { kind: 'count', a: finding.a ?? fn, b: finding.b ?? fn });
 		}
@@ -102,6 +102,10 @@ function countsFor(
 
 function happens([min]: CountRange): boolean {
 	return min > 0;
+}
+
+function overlap({ a, b }: NonNullable<Finding['counts']>): boolean {
+	return a[0] <= b[1] && b[0] <= a[1];
 }
 
 /** Whether the difference is in the call itself, and not in what is around it. */

@@ -70,7 +70,10 @@ export interface Finding {
 	inLoop: boolean;
 	/** What repeats the code: a callback such as an event listener, a loop around an `await`, or a timer. */
 	loop?: 'callback' | 'await' | 'timer';
-	/** How often `in` made the call in a recording of each mode, wherever it was. Only for code in loops. */
+	/**
+	 * How often `in` made the call in a recording of each mode, wherever it was. Only for code in loops, and if one mode
+	 * makes more calls.
+	 */
 	counts?: { a: CountRange; b: CountRange };
 	/** Only for `await`. */
 	waitsIn?: 'a' | 'b';

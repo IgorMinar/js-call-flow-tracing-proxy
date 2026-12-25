@@ -24,7 +24,7 @@
  *   b: what B calls                                               (the same)
  *   seen: in how many recordings
  *   in loop: what repeats this code                               (only when it's repeated)
- *   counts: how often each version makes the call                 (only in loops)
+ *   counts: how often each version makes the call                 (only in loops, or if one makes more calls)
  *   places: number of places with the same difference             (only when there are several)
  *   result of: #N                                                 (only when an earlier finding probably caused it)
  *   path, innermost first:
