@@ -14,39 +14,65 @@ interface Marker {
 	isAtEnd?: boolean;
 }
 
-const MARKERS: Marker[] = [
-	{ text: /\breframed:(?:initialized|references|metadata|navigate)/g, isProof: true },
-	{ text: /\bWeb Fragments: reframed/g, isProof: true },
-	{ text: /\bweb-fragments:loaded\b/g, isProof: true },
-	{ text: /@layer web-fragments-defaults\b/g, isProof: true },
-	{ text: /<web-fragment-host> is missing\b/g, isProof: true, isAtEnd: true },
-	{ text: /<web-fragment> (?:is missing|contains a)\b/g, isProof: true, isAtEnd: true },
-	{ text: /\bwf-html, ?wf-head, ?wf-body\b/g, isProof: true },
-	{ text: /\bwf-(?:document|html|head|body)\b/g, isProof: false },
-	{ text: /\.whenDefined\(\s*["'`]web-fragment-host["'`]/g, isProof: false, isAtEnd: true },
-	// `writable-dom`, which is a part of the runtime.
-	{ text: /createHTMLDocument\(\s*(?:""|''|``)\s*\)/g, isProof: false },
-	{ text: /<!DOCTYPE html><body><template>/g, isProof: false },
-];
+/** Code of Web Fragments that is always together in a bundle. */
+interface Part {
+	markers: Marker[];
+	/** Functions that have these names in code that isn't minified. */
+	names: Set<string>;
+}
 
-/** Functions that have these names in code that isn't minified. */
-const FUNCTION_NAMES = new Set([
-	'reframedDomInsertion',
-	'executeScriptsInPiercedFragment',
-	'attachScriptsToIframe',
-	'patchSpecialHtmlElement',
-	'initializeMainContext',
-	'initializeMainContextPatchesInFrame',
-	'monkeyPatchDOMInsertionMethods',
-	'monkeyPatchMiscNodeMethods',
-	'monkeyPatchHistoryAPI',
-	'initializeIFrameContext',
-	'reframeWithFetch',
-	'reframeFromTarget',
-	'createWritableDOMStream',
-	'redirectSheetMutations',
-	'initializeWebFragments',
-]);
+const RUNTIME: Part = {
+	markers: [
+		{ text: /\breframed:(?:initialized|references|metadata|navigate)/g, isProof: true },
+		{ text: /\bWeb Fragments: reframed/g, isProof: true },
+		{ text: /\bweb-fragments:loaded\b/g, isProof: true },
+		{ text: /@layer web-fragments-defaults\b/g, isProof: true },
+		{ text: /<web-fragment-host> is missing\b/g, isProof: true, isAtEnd: true },
+		{ text: /<web-fragment> (?:is missing|contains a)\b/g, isProof: true, isAtEnd: true },
+		{ text: /\bwf-html, ?wf-head, ?wf-body\b/g, isProof: true },
+		{ text: /\bwf-(?:document|html|head|body)\b/g, isProof: false },
+		{ text: /\.whenDefined\(\s*["'`]web-fragment-host["'`]/g, isProof: false, isAtEnd: true },
+		// `writable-dom`, which is a part of the runtime.
+		{ text: /createHTMLDocument\(\s*(?:""|''|``)\s*\)/g, isProof: false },
+		{ text: /<!DOCTYPE html><body><template>/g, isProof: false },
+	],
+	names: new Set([
+		'reframedDomInsertion',
+		'executeScriptsInPiercedFragment',
+		'attachScriptsToIframe',
+		'patchSpecialHtmlElement',
+		'initializeMainContext',
+		'initializeMainContextPatchesInFrame',
+		'monkeyPatchDOMInsertionMethods',
+		'monkeyPatchMiscNodeMethods',
+		'monkeyPatchHistoryAPI',
+		'initializeIFrameContext',
+		'setInternalReference',
+		'getInternalReference',
+		'warnAboutNamedIframes',
+		'reframeWithFetch',
+		'reframeFromTarget',
+		'createWritableDOMStream',
+		'redirectSheetMutations',
+		'initializeWebFragments',
+	]),
+};
+
+/**
+ * The module for iframes in a fragment, which the runtime only loads if a fragment needs it. So it's a script of its own.
+ * If a bundler puts it into the same file, it can be anywhere, with the application's code between it and the runtime.
+ */
+const NESTED_IFRAMES: Part = {
+	markers: [
+		{ text: /\bwf-iframe-/g, isProof: true },
+		{ text: /\biframe\[name\], ?slot\b/g, isProof: true },
+		{ text: /\bslot\[name\^=/g, isProof: true },
+		{ text: /\bprojectExisting\s*:/g, isProof: true },
+		// The last function.
+		{ text: /\{[^{}]*\binsertBefore\b[^{}]*\breplaceChild\b[^{}]*\}\s*=\s*Node\.prototype\b/g, isProof: false },
+	],
+	names: new Set(['prepareNestedIframes', 'syncProjectedIframes', 'createNestedIframes', 'patchReferenceNodeMethods']),
+};
 
 /**
  * The files of the package: installed, prepared by Vite's development server, or in the repository of Web Fragments
@@ -60,12 +86,14 @@ const MIN_PROOFS = 3;
 const MAX_GAP = 16_000;
 /**
  * Small functions right before or after the runtime that belong to it: its `assert()`, a bundler's CommonJS wrapper,
- * `isBoundFragment()` and `initializeWebFragments()`.
+ * `initializeWebFragments()` and some more.
  */
 const HELPERS = [
 	/console\.assert\(/,
 	/\bexports:\s*\{\s*\}/,
 	/\.define\(\s*["'`]web-fragment(?:-host)?["'`]/,
+	// `placeholderInParent()` and `syncRootOf()`, for iframes in a fragment.
+	/\.get\([\w$]+\)[^;]*\.placeholder\b|\.getRootNode\.call\(/,
 	// All of `isBoundFragment()`, as a function or an arrow function. Applications also check whether an element has a `src`.
 	/^(?:function\b[^(]*)?\(?\s*(?<element>[\w$]+)\s*\)?\s*(?:=>)?\s*(?:\{\s*return\b)?\s*!\s*\k<element>\.getAttribute\(\s*["'`]src["'`]\s*\)[;\s]*\}?$/,
 ];
@@ -150,7 +178,7 @@ function withoutComments(source: string): string {
 function findRuntime({ functions }: ScriptRecord, source: string): Set<number> {
 	const runtime = new Set<number>();
 	const isSmall = ({ start, end }: TextRange): boolean => end - start <= MAX_HELPER_LENGTH;
-	const texts = findRuntimeTexts(functions, source);
+	const texts = [RUNTIME, NESTED_IFRAMES].flatMap((part) => findRuntimeTexts(part, functions, source));
 	if (texts.length > 0) for (const { index } of findInitializer(functions, source)) runtime.add(index);
 	for (const { range, moved } of texts) {
 		/** The functions around the runtime: the top level, and in some bundles a function for each module. */
@@ -159,22 +187,30 @@ function findRuntime({ functions }: ScriptRecord, source: string): Set<number> {
 		const isHelper = (fn: TextRange): boolean =>
 			isSmall(fn) && HELPERS.some((helper) => helper.test(source.slice(fn.start, fn.end)));
 		let { start, end } = range;
+		/** Without what is between the runtime and its helpers, which can be the application's code. */
+		const own = new Set<FunctionRecord>();
 		for (const fn of siblings) {
 			if (fn.start >= end + MAX_HELPER_DISTANCE) break;
 			// Before a member of another class, there's the `{` of that class.
 			const isInClass = CLASS_MEMBERS.has(fn.kind) && !source.slice(end, fn.start).includes('{');
-			if (fn.end > start && (fn.start < end || isInClass || isHelper(fn))) end = Math.max(end, fn.end);
+			if (fn.end <= start || (fn.start >= end && !isInClass && !isHelper(fn))) continue;
+			own.add(fn);
+			end = Math.max(end, fn.end);
 		}
 		for (const fn of siblings.reverse()) {
 			if (fn.end <= start - MAX_HELPER_DISTANCE) break;
-			if (fn.start < end && (fn.end > start || isHelper(fn))) start = Math.min(start, fn.start);
+			if (!own.has(fn) && (fn.start >= end || !isHelper(fn))) continue;
+			own.add(fn);
+			start = Math.min(start, fn.start);
 		}
 		const isContainer = new Set(containers);
 		for (const fn of functions) {
-			const isInRange = fn.start < end && fn.end > start;
 			const isMoved = isSmall(fn) && moved.some((marker) => isAround(marker, fn));
-			if ((isInRange || isMoved) && !isContainer.has(fn)) runtime.add(fn.index);
+			if (isMoved && !isContainer.has(fn)) runtime.add(fn.index);
+			// A function comes after the ones around it.
+			if (own.has(functions[fn.parent]!)) own.add(fn);
 		}
+		for (const { index } of own) runtime.add(index);
 		// A container that has nothing else is part of the runtime too.
 		for (const { index } of containers.reverse()) {
 			if (functions.some((fn) => fn.parent === index && !runtime.has(fn.index))) break;
@@ -197,16 +233,16 @@ function isAround(inner: TextRange, { start, end }: TextRange): boolean {
 	return start <= inner.start && end >= inner.end;
 }
 
-function findRuntimeTexts(functions: FunctionRecord[], source: string): RuntimeText[] {
+function findRuntimeTexts({ markers, names }: Part, functions: FunctionRecord[], source: string): RuntimeText[] {
 	const found: (TextRange & { proof: string | undefined; isAtEnd: boolean })[] = [];
-	for (const { text, isProof, isAtEnd = false } of MARKERS) {
+	for (const { text, isProof, isAtEnd = false } of markers) {
 		for (const match of source.matchAll(text)) {
 			const start = match.index;
 			found.push({ start, end: start + match[0].length, proof: isProof ? match[0] : undefined, isAtEnd });
 		}
 	}
 	for (const { name, start, end } of functions) {
-		if (FUNCTION_NAMES.has(name)) found.push({ start, end, proof: name, isAtEnd: false });
+		if (names.has(name)) found.push({ start, end, proof: name, isAtEnd: false });
 	}
 	found.sort((a, b) => a.start - b.start);
 

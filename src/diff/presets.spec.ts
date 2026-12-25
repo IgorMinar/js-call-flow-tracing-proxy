@@ -1,6 +1,7 @@
 import { rolldown } from 'rolldown';
 import { describe, expect, it } from 'vitest';
 import { describeScript } from '../trace/testing/function-table.ts';
+import { isBundlerHelper } from './bundler-helpers.ts';
 import { webFragments } from './presets.ts';
 
 /** Has the same landmarks, in the same order, as `dist/elements.js` of the `web-fragments` package. */
@@ -68,8 +69,82 @@ const RUNTIME = `
 	}
 `;
 
-/** The newest version, whose last function is longer. */
-const NEWEST_RUNTIME = `${RUNTIME.slice(0, RUNTIME.lastIndexOf('export function initializeWebFragments'))}
+/** Has the landmarks of the module that the newest version loads for iframes in a fragment. */
+const NESTED_IFRAMES = `
+	let unpatched;
+	const PREFIX = "wf-iframe-";
+	let counter = 0;
+	const placeholders = new WeakMap();
+	const roots = new WeakSet();
+	function isNamedIframe(node) { return node.nodeName === "IFRAME" && !!node.getAttribute("name"); }
+	function isPlaceholder(node) { return node.nodeName === "SLOT" && placeholders.has(node); }
+	function prepareNestedIframes(node, root) {
+		roots.add(root);
+		if (isNamedIframe(node)) return { replacement: createPlaceholder(node) };
+		node.querySelectorAll("iframe[name], slot").forEach((element) => isPlaceholder(element) || createPlaceholder(element));
+		return null;
+	}
+	function createPlaceholder(iframe) {
+		const placeholder = document.createElement("slot");
+		placeholder.name = \`\${PREFIX}\${++counter}\`;
+		placeholders.set(iframe, { iframe, placeholder });
+		return placeholder;
+	}
+	function syncProjectedIframes(root) {
+		root.querySelectorAll(\`slot[name^="\${PREFIX}"]\`).forEach((slot) => attach(slot, root));
+	}
+	function attach(slot, root) { unpatched.appendChild.call(root, slot); }
+	export function createNestedIframes(root, context) {
+		unpatched = context.unpatchedNodeProto;
+		patchReferenceNodeMethods();
+		return {
+			prepare: (node) => prepareNestedIframes(node, root),
+			projectExisting: () => syncProjectedIframes(root),
+			destroy: () => roots.delete(root),
+		};
+	}
+	function placeholderInParent(node, parent) {
+		if (node?.nodeName !== "IFRAME") return undefined;
+		const placeholder = placeholders.get(node)?.placeholder;
+		return placeholder && placeholder.parentNode === parent ? placeholder : undefined;
+	}
+	function syncRootOf(node) {
+		const root = unpatched.getRootNode.call(node);
+		if (roots.has(root)) syncProjectedIframes(root);
+	}
+	let isPatched = false;
+	function patchReferenceNodeMethods() {
+		if (isPatched) return;
+		isPatched = true;
+		const { insertBefore, removeChild, replaceChild } = Node.prototype;
+		Node.prototype.insertBefore = function (node, child) {
+			return insertBefore.call(this, node, placeholderInParent(child, this) ?? child);
+		};
+		Node.prototype.removeChild = function (child) {
+			removeChild.call(this, placeholderInParent(child, this) ?? child);
+			syncRootOf(this);
+			return child;
+		};
+		Node.prototype.replaceChild = function (node, child) {
+			replaceChild.call(this, node, placeholderInParent(child, this) ?? child);
+			syncRootOf(this);
+			return child;
+		};
+	}
+`;
+
+/** The newest version, whose last function is longer, and which loads a module if a fragment needs it. */
+const NEWEST_RUNTIME = `${RUNTIME.slice(0, RUNTIME.lastIndexOf('export function initializeWebFragments')).replace(
+	'	var loaded = Symbol(',
+	`
+	async function enableNestedIframes(root) {
+		const { createNestedIframes } = await import("nested-iframes");
+		root[references].nestedIframes = createNestedIframes(root, { unpatchedNodeProto: Node.prototype });
+		root[references].nestedIframes.projectExisting();
+	}
+	reframed.enableNestedIframes = enableNestedIframes;
+	$&`,
+)}
 	var elements = [["web-fragment", WebFragment], ["web-fragment-host", WebFragmentHost]];
 	export function initializeWebFragments() {
 		const definedElsewhere = elements.filter(([name, constructor]) => {
@@ -107,12 +182,14 @@ const APP_AFTER = `
 	export class AppAfter { load() { return [1, 2].map((number) => number + 1).concat("after"); } }
 `;
 
-async function build(runtime: string, minify: boolean, format: 'esm' | 'iife'): Promise<string> {
+/** Returns the code of each file. A bundle in the format `iife` has all of it in one file. */
+async function build(runtime: string, minify: boolean, format: 'esm' | 'iife'): Promise<string[]> {
 	const modules: Record<string, string> = {
 		app: APP,
 		before: APP_BEFORE,
 		after: APP_AFTER,
 		'web-fragments': runtime,
+		'nested-iframes': NESTED_IFRAMES,
 	};
 	const bundle = await rolldown({
 		input: 'app',
@@ -126,10 +203,10 @@ async function build(runtime: string, minify: boolean, format: 'esm' | 'iife'): 
 	});
 	const { output } = await bundle.generate({ format, minify });
 	await bundle.close();
-	return output[0].code;
+	return output.flatMap((file) => (file.type === 'chunk' ? [file.code] : []));
 }
 
-/** The source of the functions that the preset hides, and of the ones that it doesn't. */
+/** The source of the functions that a comparison with the preset hides, and of the ones that it doesn't. */
 function applyPreset(
 	source: string,
 	readSource = (): string | undefined => source,
@@ -137,7 +214,9 @@ function applyPreset(
 	const script = describeScript(source, 'https://example.test/assets/index-4f3a9c21.js');
 	const rule = webFragments();
 	const { hidden = [], visible = [] } = Object.groupBy(script.functions, (fn) =>
-		rule(script, fn, { readSource, authoredPath: () => undefined }) ? 'hidden' : 'visible',
+		rule(script, fn, { readSource, authoredPath: () => undefined }) || isBundlerHelper(script, fn, source)
+			? 'hidden'
+			: 'visible',
 	);
 	const sourceOf = ({ start, end }: (typeof hidden)[0]): string => source.slice(start, end);
 	return { hidden: hidden.map(sourceOf), visible: visible.map(sourceOf) };
@@ -145,7 +224,7 @@ function applyPreset(
 
 describe('webFragments', () => {
 	const versions = [
-		['0.8', RUNTIME],
+		['an older one', RUNTIME],
 		['the newest', NEWEST_RUNTIME],
 	] as const;
 	const bundles = [
@@ -157,7 +236,9 @@ describe('webFragments', () => {
 	it.each(versions.flatMap(([version, runtime]) => bundles.map((bundle) => [version, ...bundle, runtime] as const)))(
 		'finds the runtime in the bundle of an application (version: %s, minified: %s, format: %s)',
 		async (_, minify, format, runtime) => {
-			const { hidden, visible } = applyPreset(await build(runtime, minify, format));
+			const [main = '', ...others] = await build(runtime, minify, format);
+			for (const file of others) expect(applyPreset(file).visible).toEqual([]);
+			const { hidden, visible } = applyPreset(main);
 			const isApp = (text: string): boolean =>
 				/before|after\b(?!\()|\/api|\.json\(\)|\+ ?1|"cart"|body\.append/.test(text);
 			// The functions around everything, which are the top level and the function of an IIFE, have both.
@@ -169,6 +250,14 @@ describe('webFragments', () => {
 			expect(hidden.filter(isApp)).toEqual([]);
 		},
 	);
+
+	it('hides the module for nested iframes, but not the code of the application next to it', () => {
+		expect(applyPreset(NESTED_IFRAMES).visible).toEqual([]);
+		const own = 'function own(items) { return items.length; }';
+		const [other, last] = [own.replace('own', 'other'), own.replace('own', 'last')];
+		const { visible } = applyPreset([own, NESTED_IFRAMES, other, RUNTIME, last].join('\n'));
+		expect(visible.slice(1)).toEqual([own, other, last]);
+	});
 
 	it('hides all of a script that has nothing else', () => {
 		expect(applyPreset(RUNTIME).visible).toEqual([]);
@@ -246,6 +335,13 @@ describe('webFragments', () => {
 			class Shell { render() { return '<web-fragment fragment-id="cart"></web-fragment>'; } }
 			function patch() { document.querySelector("web-fragment-host").shadowRoot.querySelector("wf-html, wf-head, wf-body"); }
 			customElements.whenDefined("web-fragment-host").then(() => new Shell());
+			function countFrames() { return document.querySelectorAll("iframe[name], slot").length; }
+			function survivePageTranslation() {
+				const { insertBefore, removeChild, replaceChild } = Node.prototype;
+				Node.prototype.insertBefore = function (node, child) {
+					return insertBefore.call(this, node, child?.parentNode === this ? child : null);
+				};
+			}
 		`);
 		expect(hidden).toEqual([]);
 	});
