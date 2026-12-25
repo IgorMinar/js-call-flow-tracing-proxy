@@ -194,17 +194,20 @@ describe.each(Object.keys(ENGINES) as EngineName[])('in %s', (engine) => {
 				[target, 'plain=1'],
 				[`http://localhost:${reverseProxy.port}`, 'domain=1; plain=1'],
 			] as const;
+			const ran = (): string[] => reverseTools.messages.map(withoutOrigin);
 			for (const [server, cookies] of visits) {
 				const page = await context.newPage();
 				await page.goto(server + testPage.path);
 				await expect
 					.poll(() => reportsOf(page), { timeout: TIMEOUT })
 					.toEqual([...testPage.expected, `cookies: ${cookies}`].toSorted());
+				if (server !== target) {
+					// A worker that reports to the page can still have to tell it to the proxy.
+					await expect.poll(ran, { timeout: TIMEOUT }).toEqual(expect.arrayContaining(testPage.instrumented));
+				}
 				await page.close();
 				await context.clearCookies();
 			}
-			const ran = (): string[] => reverseTools.messages.map(withoutOrigin);
-			await expect.poll(ran, { timeout: TIMEOUT }).toEqual(expect.arrayContaining(testPage.instrumented));
 			expect(reverseTools.warnings).toEqual([]);
 		} finally {
 			await context.close();
