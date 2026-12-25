@@ -204,6 +204,8 @@ export function installMarkupChanges(
 	function keepNodes(args: unknown[]): unknown[] {
 		const nodes: unknown[] = [];
 		for (let i = 0; i < args.length; i++) {
+			// Most of the others are strings. An exception for each of them would take longer than the rest.
+			if (!isObject(args[i])) continue;
 			try {
 				if (dom.nodeType(args[i]) > 0) append(nodes, args[i]);
 			} catch {

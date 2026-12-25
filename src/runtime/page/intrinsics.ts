@@ -88,8 +88,10 @@ export const deref: <T extends WeakKey>(ref: WeakRef<T>) => T | undefined = meth
 
 /** `list.push(value)`, also when the application added a setter for an index to `Array.prototype`. */
 export function append<T>(list: T[], value: T): void {
-	const descriptor = { __proto__: null, value, writable: true, enumerable: true, configurable: true };
-	definePropertyFrom(list, list.length, descriptor);
+	const index = list.length;
+	// Defining a property is much slower, and most applications have none like that.
+	if (index in list) defineProperty(list, index, { value, writable: true, enumerable: true, configurable: true });
+	else list[index] = value;
 }
 
 export function isCallable(value: unknown): value is Callable {
