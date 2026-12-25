@@ -13,10 +13,8 @@ export interface HandlerAttributes {
 	adoptAttribute(element: Element, name: string): void;
 	/** Instruments the attributes of an element that have changed, if it has any. */
 	adopt(element: Element): void;
-	/** The same for all elements in an element, a document or a fragment. */
-	adoptAll(root: unknown): void;
-	/** Whether the application uses such attributes, so that it's worth to look for them in new elements. */
-	areUsed(): boolean;
+	/** The same for a node and all elements in it. */
+	adoptAll(node: unknown): void;
 }
 
 /**
@@ -26,15 +24,12 @@ export interface HandlerAttributes {
  */
 export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom): HandlerAttributes {
 	const { dynamicCode, log, eventRegistry, connection } = agent;
-	/** The code of each attribute that has been taken care of, by element. */
-	const adopted = new WeakMap<object, Record<string, string>>();
-	let areUsed = false;
 
 	function adoptAttribute(element: Element, name: string): void {
 		const value = dom.getAttribute(element, name);
 		const accessors = nativeAccessors(element, name);
 		if (!value || !accessors) return;
-		areUsed = true;
+		eventRegistry.hasHandlerAttributes = true;
 		const original = log.quietly(() => strip(value));
 		// The proxy instruments the attributes in the HTML.
 		const isInstrumented = original !== value;
@@ -46,7 +41,7 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 			return;
 		}
 		const code = isInstrumented ? value : dynamicCode.instrument(value, 'handler');
-		remember(element, name, original);
+		knownCodeOf(element)[name] = original;
 		if (code === original) return;
 
 		const { get, set } = accessors;
@@ -65,10 +60,14 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 		if (isFromAttribute && handler) apply(set, element, [handler]);
 	}
 
-	function remember(element: Element, name: string, code: string): void {
-		const known = weakMapGet(adopted, element);
-		if (known) known[name] = code;
-		else weakMapSet(adopted, element, { __proto__: null, [name]: code } as never);
+	/** Firefox compiles the attributes again when an element moves to another document, so each document counts. */
+	function knownCodeOf(element: Element): Record<string, string> {
+		const document = dom.ownerDocument(element)!;
+		let elements = weakMapGet(eventRegistry.handlerAttributes, document);
+		if (!elements) weakMapSet(eventRegistry.handlerAttributes, document, (elements = new WeakMap()));
+		let known = weakMapGet(elements, element);
+		if (!known) weakMapSet(elements, element, (known = { __proto__: null } as never));
+		return known;
 	}
 
 	/** The application can define such a property itself. That doesn't change what the browser does with the attribute. */
@@ -86,18 +85,16 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 			const name = names[i]!;
 			if (!startsWith(name, 'on')) continue;
 			// The application can have replaced or removed the handler since then.
-			if (weakMapGet(adopted, element)?.[name] !== dom.getAttribute(element, name)) adoptAttribute(element, name);
+			if (knownCodeOf(element)[name] !== dom.getAttribute(element, name)) adoptAttribute(element, name);
 		}
 	}
 
 	return {
 		adoptAttribute,
 		adopt,
-		adoptAll(root) {
-			areUsed = true;
-			const elements = dom.findAll(root, '*');
-			for (let i = 0; i < elements.length; i++) adopt(elements[i]!);
+		adoptAll(node) {
+			eventRegistry.hasHandlerAttributes = true;
+			dom.visit(node, adopt);
 		},
-		areUsed: () => areUsed,
 	};
 }

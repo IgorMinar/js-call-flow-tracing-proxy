@@ -33,6 +33,10 @@ export interface EventRegistry {
 	handlerRegistrations: WeakMap<object, Map<string, number>>;
 	/** The browser's accessors of these properties, by the object that has them, then by name. */
 	handlerAccessors: WeakMap<object, Record<string, HandlerAccessors>>;
+	/** The code of the attributes such as `onclick` that have been instrumented, by document, then by element. */
+	handlerAttributes: WeakMap<object, WeakMap<object, Record<string, string>>>;
+	/** Whether the application uses such attributes, so that it's worth to look for them in new elements. */
+	hasHandlerAttributes: boolean;
 }
 
 export interface HandlerAccessors {
@@ -49,5 +53,7 @@ export function createEventRegistry(): EventRegistry {
 		handlers: new WeakMap(),
 		handlerRegistrations: new WeakMap(),
 		handlerAccessors: new WeakMap(),
+		handlerAttributes: new WeakMap(),
+		hasHandlerAttributes: false,
 	};
 }

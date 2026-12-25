@@ -129,7 +129,7 @@ if (report.verdict !== 'equivalent') console.log(formatText(report, { recordings
 - **The proxy only listens on your computer.** `compare` and `record` protect it with a random password. While the `proxy` command runs, every program and every user of your computer can use it, and can add something to the recording.
 - **Compare versions that were built in the same way.** Another bundler, another minifier, or a development build next to a production build changes the functions themselves, so the report is full of differences that don't matter. Code that a bundler adds is hidden, and new file names and moved code are fine.
 - **The application runs slower**, and time stands still while a function runs, so that recordings repeat. If the application waits in a loop until some time has passed, use `--real-clock`.
-- **Code that can't be instrumented runs unchanged**, and the report says so. That's the case for `with` statements, worklets, XHTML, `javascript:` links, inline scripts inside `<svg>`, static imports of `data:` and `blob:` URLs, and code that a service worker creates. One gap has no warning: a script that sets `location` to a `javascript:` URL.
+- **Code that can't be instrumented runs unchanged**, and the report says so. That's the case for `with` statements, worklets, XHTML, `javascript:` links, inline scripts inside `<svg>`, static imports of `data:` and `blob:` URLs, and code that a service worker creates. Two rare gaps have no warning: a script that sets `location` to a `javascript:` URL, and an event handler attribute that a custom element uses while the application moves it in from another document.
 
 ## Development
 

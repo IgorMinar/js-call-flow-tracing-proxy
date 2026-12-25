@@ -222,10 +222,7 @@ export function createScriptElements(
 			for (let i = 0; i < nodes.length; i++) {
 				const node = nodes[i];
 				if (!isObject(node)) continue;
-				if (dom.nodeType(node) === 1) addTo(found, node as Element);
-				if (!dom.hasChildNodes(node)) continue;
-				const elements = dom.findAll(node, 'script,link[integrity],iframe');
-				for (let j = 0; j < elements.length; j++) addTo(found, elements[j]!);
+				dom.visit(node, (element) => addTo(found, element));
 			}
 			return found;
 		},

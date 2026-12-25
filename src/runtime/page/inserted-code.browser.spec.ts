@@ -37,6 +37,12 @@ const INSERTIONS: Record<string, string> = {
 		const range = document.createRange();
 		range.selectNodeContents(document.body);
 		range.insertNode(script);`,
+	'a script in a shadow root that gets into the page later': `
+		const script = document.createElement('script');
+		script.text = CODE;
+		const host = document.createElement('div');
+		host.attachShadow({ mode: 'closed' }).append(script);
+		document.body.append(host);`,
 	'a script that the browser refused to insert at first': `
 		const script = document.createElement('script');
 		script.text = CODE;
@@ -81,6 +87,46 @@ const INSERTIONS: Record<string, string> = {
 		attribute.value = CODE;
 		document.body.setAttributeNode(attribute);
 		document.body.click();`,
+	'an event handler in HTML next to an element': `
+		document.body.innerHTML = '<p></p>';
+		document.querySelector('p').insertAdjacentHTML('afterEnd', 'text<button onclick="' + CODE + '">');
+		document.querySelector('button').click();`,
+	'an event handler in HTML that replaces an element': `
+		document.body.innerHTML = '<p></p>';
+		document.querySelector('p').outerHTML = '<i></i><button onclick="' + CODE + '">';
+		document.querySelector('button').click();`,
+	'an event handler in a declarative shadow root': `
+		document.body.setHTMLUnsafe(
+			'<div><template shadowrootmode="open"><button onclick="' + CODE + '"></button></template></div>',
+		);
+		document.querySelector('div').shadowRoot.querySelector('button').click();`,
+	'an event handler in a copy that never gets into the page': `
+		const box = document.createElement('div');
+		box.innerHTML = '<button onclick="' + CODE + '">';
+		box.cloneNode(true).firstChild.click();`,
+	'an event handler in an imported template that never gets into the page': `
+		const template = document.createElement('template');
+		template.innerHTML = '<button onclick="' + CODE + '">';
+		document.importNode(template.content, true).firstChild.click();`,
+	'an event handler in another document that never gets into the page': `
+		const other = new DOMParser().parseFromString('<button onclick="' + CODE + '">', 'text/html');
+		const box = document.createElement('div');
+		box.append(...other.body.childNodes);
+		box.firstChild.click();`,
+	'an event handler in an element that moves to an iframe': `
+		const frame = document.createElement('iframe');
+		document.body.append(frame);
+		const button = document.createElement('button');
+		button.setAttribute('onclick', CODE.replace('run', 'parent.run'));
+		frame.contentDocument.body.append(button);
+		button.click();`,
+	'an event handler in an element that moves out of an iframe': `
+		const frame = document.createElement('iframe');
+		document.body.append(frame);
+		const button = frame.contentDocument.createElement('button');
+		button.setAttribute('onclick', CODE);
+		document.body.append(button);
+		button.click();`,
 	'an event handler in a cloned template': `
 		const template = document.createElement('template');
 		template.innerHTML = '<div><button onclick="' + CODE + '"></div>';
@@ -363,6 +409,41 @@ describeInBrowsers('code that the application inserts', (open) => {
 			true,
 			'replaced 1',
 			'replaced 2',
+		]);
+	});
+
+	it('fails like the original', async () => {
+		const { page, finish, problems } = await open({
+			files: pageWith(`
+				const box = document.createElement('div');
+				const attempts = [
+					() => box.insertAdjacentHTML('beforebegin', '<p>'),
+					() => box.insertAdjacentHTML('__proto__', '<p>'),
+					() => box.insertAdjacentHTML('beforeend'),
+					() => (box.outerHTML = '<p>'),
+					() => (document.documentElement.outerHTML = '<p>'),
+					() => box.append.call(null, 'text'),
+				];
+				const result = attempts.map((attempt) => {
+					try {
+						attempt();
+					} catch (error) {
+						return error.name;
+					}
+				});
+				document.documentElement.dataset.result = JSON.stringify(result);
+				${DONE}
+			`),
+		});
+		await finish();
+		expect(problems).toEqual([]);
+		expect(JSON.parse((await page.locator('html').getAttribute('data-result'))!)).toEqual([
+			'NoModificationAllowedError',
+			'SyntaxError',
+			'TypeError',
+			null,
+			'NoModificationAllowedError',
+			'TypeError',
 		]);
 	});
 

@@ -1,7 +1,7 @@
 import type { RealmGlobal } from './agent.ts';
 import { createOwnChanges, type OwnChanges } from './own-changes.ts';
 import { getterOf, setterOf } from './patching.ts';
-import { append, apply, asFunction, type Callable } from './intrinsics.ts';
+import { append, apply, asFunction, weakMapGet, weakMapSet, type Callable } from './intrinsics.ts';
 
 /**
  * The browser's own functions for reading and changing a document. They work with the nodes of all realms, and nothing
@@ -22,10 +22,12 @@ export interface Dom {
 	removeAttribute(element: unknown, name: string): void;
 	/** Finds elements in an element, a document or a fragment. */
 	findAll(root: unknown, selector: string): ArrayLike<Element>;
-	/** What `findAll()` doesn't look into: the open shadow root of an element, or the contents of a `<template>`. */
+	/** What `findAll()` doesn't look into: the shadow root of an element, or the contents of a `<template>`. */
 	innerRootOf(element: unknown): DocumentFragment | null;
-	/** Whether a node is in a shadow root, or is one. */
-	isInShadowRoot(node: unknown): boolean;
+	/** Makes a closed shadow root known, which the browser doesn't tell. */
+	addShadowRoot(host: Element, root: DocumentFragment): void;
+	/** Calls a function with a node if it's an element, and with all elements in it, also in shadow roots. */
+	visit(node: unknown, visitor: (element: Element) => void): void;
 	/** The absolute URL of an HTML script or a link. */
 	urlOf(element: unknown): string;
 	/** The code of a script. An element in the script isn't part of it. */
@@ -47,11 +49,12 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 
 	const nodeType = getterOf(Node.prototype, 'nodeType')!;
 	const childNodes = getterOf(Node.prototype, 'childNodes')!;
-	const rootOf = method(Node.prototype, 'getRootNode');
+	const hasChildNodes = method(Node.prototype, 'hasChildNodes');
 	const localName = getterOf(Element.prototype, 'localName')!;
 	const sourceOf = getterOf(global.HTMLScriptElement.prototype, 'src')!;
 	const linkOf = getterOf(global.HTMLLinkElement.prototype, 'href')!;
-	const shadowRootOf = getterOf(Element.prototype, 'shadowRoot')!;
+	const openRootOf = getterOf(Element.prototype, 'shadowRoot')!;
+	const closedRoots = new WeakMap<object, DocumentFragment>();
 	const contentOf = getterOf(global.HTMLTemplateElement.prototype, 'content')!;
 	const setTextContent = setterOf(Node.prototype, 'textContent')!;
 	const textContentOf = getterOf(Node.prototype, 'textContent')!;
@@ -65,11 +68,28 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 		[FRAGMENT]: method(DocumentFragment.prototype, 'querySelectorAll'),
 	};
 
+	const shadowRootOf = (element: unknown): DocumentFragment | null =>
+		openRootOf(element) ?? weakMapGet(closedRoots, element as object) ?? null;
+	const findAll = (root: unknown, selector: string): ArrayLike<Element> =>
+		findIn[nodeType(root)]?.(root, selector) ?? [];
+
+	function visit(node: unknown, visitor: (element: Element) => void): void {
+		if (nodeType(node) === ELEMENT) visitElement(node as Element, visitor);
+		if (!hasChildNodes(node)) return;
+		const elements = findAll(node, '*');
+		for (let i = 0; i < elements.length; i++) visitElement(elements[i]!, visitor);
+	}
+	function visitElement(element: Element, visitor: (element: Element) => void): void {
+		visitor(element);
+		const root = shadowRootOf(element);
+		if (root) visit(root, visitor);
+	}
+
 	return {
 		nodeType,
 		isConnected: getterOf(Node.prototype, 'isConnected')!,
 		ownerDocument: getterOf(Node.prototype, 'ownerDocument')!,
-		hasChildNodes: method(Node.prototype, 'hasChildNodes'),
+		hasChildNodes,
 		windowOf: getterOf(Document.prototype, 'defaultView')!,
 		contentWindowOf: getterOf(global.HTMLIFrameElement.prototype, 'contentWindow')!,
 		localName,
@@ -77,7 +97,7 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 		getAttributeNames: method(Element.prototype, 'getAttributeNames'),
 		setAttribute: method(Element.prototype, 'setAttribute'),
 		removeAttribute: method(Element.prototype, 'removeAttribute'),
-		findAll: (root, selector) => findIn[nodeType(root)]?.(root, selector) ?? [],
+		findAll,
 		innerRootOf(element) {
 			if (localName(element) !== 'template') return shadowRootOf(element);
 			try {
@@ -86,10 +106,8 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 				return null; // It's in SVG, where the name means nothing.
 			}
 		},
-		isInShadowRoot(node) {
-			const root = rootOf(node);
-			return nodeType(root) === 11 && 'host' in root;
-		},
+		addShadowRoot: (host, root) => weakMapSet(closedRoots, host, root),
+		visit,
 		urlOf: (element) => (localName(element) === 'script' ? sourceOf(element) : linkOf(element)),
 		textOf(script) {
 			try {

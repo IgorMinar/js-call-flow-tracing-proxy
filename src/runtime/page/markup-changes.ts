@@ -25,15 +25,31 @@ export function installMarkupChanges(
 	realm: Realm,
 	parts: { dom: Dom; scripts: ScriptElements; handlers: HandlerAttributes; frames: FrameElements },
 ): void {
-	const { originals, log } = agent;
+	const { originals, log, eventRegistry } = agent;
 	const { global, trust } = realm;
 	const { dom, handlers } = parts;
 	const { Node, Element, Document, DocumentFragment, ShadowRoot, CharacterData, Range } = global;
 	const { HTMLIFrameElement, HTMLScriptElement } = global;
 	const parentOf = getterOf(Node.prototype, 'parentNode')!;
 	const readyStateOf = getterOf(Document.prototype, 'readyState')!;
+	const firstOf = getterOf(Node.prototype, 'firstChild')!;
+	const lastOf = getterOf(Node.prototype, 'lastChild')!;
+	const previousOf = getterOf(Node.prototype, 'previousSibling')!;
+	const nextOf = getterOf(Node.prototype, 'nextSibling')!;
+
+	/** Where HTML can go, with the names of `insertAdjacentHTML()`. The neighbors can be null. */
+	type Place = { parent: unknown; previous: unknown; next: unknown };
+	const places: Record<string, ((element: unknown) => Place) | null> = {
+		__proto__: null,
+		beforebegin: (element) => ({ parent: parentOf(element), previous: previousOf(element), next: element }),
+		afterbegin: (element) => ({ parent: element, previous: null, next: firstOf(element) }),
+		beforeend: (element) => ({ parent: element, previous: lastOf(element), next: null }),
+		afterend: (element) => ({ parent: parentOf(element), previous: element, next: nextOf(element) }),
+		itself: (element) => ({ parent: parentOf(element), previous: previousOf(element), next: nextOf(element) }),
+	};
 
 	installInsertions();
+	installCopies();
 	installAttributes();
 	installFrameAttributes();
 	installScriptTexts();
@@ -68,7 +84,7 @@ export function installMarkupChanges(
 
 	/** @param target The node that gets the new children, or null. It can also be one of their neighbors. */
 	function insert(insertThem: () => unknown, nodes: unknown[], target: unknown): unknown {
-		const late = handlers.areUsed() && isFinalTarget(target) ? adoptHandlers(nodes) : [];
+		const late = eventRegistry.hasHandlerAttributes ? adoptHandlers(nodes, target) : [];
 		try {
 			return insertScripts(insertThem, nodes, target);
 		} finally {
@@ -78,20 +94,43 @@ export function installMarkupChanges(
 
 	/**
 	 * Instruments the handlers in nodes, because they can run during the insertion. Returns the elements that only get
-	 * handlers afterwards, because they come from a template or another document without a window.
+	 * handlers afterwards, because they come from another document, for example from a template.
 	 */
-	function adoptHandlers(nodes: unknown[]): Element[] {
+	function adoptHandlers(nodes: unknown[], target: unknown): Element[] {
 		const late: Element[] = [];
+		const document = target && (dom.ownerDocument(target) ?? target);
 		for (let i = 0; i < nodes.length; i++) {
-			const node = nodes[i];
-			const hasWindow = !!dom.windowOf(dom.ownerDocument(node) ?? node);
-			const adopt = (element: Element): void => (hasWindow ? handlers.adopt(element) : append(late, element));
-			if (dom.nodeType(node) === 1) adopt(node as Element);
-			if (!dom.hasChildNodes(node)) continue;
-			const elements = dom.findAll(node, '*');
-			for (let j = 0; j < elements.length; j++) adopt(elements[j]!);
+			if (dom.ownerDocument(nodes[i]) !== document) dom.visit(nodes[i], (element) => append(late, element));
+			else if (dom.isConnected(target)) handlers.adoptAll(nodes[i]);
 		}
 		return late;
+	}
+
+	/** Copies don't get the handlers of the originals, and nodes from a template don't have any yet. */
+	function installCopies(): void {
+		const methods: [object, string[]][] = [
+			[Node.prototype, ['cloneNode']],
+			[Document.prototype, ['importNode', 'adoptNode']],
+			[Range.prototype, ['cloneContents', 'extractContents']],
+		];
+		for (const [owner, names] of methods) {
+			for (const name of names) {
+				replaceMethod(originals, owner, name, (native) => ({
+					copy(this: unknown, ...args: unknown[]) {
+						const node: unknown = apply(native, this, args);
+						if (eventRegistry.hasHandlerAttributes) handlers.adoptAll(node);
+						return node;
+					},
+				}));
+			}
+		}
+		replaceMethod(originals, Element.prototype, 'attachShadow', (native) => ({
+			attachShadow(this: Element, ...args: unknown[]) {
+				const root = apply(native, this, args) as DocumentFragment;
+				dom.addShadowRoot(this, root);
+				return root;
+			},
+		}));
 	}
 
 	function insertScripts(insertThem: () => unknown, nodes: unknown[], target: unknown): unknown {
@@ -112,16 +151,6 @@ export function installMarkupChanges(
 		}
 	}
 
-	/** Whether this is the last chance to find the handlers in new children of a node. */
-	function isFinalTarget(node: unknown): boolean {
-		try {
-			// When an element gets into a document, nothing looks into its shadow root.
-			return dom.isConnected(node) || dom.isInShadowRoot(node);
-		} catch {
-			return false;
-		}
-	}
-
 	function isInDocument(node: unknown): boolean {
 		try {
 			return dom.isConnected(node);
@@ -130,12 +159,25 @@ export function installMarkupChanges(
 		}
 	}
 
+	const warn = (message: string): void => agent.connection.sendMessage({ type: 'warning', message });
+
 	const isScript = (node: unknown): boolean => dom.nodeType(node) === 1 && dom.localName(node) === 'script';
 
 	/** Runs a function that changes the contents of a node. If it's a script in a document, that can start the script. */
 	function changeContents<T>(node: unknown, change: () => T): T {
 		const canStart = isInDocument(node) && isScript(node) && prepareDocument(agent, realm, node);
 		return canStart ? parts.scripts.changeChildren(node as Element, change) : change();
+	}
+
+	/** Runs a function that adds HTML, and returns the new nodes. */
+	function addHtml(element: unknown, position: string, add: () => unknown): unknown[] {
+		const place = places[position]?.(element);
+		add();
+		const nodes: unknown[] = [];
+		if (!place?.parent) return nodes;
+		let node = place.previous ? nextOf(place.previous) : firstOf(place.parent);
+		for (; node && node !== place.next; node = nextOf(node)) append(nodes, node);
+		return nodes;
 	}
 
 	/** The arguments that are nodes. The others become text, or the browser refuses them. */
@@ -252,49 +294,50 @@ export function installMarkupChanges(
 	}
 
 	function installHtml(): void {
-		/** Scripts in this HTML never run, but handlers do. */
-		const afterParsing = (value: unknown, root: unknown): void => {
+		/** Scripts in this HTML don't run, but handlers do. */
+		const afterParsing = (value: unknown, nodes: unknown[]): void => {
 			if (typeof value !== 'string' && !trust.isHtml(value)) return;
 			const html = toDomString(value);
-			if (root && log.quietly(() => mayHaveHandlers(html))) handlers.adoptAll(root);
+			if (log.quietly(() => mayHaveHandlers(html))) {
+				for (let i = 0; i < nodes.length; i++) handlers.adoptAll(nodes[i]);
+			}
 			if (!includes(toLowerCase(html), '<iframe')) return;
-			if (root && isInDocument(root)) prepareEmptyFrames(agent, realm, dom.findAll(root, 'iframe'));
+			prepareEmptyFrames(agent, realm, parts.scripts.find(nodes).iframes);
 			if (log.quietly(() => NESTED_FRAME.test(html))) {
-				const message = "The srcdoc of an iframe isn't recorded, because it was part of other HTML.";
-				agent.connection.sendMessage({ type: 'warning', message });
+				warn("The srcdoc of an iframe isn't recorded, because it was part of other HTML.");
 			}
 		};
 		for (const { prototype } of [Element, ShadowRoot]) {
 			replaceSetter(originals, prototype, 'innerHTML', (native) => ({
 				innerHTML(this: unknown, value: unknown) {
 					changeContents(this, () => apply(native, this, [value]));
-					afterParsing(value, this);
+					afterParsing(value, [this]);
 				},
 			}));
 			replaceMethod(originals, prototype, 'setHTMLUnsafe', (native) => ({
 				setHTMLUnsafe(this: unknown, ...args: unknown[]) {
 					changeContents(this, () => apply(native, this, args));
-					afterParsing(args[0], this);
+					afterParsing(args[0], [this]);
 				},
 			}));
 		}
 		replaceSetter(originals, Element.prototype, 'outerHTML', (native) => ({
 			outerHTML(this: unknown, value: unknown) {
-				const parent: unknown = parentOf(this);
-				apply(native, this, [value]);
-				afterParsing(value, parent);
+				const nodes = addHtml(this, 'itself', () => apply(native, this, [value]));
+				afterParsing(value, nodes);
 			},
 		}));
 		replaceMethod(originals, Element.prototype, 'insertAdjacentHTML', (native) => ({
 			insertAdjacentHTML(this: unknown, ...args: unknown[]) {
-				apply(native, this, args);
-				afterParsing(args[1], parentOf(this) ?? this);
+				args[0] = toDomString(args[0]);
+				const nodes = addHtml(this, toLowerCase(args[0] as string), () => apply(native, this, args));
+				afterParsing(args[1], nodes);
 			},
 		}));
 		replaceMethod(originals, Range.prototype, 'createContextualFragment', (native) => ({
 			createContextualFragment(this: unknown, ...args: unknown[]) {
 				const fragment: unknown = apply(native, this, args);
-				afterParsing(args[0], fragment);
+				afterParsing(args[0], [fragment]);
 				return fragment;
 			},
 		}));
@@ -307,7 +350,7 @@ export function installMarkupChanges(
 			replaceMethod(originals, owner, name, (native) => ({
 				parse(this: unknown, ...args: unknown[]) {
 					const parsed: unknown = apply(native, this, args);
-					afterParsing(args[0], parsed);
+					afterParsing(args[0], [parsed]);
 					return parsed;
 				},
 			}));
@@ -338,8 +381,7 @@ export function installMarkupChanges(
 						instrumentMarkup(html, agent.dynamicCode.instrumentInline),
 					);
 					if (isCut) {
-						const message = `A script isn't recorded, because the application wrote it in parts with document.${name}().`;
-						agent.connection.sendMessage({ type: 'warning', message });
+						warn(`A script isn't recorded, because the application wrote it in parts with document.${name}().`);
 					}
 					// This opens a complete document again, like `document.open()`. So do that first, by writing nothing. Then
 					// the runtime also learns about errors in the scripts that follow.
