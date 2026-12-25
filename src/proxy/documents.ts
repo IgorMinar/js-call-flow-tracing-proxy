@@ -1,9 +1,12 @@
 /** What documents say about the scripts they load, which the proxy needs when the browser requests those scripts. */
 import type { ScriptKind } from '../trace/types.ts';
 
+/** A document can load the same file as a classic script and as a module. */
+export type HintedKind = Extract<ScriptKind, 'script' | 'module'> | 'both';
+
 export interface ScriptHint {
-	/** From the element that loads the script. */
-	kind?: Extract<ScriptKind, 'script' | 'module'>;
+	/** From the elements that load the script. */
+	kind?: HintedKind;
 	/** From the `charset` attribute. */
 	charset?: string;
 	/** The proxy removes `integrity` from the page, and checks it instead of the browser. */
@@ -16,17 +19,23 @@ export class ScriptHints {
 
 	/** Remembers what a `<script>` element says about its script. */
 	addScript(url: string, hint: ScriptHint): void {
-		this.#hints.set(url, { ...this.#hints.get(url), ...hint });
+		const known = this.#hints.get(url);
+		this.#hints.set(url, { ...known, ...hint, ...mergeKinds(known, hint) });
 	}
 
 	/** Remembers what a preload link or an import map says. A `<script>` element for the same URL knows better. */
 	addPreload(url: string, hint: ScriptHint): void {
-		this.#hints.set(url, { ...hint, ...this.#hints.get(url) });
+		const known = this.#hints.get(url);
+		this.#hints.set(url, { ...hint, ...known, ...mergeKinds(known, hint) });
 	}
 
 	get(url: string): ScriptHint | undefined {
 		return this.#hints.get(url);
 	}
+}
+
+function mergeKinds(a: ScriptHint | undefined, b: ScriptHint): ScriptHint {
+	return a?.kind && b.kind && a.kind !== b.kind ? { kind: 'both' } : {};
 }
 
 /** A document that went through the proxy. */

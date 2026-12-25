@@ -45,7 +45,8 @@ async function instrumentFile(source: string | Buffer, file: Partial<ScriptFile>
 describe('the kind of a script', () => {
 	test.each<[string, string, Partial<ScriptFile>, string[]]>([
 		['comes from the element', 'a()', { kind: 'module' }, ['module']],
-		['is classic without CORS', 'a()', { mode: 'no-cors' }, ['script']],
+		['is classic without CORS', 'a()', { kind: 'module', mode: 'no-cors' }, ['script']],
+		['is classic if the page uses it as both', 'a()', { kind: 'both' }, ['script']],
 		['is guessed from the text', 'import a from "a"', {}, ['module']],
 		['is guessed for a preloaded module', 'export default 1', { mode: 'no-cors' }, ['module']],
 		['is guessed for a minified module', 'const a=1;export{a as default}', {}, ['module']],

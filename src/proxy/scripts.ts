@@ -10,6 +10,7 @@ import {
 	type DecodedText,
 } from './charset.ts';
 import type { Treatment } from './classify.ts';
+import type { HintedKind } from './documents.ts';
 import { prependToScript, type PageScripts } from './page-scripts.ts';
 import type { InstrumentRequest, InstrumentService } from './types.ts';
 
@@ -20,8 +21,8 @@ export interface ScriptFile {
 	bytes: Buffer;
 	contentType: string | undefined;
 	treatment: Extract<Treatment, 'script' | 'worker' | 'service-worker'>;
-	/** From the element that loads the script, or because another script imports it. */
-	kind: FileKind | undefined;
+	/** From the elements that load the script, or because another script imports it. */
+	kind: HintedKind | undefined;
 	/** `Sec-Fetch-Mode` */
 	mode: string | undefined;
 	/** From the element that loads the script, or from its document. */
@@ -112,7 +113,7 @@ export class ScriptInstrumenter {
 }
 
 function decodeScript(file: ScriptFile, markedEncoding: string | undefined): DecodedText {
-	const isAlwaysUtf8 = file.kind === 'module' || file.treatment !== 'script';
+	const isAlwaysUtf8 = isKnownModule(file) || file.treatment !== 'script';
 	const encoding =
 		markedEncoding ??
 		(isAlwaysUtf8 ? 'utf-8' : (encodingFromContentType(file.contentType) ?? normalizeEncoding(file.fallbackEncoding)));
@@ -122,14 +123,21 @@ function decodeScript(file: ScriptFile, markedEncoding: string | undefined): Dec
 
 /**
  * The browser doesn't say whether it loads a classic script or a module. When nothing else tells, use what the text looks
- * like, and keep the other kind as a second attempt.
+ * like, and keep the other kind as a second attempt. A script that could be both has to be instrumented as a classic one,
+ * because that also works in a module, but not the other way around.
  */
-function possibleKinds({ kind, mode }: ScriptFile, text: string): FileKind[] {
-	if (kind === 'module') return ['module'];
-	// Browsers only load modules with CORS. But a script that is preloaded without it can still be used as a module later.
+function possibleKinds(file: ScriptFile, text: string): FileKind[] {
+	if (isKnownModule(file)) return ['module'];
+	// A script that is preloaded without CORS can still be used as a module later.
 	if (hasModuleSyntax(text)) return ['module', 'script'];
-	const canBeModule = kind === undefined && mode !== 'no-cors' && /\bawait\b|\bimport\.meta\b/.test(text);
+	const { kind, mode } = file;
+	const canBeModule = kind !== 'script' && mode !== 'no-cors' && /\bawait\b|\bimport\.meta\b/.test(text);
 	return canBeModule ? ['script', 'module'] : ['script'];
+}
+
+/** Browsers only load modules with CORS. */
+function isKnownModule({ kind, mode }: ScriptFile): boolean {
+	return kind === 'module' && mode !== 'no-cors';
 }
 
 /** True when a script has `import` or `export` statements. */

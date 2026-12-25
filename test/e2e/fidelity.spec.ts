@@ -113,6 +113,20 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 		expect(callNames(recording).filter((name) => name === 'called')).toHaveLength(5);
 	});
 
+	it('can load the same file as a classic script and as a module', async () => {
+		const files = ['/a.js', '/b.js'];
+		const { original, recorded, recording } = await runBoth({
+			'/': `<!doctype html><title>x</title><script>const calls = []; const call = (by) => calls.push(by);</script>
+				${files.map((file) => `<script src="${file}"></script><script type="module" src="${file}"></script>`).join('')}
+				<script type="module">document.documentElement.dataset.result = JSON.stringify(calls);</script>`,
+			'/a.js': `(function first() { call(this ? 'classic' : 'module'); })();`,
+			'/b.js': `(function second() { call(typeof first); })();`,
+		});
+		expect(recorded).toEqual(original);
+		const calls = callNames(recording);
+		expect(['first', 'second'].map((name) => calls.filter((call) => call === name).length)).toEqual([2, 2]);
+	});
+
 	it('computes the same if it is minified and its return values are recorded', async () => {
 		const code = await minify(`
 			const log = [];

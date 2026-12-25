@@ -5,10 +5,24 @@ const URL_A = 'https://app.test/a.js';
 
 test('a script element knows better than a preload link, in any order', () => {
 	const hints = new ScriptHints();
-	hints.addPreload(URL_A, { kind: 'module', integrity: 'sha256-a' });
+	hints.addPreload(URL_A, { integrity: 'sha256-a', charset: 'koi8-r' });
+	hints.addScript(URL_A, { kind: 'script', integrity: 'sha256-b' });
+	hints.addPreload(URL_A, { integrity: 'sha256-c' });
+	expect(hints.get(URL_A)).toEqual({ kind: 'script', integrity: 'sha256-b', charset: 'koi8-r' });
+});
+
+test('a script can be loaded as both kinds, in any order', () => {
+	const hints = new ScriptHints();
 	hints.addScript(URL_A, { kind: 'script' });
-	hints.addPreload(URL_A, { kind: 'module' });
-	expect(hints.get(URL_A)).toEqual({ kind: 'script', integrity: 'sha256-a' });
+	hints.addScript(URL_A, { kind: 'module' });
+	hints.addScript(URL_A, { kind: 'script' });
+	expect(hints.get(URL_A)).toEqual({ kind: 'both' });
+	const [other, preloaded] = ['https://app.test/b.js', 'https://app.test/c.js'];
+	for (const add of ['addPreload', 'addScript'] as const) {
+		hints[add](other, { kind: add === 'addPreload' ? 'module' : 'script' });
+		hints[add](preloaded, { kind: add === 'addPreload' ? 'script' : 'module' });
+	}
+	expect([hints.get(other), hints.get(preloaded)]).toEqual([{ kind: 'both' }, { kind: 'both' }]);
 });
 
 function createRegistry() {
