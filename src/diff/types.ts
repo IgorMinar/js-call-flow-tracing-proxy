@@ -47,8 +47,8 @@ export type FindingKind =
 	/** A callback was registered in both modes and only ran in one. */
 	| 'not-fired'
 	/**
-	 * Only one mode cancels a callback before it runs, for example with `clearTimeout()`. `a` or `b` is the function that
-	 * scheduled it, which is the same as `in`. The recordings don't know the callback itself.
+	 * Only one mode, which is `side`, cancels a callback that `in` scheduled, for example with `clearTimeout()`. The
+	 * recordings don't know the callback itself.
 	 */
 	| 'canceled'
 	/**
@@ -76,13 +76,19 @@ export interface Finding {
 	a?: FunctionRef;
 	b?: FunctionRef;
 	path: PathStep[];
+	/**
+	 * Set if the finding isn't true for `in` as a whole, because the other mode does the same elsewhere in it: in other
+	 * calls of the function (`some-calls`), or at another point of the same call (`some-point`).
+	 */
+	scope?: 'some-calls' | 'some-point';
 	/** Inside a polling, animation or event loop, where the number of repeats isn't compared. */
 	inLoop: boolean;
 	/** What repeats the code: a callback such as an event listener, a loop around an `await`, or a timer. */
 	loop?: 'callback' | 'await' | 'timer';
 	/**
-	 * How often `in` made the call in a recording of each mode, wherever it was. Only for code in loops, and if one mode
-	 * makes more calls.
+	 * How often it happened in a recording of each mode, wherever in `in` it was: the call, the run of the callback, the
+	 * canceled callback or the caught error. Only for code in loops, if there is a `scope`, and if one mode makes more
+	 * calls.
 	 */
 	counts?: { a: CountRange; b: CountRange };
 	/** Only for `await`. */

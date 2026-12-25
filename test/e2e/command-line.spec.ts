@@ -98,7 +98,7 @@ describe('The command line in chromium', () => {
 
 		expect(stderr).toContain(`Recording 1 of 3: ${a.url}\n`);
 		expect(stdout).toContain('\nverdict: diverged\n');
-		expect(stdout).toContain('\n  what: Only A calls `draw`\n');
+		expect(stdout).toContain('\n  what: In `load`, only A calls `draw`\n');
 		expect(stdout).toContain('> 185 | \t\tthis.draw();');
 		expect(exitCode).toBe(1);
 		expect(await readdir(out)).toEqual(['a', 'b']);

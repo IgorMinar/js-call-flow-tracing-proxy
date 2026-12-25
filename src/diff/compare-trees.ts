@@ -30,6 +30,7 @@ import type { ComparedMode } from './findings.ts';
 import type { FunctionCatalog, FunctionSource } from './functions.ts';
 import { joinNestedListeners } from './nested-listeners.ts';
 import { NoiseModel, placeDifferences, siteOfNode, type PlacedDifference } from './noise.ts';
+import type { ComparedTrees } from './scope.ts';
 import type { ScriptOrder } from './script-order.ts';
 import {
 	callbackLoop,
@@ -70,8 +71,7 @@ export interface TreeComparison {
 	uncertain: number;
 	/** Calls that didn't make the versions diverge, but happened more often in one of them. */
 	repeats: PairDifference[];
-	/** How often a call happened in the recordings of each mode. */
-	countsOf: (pair: CallPair) => PairDifference['counts'];
+	trees: ComparedTrees;
 	/** Differences between two functions of libraries that were left out, because the application's own code differs. */
 	inLibraries: number;
 	modes: { a: ModeStatistics; b: ModeStatistics };
@@ -246,7 +246,7 @@ export function compareTrees(
 		noise: places.list(),
 		uncertain: hasMany ? 0 : smallPairs.length,
 		repeats,
-		countsOf: (pair) => graph.countsOf(pair),
+		trees: { typical: { a: treeA, b: treeB }, all: { a: treesA, b: treesB }, countsOf: (pair) => graph.countsOf(pair) },
 		inLibraries: real.length - left.length + (hasOwn ? ofLibraries.length : 0),
 		modes: { a: statisticsA, b: statisticsB },
 		calls: countCalls(treeA),
@@ -286,6 +286,10 @@ class TreeStore {
 			this.#keptNodes += tree.size;
 		}
 		return tree;
+	}
+
+	*[Symbol.iterator](): Generator<CausalTree> {
+		for (let index = 0; index < this.size; index++) yield this.get(index);
 	}
 
 	/** Keeps a tree in any case. */

@@ -103,7 +103,7 @@ export function compareWithTrees(a: Recording[], b: Recording[], options: Compar
 		isLibrary: (script, fn) => authoredPaths.isLibrary(script, fn),
 		maxNoisePlaces: MAX_NOISE_PLACES,
 	});
-	const { typical, noise, real, moved, uncertain, repeats, countsOf, inLibraries, modes, calls } = comparison;
+	const { typical, noise, real, moved, uncertain, repeats, trees, inLibraries, modes, calls } = comparison;
 	if (modes.a.calls === 0 || modes.b.calls === 0) {
 		weaken(`The recordings of ${modes.a.calls === 0 ? 'A' : 'B'} have no calls, so there is nothing to compare.`);
 	}
@@ -133,7 +133,7 @@ export function compareWithTrees(a: Recording[], b: Recording[], options: Compar
 				`${inLibraries === 1 ? "isn't" : "aren't"} listed, because the application's own code differs too.`,
 		);
 	}
-	const findings = createFindings(typical.a, typical.b, groups.slice(0, MAX_FINDINGS), countsOf);
+	const findings = createFindings(typical.a, typical.b, groups.slice(0, MAX_FINDINGS), trees);
 	const reorderings = describeMoves(typical.a, typical.b, moved);
 	reorderings.push(...compareScriptOrder(modes.a.orders, modes.b.orders));
 	if (reorderings.length > MAX_REORDERINGS) {

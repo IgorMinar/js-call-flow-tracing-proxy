@@ -3,16 +3,17 @@ import type { DiffReport, Finding, FindingKind, FunctionRef, ModeSummary, PathSt
 import { formatPlace, parseUrl, type PlaceSource, printable, printableCode, ReportView } from './report-view.ts';
 import {
 	describeCause,
+	describeCounts,
+	describeFinding,
 	describeLoop,
 	describeRepeat,
-	difference,
 	errorAfter,
 	headline,
 	KIND_LABELS,
 	nextStep,
 	type Phrase,
+	scopeOf,
 	sides,
-	times,
 	verdictDetails,
 } from './wording.ts';
 
@@ -68,7 +69,8 @@ export type PathData = RichText;
 export interface FindingData {
 	kind: FindingKind;
 	title: RichText;
-	in: RichText;
+	/** Starts with "in". */
+	scope: RichText;
 	/** The same function in the other version, if it has other code there. */
 	changed?: { side: 'a' | 'b'; fn: number };
 	after?: number;
@@ -80,8 +82,8 @@ export interface FindingData {
 	next: RichText;
 	/** What repeats the code around it. */
 	loop?: string;
-	/** How often each version makes the call. */
-	counts?: { a: string; b: string };
+	/** How often each version does this in the function. */
+	counts?: string;
 	contexts: number;
 	consequenceOf?: number;
 	/** The exception that this is about. */
@@ -197,9 +199,10 @@ export class ReportDataBuilder {
 	#finding(finding: Finding, index: number): FindingData {
 		const withFiles = index < FINDINGS_WITH_FILES;
 		const embed = { withFiles };
-		const { kind, changed, after, counts, contexts, consequenceOf, error } = finding;
+		const { kind, changed, after, contexts, consequenceOf, error } = finding;
 		const leadsTo = errorAfter(this.#report.findings, index);
 		const loop = describeLoop(finding);
+		const counts = describeCounts(finding);
 		const { a, b } = sides(finding);
 		const excerpt = this.#view.findingExcerpt(finding, { before: 3, after: 6, width: 160 });
 		const range = excerpt?.source.ranges[0];
@@ -210,8 +213,8 @@ export class ReportDataBuilder {
 				: undefined;
 		return {
 			kind,
-			title: this.#text(difference(finding), embed),
-			in: [this.#step(finding.in, embed)],
+			title: this.#text(describeFinding(finding), embed),
+			scope: this.#text(scopeOf(finding), embed),
 			...(changed ? { changed: { side: finding.side === 'a' ? 'b' : 'a', fn: this.#fn(changed, embed) } } : {}),
 			...(after ? { after: this.#fn(after, embed) } : {}),
 			a: this.#text(a, embed),
@@ -220,7 +223,7 @@ export class ReportDataBuilder {
 			path: this.#path(finding.path, embed),
 			next: this.#text(nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding)), embed),
 			...(loop === undefined ? {} : { loop }),
-			...(counts ? { counts: { a: times(counts.a), b: times(counts.b) } } : {}),
+			...(counts === undefined ? {} : { counts }),
 			contexts,
 			...(consequenceOf === undefined ? {} : { consequenceOf }),
 			...(error === undefined ? {} : { error: printable(error, 1000) }),

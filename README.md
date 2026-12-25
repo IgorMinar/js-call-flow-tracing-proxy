@@ -13,7 +13,7 @@ verdict: diverged
 summary: A and B diverge in `Widget#start`: only A calls `Widget#finish`.
 
 #1 missing, start here
-  what: Only A calls `Widget#finish`
+  what: In `Widget#start`, only A calls `Widget#finish`
   in: Widget#start (/app.js:28:2)
   after: Widget#start > arrow 1 (/app.js:31:31)
   a: Widget#finish (/app.js:48:2)
@@ -89,7 +89,7 @@ The exit code tells scripts and AI agents what happened:
 
 ## Read the report
 
-The first finding is the place to start. Findings in your own code come before those in libraries, and the ones that are probably a result of another one come last. If a function that behaves differently also has other code in the other version, the report says so. If the application has source maps, the report shows names and positions in your source files.
+The first finding is the place to start. Findings in your own code come before those in libraries, and the ones that are probably a result of another one come last. A finding is about one place. If it starts with "In some calls of" or "At some point in", the other version does the same elsewhere in that function. If a function that behaves differently also has other code in the other version, the report says so. If the application has source maps, the report shows names and positions in your source files.
 
 These make two versions diverge, if they show up in every recording:
 

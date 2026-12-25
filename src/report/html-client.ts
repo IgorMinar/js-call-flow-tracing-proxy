@@ -185,14 +185,13 @@ export function renderReport(data: ReportData): void {
 		const notes = [
 			contexts > 1 && `The same difference shows up in ${contexts} places.`,
 			loop !== undefined && `It's in ${loop}.`,
-			counts && `In all, the call happens ${counts.a} in A, and ${counts.b} in B.`,
+			counts !== undefined && `In total: ${counts}.`,
 		].filter(Boolean);
 		return [
 			el(
 				'p',
 				{},
-				'In ',
-				sentence(finding.in, true),
+				sentence(capitalized(finding.scope), true),
 				finding.after === undefined ? ':' : [', after both versions called ', sentence([finding.after], true), ':'],
 			),
 			changed &&
@@ -269,7 +268,7 @@ export function renderReport(data: ReportData): void {
 		const list = el('div', { class: 'findings' });
 
 		const searchText = ({ finding }: { finding: FindingData }): string =>
-			[...finding.title, ...finding.in, ...finding.path]
+			[...finding.title, ...finding.path]
 				.map((part) =>
 					typeof part === 'string' ? part : `${data.functions[part]!.name} ${data.functions[part]!.place}`,
 				)

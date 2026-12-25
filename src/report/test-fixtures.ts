@@ -311,7 +311,9 @@ export function divergedReport(): DiffReport {
 				...common,
 				kind: 'missing',
 				in: render[0]!,
+				scope: 'some-calls',
 				a: app('function t(t)'),
+				counts: { a: [2, 2], b: [1, 1] },
 				path: render,
 				consequenceOf: 0,
 			},
@@ -386,7 +388,7 @@ export function divergedReport(): DiffReport {
 				...timer,
 				kind: 'canceled',
 				in: call(inline('function onReady')),
-				a: inline('function onReady'),
+				counts: { a: [1, 1], b: [0, 0] },
 				path: [{ type: 'async', cause: 'timeout' }, call(inline('function onReady')), script(INLINE_URL)],
 			},
 			{

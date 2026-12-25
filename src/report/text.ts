@@ -27,7 +27,7 @@
  *   error: the name and the message of an exception               (only for `outcome`)
  *   leads to: #N, and the exception that it is about              (only when the finding probably caused one)
  *   in loop: what repeats this code                               (only when it's repeated)
- *   counts: how often each version makes the call                 (only in loops, or if one makes more calls)
+ *   counts: how often each version does this in the function      (only in loops, and if both versions do it)
  *   places: number of places with the same difference             (only when there are several)
  *   result of: #N                                                 (only when an earlier finding probably caused it)
  *   path, innermost first:
@@ -55,14 +55,14 @@ import { formatPlace, printable, ReportView } from './report-view.ts';
 import {
 	count,
 	describeCause,
+	describeCounts,
+	describeFinding,
 	describeLoop,
 	describeRepeat,
-	difference,
 	errorAfter,
 	headline,
 	nextStep,
 	type Phrase,
-	times,
 	verdictDetails,
 } from './wording.ts';
 
@@ -144,13 +144,13 @@ class TextReport {
 	}
 
 	#finding(finding: Finding, index: number): void {
-		const { kind, side, a, b, changed, after, error, counts, contexts, consequenceOf } = finding;
+		const { kind, side, a, b, changed, after, error, contexts, consequenceOf } = finding;
 		const report = this.#report;
 		const later = errorAfter(report.findings, index);
 		this.#lines.push(
 			'',
 			`#${index + 1} ${kind}${index === 0 && report.verdict === 'diverged' ? ', start here' : ''}`,
-			`  what: ${this.#sentence(difference(finding))}`,
+			`  what: ${this.#sentence(describeFinding(finding))}`,
 			`  in: ${this.#step(finding.in)}`,
 			...(changed ? [`  changed: the code isn't the same in ${side === 'a' ? 'B' : 'A'}: ${this.#fn(changed)}`] : []),
 			...(after ? [`  after: ${this.#fn(after)}`] : []),
@@ -161,7 +161,8 @@ class TextReport {
 		);
 		const loop = describeLoop(finding);
 		if (loop) this.#lines.push(`  in loop: ${loop}`);
-		if (counts) this.#lines.push(`  counts: ${times(counts.a)} in A, ${times(counts.b)} in B`);
+		const counts = describeCounts(finding);
+		if (counts) this.#lines.push(`  counts: ${counts}`);
 		if (contexts > 1) this.#lines.push(`  places: ${contexts}`);
 		if (consequenceOf !== undefined) this.#lines.push(`  result of: #${consequenceOf + 1}, probably`);
 		this.#lines.push('  path, innermost first:', ...this.#path(finding.path).map((step) => `    ${step}`));

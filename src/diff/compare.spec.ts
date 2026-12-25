@@ -17,8 +17,8 @@ function stepText(step: PathStep): string {
 }
 
 function findingText({ kind, in: place, after, a, b, inLoop }: Finding): string {
-	const sides = [a && `a: ${a.name}`, b && `b: ${b.name}`].filter(Boolean).join(', ');
-	return `${kind} in ${stepText(place)}${after ? ` after ${after.name}` : ''}, ${sides}${inLoop ? ', in a loop' : ''}`;
+	const where = `${kind} in ${stepText(place)}${after ? ` after ${after.name}` : ''}`;
+	return [where, a && `a: ${a.name}`, b && `b: ${b.name}`, inLoop && 'in a loop'].filter(Boolean).join(', ');
 }
 
 function repeat(recording: Recording, count: number = 3): Recording[] {
@@ -279,6 +279,133 @@ describe('compareRecordings', () => {
 			]);
 		});
 
+		describe('say how much they are true for', () => {
+			const [a, b, c] = [call('a'), call('b'), call('c')];
+			const run = (...calls: string[]): string[] => call('run', ...calls);
+			const click = (id: number, ...calls: string[]): string[] => [`T on:click ${id} 0 2 9`, ...calls, '.'];
+			const timer = (...lines: string[]): string[] => ['+1 timeout', ...lines];
+			const start = (id: number): string[] => [`>run~${id}`, `|${id}`];
+			const goOn = (id: number, ...calls: string[]): string[] => [
+				'T await 0 0 2 9',
+				`^${id}`,
+				...calls,
+				`<~${id}`,
+				'.',
+			];
+			const listens = (count: number): string[] => Array.from({ length: count }, (_, id) => `+${id + 1} on:click`);
+
+			it.each<[string, string[], string[], Partial<Finding>]>([
+				['a call', run(...a), run(), { kind: 'missing' }],
+				['a call that another function makes too', [...run(...a), ...a], [...run(), ...a], { kind: 'missing' }],
+				[
+					'a call that both versions make in another call',
+					[...run(...a), ...b, ...run(...a)],
+					[...run(...a), ...b, ...run()],
+					{ kind: 'missing', scope: 'some-calls', counts: { a: [2, 2], b: [1, 1] } },
+				],
+				[
+					'a call that the other version makes more often',
+					[...run(...a), ...b, ...run()],
+					[...run(), ...b, ...run(...a, ...b, ...a)],
+					{ kind: 'missing', scope: 'some-calls', counts: { a: [1, 1], b: [2, 2] } },
+				],
+				[
+					'a call that both versions make at another point',
+					run(...a, ...b, ...a),
+					run(...a, ...b),
+					{ kind: 'missing', scope: 'some-point', counts: { a: [2, 2], b: [1, 1] } },
+				],
+				['two calls', run(...a), run(...b), { kind: 'replaced' }],
+				[
+					'two calls that both versions make in another call',
+					[...run(...a), ...c, ...run(...a), ...c, ...run(...b)],
+					[...run(...a), ...c, ...run(...b), ...c, ...run(...b)],
+					{ kind: 'replaced', scope: 'some-calls' },
+				],
+				[
+					'two calls of which one version makes both',
+					run(...a, ...c, ...b),
+					run(...b, ...c, ...b),
+					{ kind: 'replaced', scope: 'some-point' },
+				],
+				['the order of two calls', run(...a, ...b), run(...b, ...a), { kind: 'order' }],
+				[
+					'an order that both versions have in another call',
+					[...run(...a, ...b), ...c, ...run(...a, ...b)],
+					[...run(...a, ...b), ...c, ...run(...b, ...a)],
+					{ kind: 'order', scope: 'some-calls' },
+				],
+				[
+					'an order that both versions have before in the same call, and in another one',
+					[...run(...a, ...b, ...c, ...a, ...b), ...c, ...run(...a, ...b)],
+					[...run(...a, ...b, ...c, ...b, ...a), ...c, ...run(...a, ...b)],
+					{ kind: 'order', scope: 'some-point' },
+				],
+				['an error', [...run(...a, '!'), ...c, ...run(...a)], [...run(...a), ...c, ...run(...a)], { kind: 'outcome' }],
+				[
+					'an error that both versions catch in another call',
+					[...run(...a, '!'), ...c, ...run(...a, '!')],
+					[...run(...a, '!'), ...c, ...run(...a)],
+					{ kind: 'outcome', scope: 'some-calls', counts: { a: [2, 2], b: [1, 1] } },
+				],
+				[
+					'an error that both versions catch at another point',
+					run(...a, '!', ...b, '!'),
+					run(...a, '!', ...b),
+					{ kind: 'outcome', scope: 'some-point', counts: { a: [2, 2], b: [1, 1] } },
+				],
+				[
+					'a callback that ran',
+					[...run(...timer()), 'T timeout 1 0 2 9', ...a, '.'],
+					run(...timer()),
+					{ kind: 'not-fired' },
+				],
+				[
+					'a callback that ran in both versions in another call',
+					[...run('+1 on:click'), ...c, ...run('+2 on:click'), ...click(1, ...a), ...click(2, ...a)],
+					[...run('+1 on:click'), ...c, ...run('+2 on:click'), ...click(1, ...a)],
+					{ kind: 'not-fired', scope: 'some-calls', counts: { a: [2, 2], b: [1, 1] } },
+				],
+				[
+					'a callback that is canceled in both versions at another point',
+					run(...listens(2), '-1', '-2'),
+					run(...listens(2), '-1'),
+					{ kind: 'canceled', scope: 'some-point', counts: { a: [2, 2], b: [1, 1] } },
+				],
+				['waiting', [...start(1), ...goOn(1, ...a)], run(...a), { kind: 'await', waitsIn: 'a' }],
+				[
+					'waiting that both versions do in another call',
+					[...start(1), ...c, ...start(2), ...goOn(1, ...a), ...goOn(2, ...a)],
+					[...start(1), ...c, ...run(...a), ...goOn(1, ...a)],
+					{ kind: 'await', waitsIn: 'a', scope: 'some-calls' },
+				],
+			])('%s', (_, linesA, linesB, expected) => {
+				const { findings } = compareMain(linesA, linesB, { recordings: 8 });
+				expect(findings[0]).toMatchObject(expected);
+				expect(findings[0]!.scope).toBe(expected.scope);
+				if (expected.scope) expect(findings[0]!.counts).toEqual(expected.counts);
+			});
+
+			it('an order that the other version has in another call, but not in every recording', () => {
+				const record = (first: string[], ...later: string[]): Recording =>
+					writeTraceWith(
+						{ scripts: [{ functions: ['run', 'a', 'b'] }] },
+						'T script 0 0 1 0',
+						'>app.js',
+						...first,
+						'<',
+						'.',
+						'T event:click 0 0 2 9 a#x',
+						...later,
+						'.',
+					);
+				const [ab, ba] = [run(...a, ...b), run(...b, ...a)];
+				const { findings } = compareRecordings(repeat(record(ab)), [...repeat(record(ba)), record(ba, ...ab)]);
+				expect(findings.map(findingText)).toEqual(['order in run, a: a, b: b']);
+				expect(findings[0]!.scope).toBe('some-calls');
+			});
+		});
+
 		it('does not run out of stack space, and shortens long paths', () => {
 			const depth = 30_000;
 			const nested = (inside: string): string[] => [`${'>f\n'.repeat(depth)}${inside}${'\n<'.repeat(depth)}`];
@@ -286,6 +413,14 @@ describe('compareRecordings', () => {
 			expect(findings.map(findingText)).toEqual(['replaced in f, a: show, b: hide']);
 			expect(findings[0]!.path.length).toBeLessThan(200);
 			expect(findings[0]!.path.map(stepText)).toContain('(29883 steps left out)');
+
+			// A hidden framework that schedules itself again and again, until it calls the application.
+			const tick = (id: number): string => `T timeout ${id} 0 2 9\n>$tick\n+${id + 1} timeout\n<\n.`;
+			const ticks = Array.from({ length: depth }, (_, index) => tick(index + 1));
+			const end = [...ticks, `T timeout ${depth + 1} 0 2 9`, ...call('$tick', ...call('hide'), ...call('show')), '.'];
+			const [finding] = compareMain([...call('show'), '+1 timeout', ...end], ['+1 timeout', ...end]).findings;
+			expect(findingText(finding!)).toBe('missing in main, a: show');
+			expect(finding!.scope).toBe('some-point');
 		});
 	});
 
@@ -717,9 +852,24 @@ describe('compareRecordings', () => {
 				expect(findings.map(findingText)).toEqual(['nested in remove, a: onLoad, b: onLoad']);
 				expect(findings[0]).toMatchObject({ side, scheduledAs: { [other]: 'on:load' } });
 				expect(findings[0]!.path.map(stepText)).toContain('onClick');
+				expect(findings[0]!.scope).toBeUndefined();
 			}
 			const wrapped = record([1], [], ...load(1, ...call('$run', ...call('onLoad'))));
 			expect(compare(wrapped, alone).map(findingText)).toEqual(['nested in remove, a: onLoad, b: onLoad']);
+		});
+
+		it('is only true for some calls if the other version does it too in another one', () => {
+			const press = ['T event:keydown 0 0 4 9 a#x', ...call('remove', ...load(3, ...call('onLoad'))), '.'];
+			const [a, b] = [record([1, 3], press, ...onLoad), record([1, 3], [...onLoad, ...press])];
+			for (const findings of [compare(a, b), compare(b, a)]) {
+				expect(findings.map(findingText)).toEqual(['nested in remove, a: onLoad, b: onLoad']);
+				expect(findings[0]!.scope).toBe('some-calls');
+			}
+			// What both versions run on its own doesn't matter.
+			const other = load(3, ...call('onLoad'));
+			const [finding] = compare(record([1, 3], other, ...onLoad), record([1, 3], [...onLoad, ...other]));
+			expect(findingText(finding!)).toBe('nested in remove, a: onLoad, b: onLoad');
+			expect(finding!.scope).toBeUndefined();
 		});
 
 		it('is one finding for each listener', () => {
@@ -897,7 +1047,8 @@ describe('compareRecordings', () => {
 		it('are found if they never ran', () => {
 			const debounce = (...cancel: string[]): string[] => ['+1 timeout', ...cancel, ...call('load')];
 			const { findings } = compareMain(debounce('-1'), debounce());
-			expect(findings.map(findingText)).toEqual(['canceled in main, a: main']);
+			expect(findings.map(findingText)).toEqual(['canceled in main']);
+			expect(findings[0]!.side).toBe('a');
 			expect(findings[0]!.path.slice(0, 2).map(stepText)).toEqual(['~timeout', 'main']);
 		});
 
@@ -906,14 +1057,14 @@ describe('compareRecordings', () => {
 			const lines = [`+1 ${kind}`, '+2 on:load', ...run(kind, 'tick'), ...run(kind, 'tick')];
 			const { verdict, findings } = compareMain([...lines, ...stop('-1')], [...lines, ...stop()]);
 			expect(verdict).toBe('diverged');
-			expect(findings.map(findingText)).toEqual(['canceled in main, a: main']);
+			expect(findings.map(findingText)).toEqual(['canceled in main']);
 			expect(compareMain([...lines, ...stop('-1')], [...lines, ...stop('-1')]).verdict).toBe('equivalent');
 		});
 
 		it('are found if they are native functions', () => {
 			const lines = ['+1 interval', 'T interval 1 0 2 9', '.', '+2 on:load', 'T on:load 2 0 3 9'];
 			const [a, b] = [call('stop', '-1'), call('stop')].map((stop) => [...lines, ...stop, '.']);
-			expect(compareMain(a!, b!).findings.map(findingText)).toEqual(['canceled in main, a: main']);
+			expect(compareMain(a!, b!).findings.map(findingText)).toEqual(['canceled in main']);
 		});
 
 		it.each([
@@ -927,7 +1078,7 @@ describe('compareRecordings', () => {
 			const close = (isClosing: boolean): string[] =>
 				call('onLoad', ...(isClosing ? [...call('close'), '-1'] : call('wait')));
 			const { findings } = compareMain([...lines, ...close(true), '.'], [...lines, ...close(false), '.']);
-			expect(findings.map(findingText)).toEqual(['replaced in onLoad, a: close, b: wait', 'canceled in main, a: main']);
+			expect(findings.map(findingText)).toEqual(['replaced in onLoad, a: close, b: wait', 'canceled in main']);
 		});
 
 		it("don't change when the call after them happened", () => {

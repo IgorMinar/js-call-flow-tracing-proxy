@@ -191,7 +191,7 @@ describe.each([
 		const page = await open(divergedReport());
 		const numbers = (): Promise<string[]> => page.locator('.finding .index').allInnerTexts();
 		expect(await numbers()).toEqual(['#2', '#3', '#4', '#5', '#6', '#7', '#8', '#9', '#10', '#11']);
-		await page.getByLabel('Show', { exact: true }).selectOption('Calls only in B (1)');
+		await page.getByLabel('Show', { exact: true }).selectOption('Additional calls in B (1)');
 		expect(await numbers()).toEqual(['#4']);
 		expect(await page.getByRole('status').innerText()).toBe('Showing 1 of 10.');
 		await page.getByLabel('Show', { exact: true }).selectOption('All (10)');

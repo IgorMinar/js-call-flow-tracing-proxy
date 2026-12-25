@@ -2,11 +2,12 @@
 
 import { NodeType, type CausalTree } from '../trace/causal.ts';
 import type { Recording } from '../trace/types.ts';
-import { calleeOf, enclosingLabel, pairOf, type CallPair } from './call-graph.ts';
+import { calleeOf, enclosingLabel } from './call-graph.ts';
 import type { NodeDescriber } from './describe.ts';
 import type { PlacedDifference } from './noise.ts';
+import { claimsOf, findScopes, type ComparedTrees } from './scope.ts';
 import { childBefore, isInside, LoopKind, type Operation } from './tree-diff.ts';
-import type { CountRange, Finding, FindingKind, FunctionRef } from './types.ts';
+import type { Finding, FindingKind, FunctionRef } from './types.ts';
 
 const KINDS: Record<Exclude<Operation, 'moved'>, FindingKind> = {
 	missing: 'missing',
@@ -59,17 +60,15 @@ export function groupDifferences(
 	return [...groups.values()];
 }
 
-/**
- * Creates one finding for each group. The ones that are probably a result of another one come last. `countsOf` says how
- * often a call happened in the recordings of each mode.
- */
+/** Creates one finding for each group. The ones that are probably a result of another one come last. */
 export function createFindings(
 	a: ComparedMode,
 	b: ComparedMode,
 	groups: PlacedDifference[][],
-	countsOf: (pair: CallPair) => NonNullable<Finding['counts']>,
+	trees: ComparedTrees,
 ): Finding[] {
 	const representatives = groups.map((group) => group[0]!);
+	const scopes = findScopes(representatives, trees);
 	const errorsA = readErrors(a, representatives.filter(isInA));
 	const errorsB = readErrors(
 		b,
@@ -93,12 +92,12 @@ export function createFindings(
 		if (error) finding.error = error;
 		const loop = LOOPS[difference.loop];
 		if (loop) finding.loop = loop;
-		const counts = loop || difference.isCounted ? countsFor(a.tree, b.tree, difference, countsOf) : undefined;
+		const scope = scopes.get(difference);
+		const counts = loop || scope || difference.isCounted ? countsFor(difference, trees) : undefined;
 		if (counts) finding.counts = counts;
-		if (difference.isCounted && counts && happens(counts.a) && happens(counts.b) && !overlap(counts)) {
-			const fn = finding.a ?? finding.b;
-			if (fn) Object.assign(finding, { kind: 'count', a: finding.a ?? fn, b: finding.b ?? fn });
-		}
+		const fn = finding.a ?? finding.b;
+		if (fn && counts && isOnlyMoreOften(difference, counts)) Object.assign(finding, { kind: 'count', a: fn, b: fn });
+		else if (scope) finding.scope = scope;
 		const cause = causes[index]!;
 		if (cause !== -1) finding.consequenceOf = order.indexOf(cause);
 		return finding;
@@ -128,19 +127,16 @@ function readErrors({ tree, recording }: ComparedMode, differences: PlacedDiffer
 	return errors;
 }
 
-/** How often the call of a finding about a single call happened. */
-function countsFor(
-	treeA: CausalTree,
-	treeB: CausalTree,
-	{ operation, a, b }: PlacedDifference,
-	countsOf: (pair: CallPair) => NonNullable<Finding['counts']>,
-): Finding['counts'] {
-	if (operation !== 'missing' && operation !== 'extra') return undefined;
-	return countsOf(a === -1 ? pairOf(treeB, b) : pairOf(treeA, a));
+/** How often it happened what a finding is about, if that's a single thing. */
+function countsFor(difference: PlacedDifference, { typical, countsOf }: ComparedTrees): Finding['counts'] {
+	const [claim, ...others] = claimsOf(difference, typical);
+	return claim && others.length === 0 && difference.operation !== 'nested' ? countsOf(claim.pair) : undefined;
 }
 
-function happens([min]: CountRange): boolean {
-	return min > 0;
+/** Whether both modes make the call, and the difference was only found because of the number of calls. */
+function isOnlyMoreOften({ operation, isCounted }: PlacedDifference, counts: NonNullable<Finding['counts']>): boolean {
+	if (!isCounted || (operation !== 'missing' && operation !== 'extra')) return false;
+	return counts.a[0] > 0 && counts.b[0] > 0 && !overlap(counts);
 }
 
 function overlap({ a, b }: NonNullable<Finding['counts']>): boolean {
@@ -166,7 +162,7 @@ function changedFunction(mode: ComparedMode, other: ComparedMode, label: number)
 	return other.describer.functionWith(label);
 }
 
-type Description = Omit<Finding, 'seen' | 'inLoop' | 'contexts'>;
+type Description = Omit<Finding, 'inLoop' | 'contexts'>;
 
 function describeDifference(a: ComparedMode, b: ComparedMode, difference: PlacedDifference): Description {
 	const { operation, a: nodeA, b: nodeB } = difference;
@@ -201,13 +197,12 @@ function describeDifference(a: ComparedMode, b: ComparedMode, difference: Placed
 			description.scheduledAs = { ...(causes.a && { a: causes.a }), ...(causes.b && { b: causes.b }) };
 		}
 	}
+	if (operation === 'canceled') return description;
 	// For `not-fired`, the registration whose callback didn't run has no function.
 	const fnA = nodeA === -1 ? undefined : a.describer.functionOf(nodeA);
 	const fnB = nodeB === -1 ? undefined : b.describer.functionOf(nodeB);
 	if (fnA) description.a = fnA;
 	if (fnB) description.b = fnB;
-	if (operation === 'canceled' && description.in.type === 'call')
-		description[nodeA === -1 ? 'b' : 'a'] = description.in.fn;
 	return description;
 }
 

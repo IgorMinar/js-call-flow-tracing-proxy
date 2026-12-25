@@ -117,83 +117,172 @@ describe('formatText', () => {
 		]);
 	});
 
-	it('says in one sentence what is different', () => {
-		const a = named('parse');
-		const other = { ...a, name: 'load', location: { ...a.location, column: 9 } };
-		const what = (finding: Partial<Finding>): string =>
-			/^ {2}what: (.*)$/m.exec(formatText(reportWith({ a: undefined, b: undefined, ...finding })))![1]!;
-		const inLoad = { kind: 'outcome', in: call(other), after: undefined } as const;
-		expect(what({ ...inLoad, a })).toBe('`load` catches an error from `parse` only in A');
-		expect(what({ ...inLoad, b: a })).toBe('`load` catches an error from `parse` only in B');
-		expect(what({ ...inLoad, b: other })).toBe('`load` catches an error only in B');
-		expect(what({ ...inLoad, b: other, after: a })).toBe(
-			'`load` catches an error only in B, right after it called `parse`',
-		);
-		expect(what({ kind: 'count', a, b: a, counts: { a: [1, 1], b: [2, 1200] } })).toBe(
-			'A calls `parse` once, but B 2 to 1,200 times',
-		);
-		expect(what({ kind: 'order', a, b: other })).toBe('A calls `parse` before `load`, but B `load` before `parse`');
-		expect(what({ kind: 'await', a, b: a, waitsIn: 'b' })).toBe('Only B waits for a promise before it calls `parse`');
-		const timeout = { type: 'async', cause: 'timeout' } as const;
-		expect(what({ kind: 'canceled', b: a, path: [timeout] })).toBe('Only B cancels a setTimeout callback');
-		expect(what({ kind: 'canceled', a, path: [{ ...timeout, cause: 'on:click' }] })).toBe(
-			'Only A removes a click listener',
-		);
-		expect(what({ kind: 'not-fired', b: a })).toBe('A and B both schedule `parse`, but it runs only in B');
-		expect(what({ kind: 'missing', a: named('(top level)') })).toBe('Only A runs the script /assets/app.js');
-		expect(what({ kind: 'extra', after: a, b: a })).toBe('B calls `parse` more often than A');
-		const nested = { kind: 'nested', in: call(other), a, b: a } as const;
-		expect(what({ ...nested, side: 'a', scheduledAs: { b: 'on:load' } })).toBe(
-			'A runs the load listener `parse` inside of `load`, but B runs it on its own',
-		);
-		expect(what({ ...nested, side: 'b', scheduledAs: { a: 'on:load' } })).toBe(
-			'B runs the load listener `parse` inside of `load`, but A runs it on its own',
-		);
-		expect(what({ kind: 'missing' })).toBe("A does something that B doesn't");
-		expect(what({ kind: 'extra' })).toBe("B does something that A doesn't");
-		expect(what({ kind: 'replaced', a })).toBe('A and B continue in different ways');
+	describe('says in one sentence what is different', () => {
+		const parse = named('parse');
+		const load = { ...parse, name: 'load', location: { ...parse.location, column: 9 } };
+		const script = named('(top level)');
+		const line = (name: string, finding: Partial<Finding>): string | undefined => {
+			const text = formatText(reportWith({ in: call(load), a: undefined, b: undefined, after: undefined, ...finding }));
+			return new RegExp(`^ {0,2}${name}: (.*)$`, 'm').exec(text)?.[1];
+		};
+		const inA = { side: 'a', a: parse } as const;
+		const inB = { side: 'b', b: parse } as const;
+		const canceled = (cause: string): Partial<Finding> => ({ kind: 'canceled', path: [{ type: 'async', cause }] });
+		const toLoad = { kind: 'nested', a: parse, b: parse } as const;
+
+		/** Each of them has to be true for all recordings, whatever happens elsewhere in the function. */
+		it.each<[string, Partial<Finding>]>([
+			['In `load`, only A calls `parse`', { ...inA, kind: 'missing' }],
+			['In `load`, only B calls `parse`', { ...inB, kind: 'extra' }],
+			['In `load`, only A runs the script /assets/app.js', { kind: 'missing', a: script }],
+			["In `load`, A does something that B doesn't", { kind: 'missing' }],
+			["In `load`, B does something that A doesn't", { kind: 'extra' }],
+			['In `load`, A calls `parse`, but B calls `load`', { kind: 'replaced', a: parse, b: load }],
+			['In `load`, A and B continue in different ways', { kind: 'replaced', a: parse }],
+			[
+				'In `load`, A calls `parse` once, but B 2 to 1,200 times',
+				{ kind: 'count', a: parse, b: parse, counts: { a: [1, 1], b: [2, 1200] } },
+			],
+			['In `load`, A calls `parse` before `load`, but B `load` before `parse`', { kind: 'order', a: parse, b: load }],
+			[
+				'In `load`, only B waits for a promise before it calls `parse`',
+				{ kind: 'await', a: parse, b: parse, waitsIn: 'b' },
+			],
+			['In `load`, only A catches an error from `parse`', { ...inA, kind: 'outcome' }],
+			['In `load`, only B catches an error from `parse`', { ...inB, kind: 'outcome' }],
+			['In `load`, only B catches an error', { kind: 'outcome', side: 'b', b: load }],
+			[
+				'In `load`, only B catches an error, right after calling `parse`',
+				{ kind: 'outcome', side: 'b', b: load, after: parse },
+			],
+			['In `load`, `parse` returns different values', { kind: 'value', a: parse, b: parse }],
+			['In `load`, A and B both schedule `parse`, but it runs only in B', { ...inB, kind: 'not-fired' }],
+			['In `load`, only B cancels a setTimeout callback', { ...canceled('timeout'), side: 'b' }],
+			['In `load`, only A removes an input listener', { ...canceled('on:input'), side: 'a' }],
+			[
+				'In `load`, A runs the load listener `parse` during the call, but B runs it on its own',
+				{ ...toLoad, side: 'a', scheduledAs: { b: 'on:load' } },
+			],
+			[
+				'In `load`, B runs the load listener `parse` during the call, but A runs it on its own',
+				{ ...toLoad, side: 'b', scheduledAs: { a: 'on:load' } },
+			],
+			[
+				'In the page, only B runs the script /assets/app.js',
+				{ kind: 'extra', in: { type: 'root', label: 'the page' }, side: 'b', b: script },
+			],
+			[
+				'In an input listener, only A calls `parse`',
+				{ ...inA, kind: 'missing', in: { type: 'async', cause: 'on:input' } },
+			],
+		])('%s', (sentence, finding) => {
+			expect(line('what', finding)).toBe(sentence);
+			const [, place, difference] = /^In (.*?), (.*)$/.exec(sentence)!;
+			expect(line('summary', finding)).toBe(`A and B diverge in ${place}: ${difference}.`);
+			if (!line('what', finding)!.startsWith('In `load`, A calls `parse` once')) {
+				expect(line('what', { ...finding, scope: 'some-point' })).toBe(`At some point in ${place}, ${difference}`);
+			}
+		});
+
+		const [less, same, more] = [
+			[3, 4],
+			[5, 5],
+			[6, 7],
+		] as const satisfies [number, number][];
+		it.each<[Partial<Finding>, string, string]>([
+			// The function runs several times.
+			[{ ...inA, kind: 'missing', counts: { a: more, b: less } }, 'some-calls', 'only A calls `parse`'],
+			[{ ...inA, kind: 'missing', counts: { a: same, b: same } }, 'some-calls', 'only A calls `parse`'],
+			[{ ...inA, kind: 'missing', counts: { a: less, b: more } }, 'some-calls', 'only A calls `parse`'],
+			[{ ...inB, kind: 'extra', counts: { a: more, b: less } }, 'some-calls', 'only B calls `parse`'],
+			// It makes the call several times.
+			[{ ...inA, kind: 'missing', counts: { a: more, b: less } }, 'some-point', 'A calls `parse` more often than B'],
+			[{ ...inA, kind: 'missing', counts: { a: same, b: same } }, 'some-point', 'only A calls `parse`'],
+			[{ ...inA, kind: 'missing', counts: { a: less, b: more } }, 'some-point', 'only A calls `parse`'],
+			[{ ...inB, kind: 'extra', counts: { a: less, b: more } }, 'some-point', 'B calls `parse` more often than A'],
+			[{ ...inB, kind: 'extra', counts: { a: same, b: same } }, 'some-point', 'only B calls `parse`'],
+			[{ ...inB, kind: 'extra', counts: { a: more, b: less } }, 'some-point', 'only B calls `parse`'],
+		])('and only claims what the numbers show: %j, %s', (finding, scope, difference) => {
+			const place = difference.includes('more often')
+				? 'In `load`'
+				: { 'some-calls': 'In some calls of `load`', 'some-point': 'At some point in `load`' }[scope];
+			expect(line('what', { ...finding, scope: scope as Finding['scope'] })).toBe(`${place}, ${difference}`);
+		});
+
+		it('and speaks of some calls only if the place is a function', () => {
+			const finding = { ...inA, kind: 'missing', scope: 'some-calls' } as const;
+			expect(line('what', { ...finding, in: call(script) })).toBe(
+				'At some point in the script /assets/app.js, only A calls `parse`',
+			);
+			expect(line('what', { ...finding, in: { type: 'root', label: 'the page' } })).toBe(
+				'At some point in the page, only A calls `parse`',
+			);
+		});
+
+		it.each<[Finding['counts'] & {}, Partial<Finding>, counts: string, advice: string]>([
+			[
+				{ a: [7, 7], b: [0, 0] },
+				{ ...inA, kind: 'missing' },
+				'7 times in A, never in B',
+				"find out why B doesn't call `parse` there.",
+			],
+			[
+				{ a: [7, 7], b: [7, 7] },
+				{ ...inA, kind: 'missing', scope: 'some-calls' },
+				'7 times in A, 7 times in B',
+				"find out why, in some calls, B doesn't call `parse` there.",
+			],
+			[
+				{ a: [7, 7], b: [5, 6] },
+				{ ...inA, kind: 'missing', scope: 'some-point' },
+				'7 times in A, 5 to 6 times in B',
+				'find out why B calls `parse` less often.',
+			],
+			[
+				{ a: [7, 7], b: [1, 1] },
+				{ ...inA, kind: 'outcome', scope: 'some-calls', error: 'Error' },
+				'7 times in A, once in B, counting all errors',
+				'find out why, in some calls, the error only happens in A.',
+			],
+			[
+				{ a: [7, 7], b: [5, 5] },
+				{ ...inA, kind: 'not-fired', scope: 'some-calls' },
+				'7 times in A, 5 times in B',
+				"find out why `parse` didn't run everywhere: it may",
+			],
+			[
+				{ a: [7, 7], b: [1, 1] },
+				{ ...canceled('on:click'), scope: 'some-point' },
+				'7 times in A, once in B, counting all click listeners',
+				'find out why, at some point, only A removes the click listener.',
+			],
+			[
+				{ a: [0, 0], b: [7, 7] },
+				{ ...canceled('timeout'), side: 'b' },
+				'never in A, 7 times in B, counting all setTimeout callbacks',
+				'find out why only B cancels the setTimeout callback.',
+			],
+		])('and gives the numbers for the whole function, and advice that fits: %j', (counts, finding, text, advice) => {
+			expect(line('counts', { ...finding, counts })).toBe(text);
+			expect(line('next', { ...finding, counts })).toContain(`, and ${advice}`);
+		});
 	});
 
 	it('says how each version runs a function, if one of them schedules it', () => {
 		const a = named('parse');
 		const load = { ...a, name: 'load', location: { ...a.location, column: 9 } };
 		const text = (finding: Partial<Finding>): string =>
-			formatText(reportWith({ kind: 'replaced', a, b: a, ...finding }));
+			formatText(reportWith({ kind: 'replaced', in: call(load), a, b: a, ...finding }));
 		expect(text({ scheduledAs: { b: 'then' } })).toContain(
-			'  what: A calls `parse` directly, but B schedules `parse` as a promise callback\n',
+			'  what: In `load`, A calls `parse` directly, but B schedules `parse` as a promise callback\n',
 		);
 		expect(text({ scheduledAs: { a: 'timeout', b: 'then' } })).toContain(
-			'  what: A schedules `parse` as a setTimeout callback, but B schedules `parse` as a promise callback\n',
+			'  what: In `load`, A schedules `parse` as a setTimeout callback, but B schedules `parse` as a promise callback\n',
 		);
 		expect(text({ scheduledAs: { a: 'on:click' }, b: load })).toContain(
-			'  what: A adds `parse` as a click listener, but B calls `load`\n',
+			'  what: In `load`, A adds `parse` as a click listener, but B calls `load`\n',
 		);
 		expect(text({ scheduledAs: { b: 'then' } })).toContain('find out what decides how `parse` is called.');
-	});
-
-	it('does not claim that only one version makes a call, if the other one makes it in another run', () => {
-		const a = named('parse');
-		const what = (finding: Partial<Finding>): string =>
-			/^ {2}what: (.*)$/m.exec(formatText(reportWith({ kind: 'missing', a, b: undefined, ...finding })))![1]!;
-		expect(what({ counts: { a: [5, 5], b: [0, 0] } })).toBe('Only A calls `parse`');
-		expect(what({ counts: { a: [5, 5], b: [5, 5] } })).toBe('In some runs, only A calls `parse`');
-		expect(what({ kind: 'extra', a: undefined, b: a, counts: { a: [2, 3], b: [5, 5] } })).toBe(
-			'In some runs, only B calls `parse`',
-		);
-	});
-
-	it('says so if a version makes more calls in some runs, but not altogether', () => {
-		const a = named('parse');
-		const text = (counts?: Finding['counts']): string =>
-			formatText(reportWith({ kind: 'missing', after: a, a, b: undefined, counts }));
-		for (const report of [text(), text({ a: [5, 5], b: [3, 4] })]) {
-			expect(report).toContain('  what: A calls `parse` more often than B\n');
-			expect(report).toContain('find out why B calls `parse` less often.\n');
-		}
-		for (const report of [text({ a: [5, 5], b: [8, 9] }), text({ a: [4, 6], b: [5, 5] })]) {
-			expect(report).toContain('  what: In some runs, A calls `parse` more often than B\n');
-			expect(report).toContain('find out why B calls `parse` less often in these runs.\n');
-		}
 	});
 
 	it('says how many findings are probably results of others', () => {

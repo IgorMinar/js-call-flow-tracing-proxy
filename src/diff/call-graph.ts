@@ -30,8 +30,13 @@ const CALLBACKS = 0x4000000;
 function calledKeys(tree: CausalTree, node: number): number[] {
 	const keys = isCallback(tree, node) && tree.callback[node] === 0 ? [] : [labelKey(tree, node)];
 	const isCanceled = tree.state[node] === RegistrationState.Cancelled || tree.state[node] === RegistrationState.Stopped;
-	if (isCanceled) keys.push((tree.label[node]! * 8 + CANCELED) * CALLBACKS);
+	if (isCanceled) keys.push(canceledKey(tree, node));
 	return keys;
+}
+
+/** Without the callback, because it's only known if it ran. */
+function canceledKey(tree: CausalTree, node: number): number {
+	return (tree.label[node]! * 8 + CANCELED) * CALLBACKS;
 }
 
 function isCallback(tree: CausalTree, node: number): boolean {
@@ -222,11 +227,31 @@ export function pairsOfNode(tree: CausalTree, node: number): CallPair[] {
 	return calledKeys(tree, node).map((called) => ({ caller, called }));
 }
 
+/** The pair for a callback that was canceled. */
+export function canceledPairOf(tree: CausalTree, node: number): CallPair {
+	return { caller: enclosingLabel(tree, tree.parent[node]!), called: canceledKey(tree, node) };
+}
+
 /** The label of the function or script that a node is in, or 0. */
 export function enclosingLabel(tree: CausalTree, node: number): number {
+	return tree.label[enclosingRun(tree, node)]!;
+}
+
+/** The run of a function or script that a node is in, or the root. */
+export function enclosingRun(tree: CausalTree, node: number): number {
 	let current = node;
 	while (current > 0 && !isRun(tree, current)) current = tree.parent[current]!;
-	return tree.label[current]!;
+	return current;
+}
+
+/** Lists where a run of a function itself makes a call, and not the functions that it calls. */
+export function findOwnCalls(tree: CausalTree, run: number, called: number): number[] {
+	const found: number[] = [];
+	const end = tree.subtreeEnd[run]!;
+	for (let node = run + 1; node < end; node = isRun(tree, node) ? tree.subtreeEnd[node]! : node + 1) {
+		if (isCounted(tree, node) && calledKeys(tree, node).includes(called)) found.push(node);
+	}
+	return found;
 }
 
 /** Finds the node at which a mode has called something more than `count` times. */
@@ -241,7 +266,7 @@ export function findCall(tree: CausalTree, pair: CallPair, count: number): numbe
 	return found;
 }
 
-function isRun(tree: CausalTree, node: number): boolean {
+export function isRun(tree: CausalTree, node: number): boolean {
 	return tree.type[node] === NodeType.Call || tree.type[node] === NodeType.Script;
 }
 
@@ -263,15 +288,20 @@ function forEachCall(
 	for (let node = 1; node < tree.size; node++) {
 		const parent = tree.parent[node]!;
 		callers[node] = isRun(tree, parent) ? tree.label[parent]! : callers[parent]!;
-		if (tree.type[node] === NodeType.Firing) continue;
-		// The call of a callback is counted together with its registration.
-		const isCalledBack = tree.type[parent] === NodeType.Firing && tree.firstChild[parent] === node;
-		if (isCalledBack && tree.label[node] === tree.callback[tree.parent[parent]!]) continue;
+		if (!isCounted(tree, node)) continue;
 		for (const called of calledKeys(tree, node)) {
 			const firings = isCallback(tree, node) && !parseCalledKey(called).isCanceled ? tree.iterations[node]! : 1;
 			visit(node, callers[node]!, called, logical[node]!, total[node]! * firings);
 		}
 	}
+}
+
+/** The call of a callback is counted together with its registration. */
+function isCounted(tree: CausalTree, node: number): boolean {
+	if (tree.type[node] === NodeType.Firing) return false;
+	const parent = tree.parent[node]!;
+	const isCalledBack = tree.type[parent] === NodeType.Firing && tree.firstChild[parent] === node;
+	return !isCalledBack || tree.label[node] !== tree.callback[tree.parent[parent]!];
 }
 
 /** How many calls each node stands for, together with the nodes around it. */
