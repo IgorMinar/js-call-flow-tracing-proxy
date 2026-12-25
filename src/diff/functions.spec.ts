@@ -3,6 +3,7 @@
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import { rolldown } from 'rolldown';
 import { describe, expect, it } from 'vitest';
+import type { FunctionIndex } from '../trace/labels.ts';
 import { describeScript } from '../trace/testing/function-table.ts';
 import { writeTrace } from '../trace/testing/written-recording.ts';
 import type { Recording, ScriptRecord } from '../trace/types.ts';
@@ -164,6 +165,52 @@ describe('matchFunctions', () => {
 		});
 		expect(matchedNames(recordingOf(data(1)), recordingOf(data(2)))).toEqual([['page#0', 'page#0']]);
 		expect(matchedNames(recordingOf(data(1)), recordingOf(data(2), data(3)))).toEqual([]);
+	});
+
+	it('matches an inline script that is different for each request in any number of recordings', () => {
+		const request = (id: string, mode: string): Recording =>
+			recordingOf(
+				script(`${mode}?${id}`, `state["${id}"] = [() => save(), () => load(), () => load()]`),
+				script(`${mode}?${id}`, `data["${id}"] = { time: 1 }`),
+			);
+		const a = ['x1', 'x2', 'x3', 'x4'].map((id) => request(id, 'page'));
+		const b = ['y1', 'y2', 'y3'].map((id) => request(id, 'other'));
+		const { indexes } = matchFunctions([a, b]);
+		// The top level and the three functions of the first script, and the top level of the second one.
+		const labels = indexes.map((index) => [1, 2, 3, 4, 5].map((id) => index.labelOf(id)));
+		expect(new Set(labels[0]).size).toBe(5);
+		expect(labels.slice(1, 4)).toEqual([labels[0], labels[0], labels[0]]);
+		// The address of the second script is another one, and nothing else says that it's the same.
+		expect(labels.slice(4).map((list) => list.slice(0, 4))).toEqual(b.map(() => labels[0]!.slice(0, 4)));
+		expect(new Set(labels.slice(4).map((list) => list[4])).size).toBe(1);
+	});
+
+	describe('if the modes have a function in different files', () => {
+		/** A script with functions that have no name, and other data for each request. */
+		const request = (url: string, id: number, ...names: string[]): ScriptRecord =>
+			script(url, [`id(${id})`, ...names.map((name) => `add(() => ${name}())`)].join(';\n'));
+		/** The labels of all functions except the top levels. */
+		const labelsOf = (index: FunctionIndex, { scripts }: Recording): number[] =>
+			scripts.flatMap(({ functions, baseId }) => functions.slice(1).map((fn) => index.labelOf(baseId + fn.index)));
+		const a = recordingOf(request('main.js', 1, 'start', 'shared'), request('chunk.js', 1, 'other', 'last'));
+
+		it('matches it, although some recordings end before the file is there', () => {
+			const main = request('main-b.js', 1, 'start');
+			const b = recordingOf(main, request('chunk-b.js', 1, 'other', 'last', 'shared'));
+			const withMore = recordingOf(main, request('chunk-b.js', 2, 'other', 'last', 'shared', 'more'));
+			const { indexes } = matchFunctions([[a], [recordingOf(main), b, withMore]]);
+			const [start, shared, other, last] = labelsOf(indexes[0]!, a);
+			expect(labelsOf(indexes[2]!, b)).toEqual([start, other, last, shared]);
+			expect(labelsOf(indexes[3]!, withMore).slice(0, 4)).toEqual([start, other, last, shared]);
+		});
+
+		it('matches the others in any number of recordings, although the file is different for each request', () => {
+			const b = [1, 2, 3].map((id) => recordingOf(request('main-b.js', id, 'start', 'pause', 'stop')));
+			const { indexes } = matchFunctions([[a], b]);
+			const [first, ...others] = b.map((recording, position) => labelsOf(indexes[position + 1]!, recording));
+			expect(first![0]).toBe(labelsOf(indexes[0]!, a)[0]);
+			expect(others).toEqual([first, first]);
+		});
 	});
 
 	it('gives the same script the same labels in all recordings', () => {

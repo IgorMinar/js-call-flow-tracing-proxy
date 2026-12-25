@@ -73,11 +73,16 @@ class FunctionMatcher {
 
 	addRecording(scripts: ScriptRecord[]): void {
 		const added = new Map(scripts.map((script) => [contentKey(script), script]));
-		const known = [...this.#scripts].filter(([key]) => !added.has(key)).map(([, { script }]) => script);
+		// By the label of the top level. A server can put other data into a script for each request, and then every recording
+		// has another version of it. Together, they would have each function several times.
+		const known = new Map<number, ScriptRecord>();
+		for (const { script, labels } of this.#scripts.values()) known.set(labels[0]!, script);
+		for (const [key, { labels }] of this.#scripts) if (added.has(key)) known.delete(labels[0]!);
+		this.#addOlderVersions(known, added);
 		for (const key of this.#scripts.keys()) added.delete(key);
 		if (added.size === 0) return;
 
-		const tableA = new FunctionTable(known);
+		const tableA = new FunctionTable([...known.values()]);
 		const tableB = new FunctionTable([...added.values()]);
 		new TableMatcher(tableA, tableB).run();
 		tableB.scripts.forEach(({ script, first }, position) => {
@@ -96,6 +101,22 @@ class FunctionMatcher {
 			});
 			this.#scripts.set(contentKey(tableB.scripts[position]!.script), { script, labels });
 		});
+	}
+
+	/**
+	 * The recording can have the newest version of a script, but not all functions of an older one. They can be in a new
+	 * script now, if the modes have them in different files, and no recording of this mode had that file before.
+	 */
+	#addOlderVersions(known: Map<number, ScriptRecord>, added: Map<string, ScriptRecord>): void {
+		const entries = [...this.#scripts.entries()].reverse();
+		const found = new Set<number>();
+		for (const [key, { script, labels }] of entries) {
+			if (added.has(key) || known.get(labels[0]!) === script) for (const label of labels) found.add(label);
+		}
+		for (const [, { script, labels }] of entries) {
+			const hasOthers = labels.some((label) => !found.has(label));
+			if (hasOthers && !known.has(labels[0]!)) known.set(labels[0]!, script);
+		}
 	}
 
 	#labelInTable(table: FunctionTable, position: number): number {
