@@ -761,6 +761,74 @@ describe('compareRecordings', () => {
 		expect(inLibrary.findings.map(findingText)).toEqual(['replaced in render, a: fast, b: slow']);
 	});
 
+	describe('a script that only one mode loads', () => {
+		const url = 'https://example.test/shell.js';
+		const app = { functions: ['navigate', 'dispatch', 'update', 'show', 'save'] };
+		/** An application in an app shell that listens to what the application does. */
+		const inShell = (...navigate: string[]): Recording =>
+			writeTraceWith(
+				{ scripts: [app, { url, functions: ['onNavigate'] }] },
+				'T script 0 0 1 0',
+				'>shell.js',
+				'+1 on:popstate',
+				'<',
+				'.',
+				'T script 0 0 1 0',
+				'>app.js',
+				...call('navigate', ...navigate),
+				...call('update'),
+				'<',
+				'.',
+			);
+		const alone = (...navigate: string[]): Recording =>
+			writeTraceWith(
+				{ scripts: [app] },
+				'T script 0 0 1 0',
+				'>app.js',
+				...call('navigate', ...navigate),
+				...call('update', ...call('show')),
+				'<',
+				'.',
+			);
+		const onNavigate = ['T on:popstate 1 0 1 0', ...call('onNavigate'), '.'];
+
+		it('explains why its functions run in code that both modes have', () => {
+			const { findings } = compareRecordings(repeat(alone()), repeat(inShell(...onNavigate)));
+			expect(findings.map(findingText)).toEqual([
+				'missing in update, a: show',
+				'extra in the page, b: (top level)',
+				'extra in navigate, b: onNavigate',
+			]);
+			expect(findings.map(({ consequenceOf }) => consequenceOf)).toEqual([undefined, undefined, 1]);
+		});
+
+		it('does not hide what the code does itself at the same place', () => {
+			const { findings } = compareRecordings(repeat(alone(...call('save'))), repeat(inShell(...onNavigate)));
+			expect(findings.map(findingText)).toEqual([
+				'missing in navigate, a: save',
+				'missing in update, a: show',
+				'extra in the page, b: (top level)',
+				'extra in navigate, b: onNavigate',
+			]);
+			expect(findings[3]!.consequenceOf).toBe(2);
+		});
+
+		it('is less important than a function that changed to call it', () => {
+			const changed = inShell(...onNavigate);
+			for (const { functions } of changed.scripts) {
+				for (const fn of functions) if (fn.name === 'navigate') fn.textHash = 'changed';
+			}
+			changed.scripts[0]!.hash = 'changed';
+			const { findings } = compareRecordings(repeat(alone()), repeat(changed));
+			expect(findings.map(findingText)).toEqual([
+				'extra in navigate, b: onNavigate',
+				'missing in update, a: show',
+				'extra in the page, b: (top level)',
+			]);
+			expect(findings.map(({ consequenceOf }) => consequenceOf)).toEqual([undefined, undefined, undefined]);
+		});
+	});
+
 	it('names the function of the application whose error a library catches', () => {
 		const url = 'https://example.test/node_modules/react/index.js';
 		const scripts = [{ url, functions: ['renderRoot', 'renderWithHooks'] }, { functions: ['App', 'load'] }];

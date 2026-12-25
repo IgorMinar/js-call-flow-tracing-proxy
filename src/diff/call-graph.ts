@@ -206,6 +206,11 @@ export function functionOf(called: number): number {
 	return callback || label;
 }
 
+/** The label of the function that a node calls or schedules, or 0. */
+export function calleeOf(tree: CausalTree, node: number): number {
+	return isRun(tree, node) ? tree.label[node]! : tree.callback[node]!;
+}
+
 /** The pair for a call, or for a callback that ran. */
 export function pairOf(tree: CausalTree, node: number): CallPair {
 	return { caller: enclosingLabel(tree, tree.parent[node]!), called: labelKey(tree, node) };

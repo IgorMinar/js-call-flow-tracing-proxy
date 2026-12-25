@@ -1,7 +1,7 @@
 /** Turns the differences between two trees into the findings of a report. */
 
 import { NodeType, type CausalTree } from '../trace/causal.ts';
-import { enclosingLabel, pairOf, type CallPair } from './call-graph.ts';
+import { calleeOf, enclosingLabel, pairOf, type CallPair } from './call-graph.ts';
 import type { NodeDescriber } from './describe.ts';
 import type { PlacedDifference } from './noise.ts';
 import { childBefore, isInside, LoopKind, type Operation } from './tree-diff.ts';
@@ -167,9 +167,16 @@ function causeOf({ tree, describer }: ComparedMode, node: number): string | unde
  * Finds the earliest finding that probably caused another one, or returns -1. After a divergence in a function,
  * everything that ran later in its callers can differ because of it, and so can everything that the function started
  * after that point. For unrelated callbacks there is no way to tell.
+ *
+ * A script that only one mode loads explains why its functions are called, if the callers didn't change. When a caller
+ * did change, that finding comes before the script.
  */
 function findCause(a: CausalTree, b: CausalTree, differences: PlacedDifference[], index: number): number {
 	const later = differences[index]!;
+	const script = differences.findIndex(
+		(earlier) => isCallIntoScript(a, earlier.a, later.a) || isCallIntoScript(b, earlier.b, later.b),
+	);
+	if (script !== -1 && script < index) return script;
 	for (let candidate = 0; candidate < index; candidate++) {
 		const earlier = differences[candidate]!;
 		if (earlier.loop > later.loop) continue;
@@ -177,6 +184,16 @@ function findCause(a: CausalTree, b: CausalTree, differences: PlacedDifference[]
 		if (inA && isConsequence(b, placeInB(earlier), placeInB(later))) return candidate;
 	}
 	return -1;
+}
+
+/** Whether `script` is a script that only one mode runs, and `call` calls or schedules one of its functions. */
+function isCallIntoScript(tree: CausalTree, script: number, call: number): boolean {
+	if (script === -1 || call === -1 || tree.type[script] !== NodeType.Script) return false;
+	const hashOf = (label: number): string | undefined => {
+		const entry = tree.labels.labels[label]!;
+		return entry.type === 'function' ? entry.script.hash : undefined;
+	};
+	return hashOf(tree.label[script]!) === hashOf(calleeOf(tree, call));
 }
 
 /** Where a difference is in one of the trees. */

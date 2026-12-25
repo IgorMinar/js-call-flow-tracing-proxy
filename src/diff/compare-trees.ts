@@ -14,6 +14,7 @@ import type { FunctionIndex } from '../trace/labels.ts';
 import type { FunctionRecord, Recording, ScriptRecord } from '../trace/types.ts';
 import {
 	CallGraph,
+	calleeOf,
 	enclosingLabel,
 	findCall,
 	functionOf,
@@ -24,6 +25,7 @@ import {
 	type PairDifference,
 } from './call-graph.ts';
 import { NodeDescriber } from './describe.ts';
+import { ExtraScripts } from './extra-scripts.ts';
 import type { ComparedMode } from './findings.ts';
 import type { FunctionCatalog, FunctionSource } from './functions.ts';
 import { NoiseModel, placeDifferences, siteOfNode, type PlacedDifference } from './noise.ts';
@@ -172,6 +174,22 @@ export function compareTrees(
 		return hasCounts ? withCertainSides(difference, treeA, treeB, { isCertain, isPossible }) : undefined;
 	};
 
+	const extraScripts = new ExtraScripts(catalog);
+	/** Whether one of the sides only differs because of a script that the other mode doesn't load. */
+	const isExplained = (tree: CausalTree, parent: number, node: number): boolean =>
+		node !== -1 && extraScripts.explain(enclosingLabel(tree, parent), calleeOf(tree, node));
+	const isExtraCall = ({ operation, a: nodeA, b: nodeB, parentA, parentB }: PlacedDifference): boolean =>
+		(operation === 'missing' && isExplained(treeA, parentA, nodeA)) ||
+		(operation === 'extra' && isExplained(treeB, parentB, nodeB));
+	/** What an additional script does is no alternative to what the code itself does, so that's two differences. */
+	const separate = (difference: PlacedDifference): PlacedDifference[] => {
+		const sides = [
+			{ ...difference, operation: 'missing', b: -1, signature: `${difference.signature}:a` } as const,
+			{ ...difference, operation: 'extra', a: -1, signature: `${difference.signature}:b` } as const,
+		];
+		return difference.operation === 'replaced' && sides.some(isExtraCall) ? sides : [difference];
+	};
+
 	const real: PlacedDifference[] = [];
 	const moved: PlacedDifference[] = [];
 	for (const difference of differences) {
@@ -180,21 +198,22 @@ export function compareTrees(
 			continue;
 		}
 		const confirmed = confirm(difference);
-		if (confirmed) real.push(withThrower(confirmed, treeA, treeB, isLibraryLabel));
+		if (confirmed) real.push(...separate(withThrower(confirmed, treeA, treeB, isLibraryLabel)));
 		else places.add(modeA, difference.parentA);
 	}
 
-	const rank = (difference: PlacedDifference): number => rankByCode(difference, treeA, treeB, isLibraryLabel);
+	const rank = (difference: PlacedDifference): number =>
+		isExtraCall(difference) ? CodeRank.Script : rankByCode(difference, treeA, treeB, isLibraryLabel);
 	const placed = [...real, ...differences.filter(({ operation }) => operation === 'moved')];
 	const covered = new Set(placed.flatMap((difference) => pairsOf(difference, treeA, treeB).map(keyOf)));
 	const others = certainPairs
 		.filter((pair) => !covered.has(keyOf(pair)))
 		.flatMap((pair) => differenceForPair(pair, graph.countsOf(pair), treeA, treeB) ?? [])
 		.map((difference) => withThrower(difference, treeA, treeB, isLibraryLabel));
-	const ofApplication = others.filter((difference) => rank(difference) < CodeRank.Library);
-	real.push(...ofApplication);
-	const hasOwn = real.some((difference) => rank(difference) < CodeRank.Library);
-	if (!hasOwn) real.push(...others);
+	const ofLibraries = others.filter((difference) => rank(difference) === CodeRank.Library);
+	real.push(...others.filter((difference) => rank(difference) < CodeRank.Library));
+	const hasOwn = real.some((difference) => rank(difference) < CodeRank.Script);
+	if (!hasOwn) real.push(...ofLibraries);
 	const left = real.filter(
 		(difference) => !hasOwn || difference.loop === LoopKind.None || rank(difference) < CodeRank.Library,
 	);
@@ -211,7 +230,7 @@ export function compareTrees(
 		uncertain: hasMany ? 0 : smallPairs.length,
 		repeats,
 		countsOf: (pair) => graph.countsOf(pair),
-		inLibraries: real.length - left.length + (hasOwn ? others.length - ofApplication.length : 0),
+		inLibraries: real.length - left.length + (hasOwn ? ofLibraries.length : 0),
 		modes: { a: statisticsA, b: statisticsB },
 		calls: countCalls(treeA),
 	};
@@ -266,7 +285,10 @@ const CodeRank = {
 	Application: 0,
 	/** A library calls the application. */
 	Callback: 1,
-	/** A script that only one mode loads. It can belong to the framework, or it's the result of another difference. */
+	/**
+	 * A script that only one mode loads, or what it does in code that both modes have. It can belong to the framework, or
+	 * it's the result of another difference.
+	 */
 	Script: 2,
 	Library: 3,
 } as const;
@@ -286,16 +308,10 @@ function rankByCode(
 	if (isWholeScript && (a === -1 ? treeB.type[b] : treeA.type[a]) === NodeType.Script) return CodeRank.Script;
 	const isOutside = isLibrary(a === -1 ? enclosingLabel(treeB, parentB) : enclosingLabel(treeA, parentA));
 	if (!isOutside) return CodeRank.Application;
-	const calls = [a === -1 ? undefined : callee(treeA, a), b === -1 ? undefined : callee(treeB, b)];
+	const calls = [a === -1 ? undefined : calleeOf(treeA, a), b === -1 ? undefined : calleeOf(treeB, b)];
 	if (!calls.some((label) => label && !isLibrary(label))) return CodeRank.Library;
 	// The library only catches an error of the application.
 	return operation === 'exception' ? CodeRank.Application : CodeRank.Callback;
-}
-
-/** The function that a node calls or schedules. */
-function callee(tree: CausalTree, node: number): number {
-	const isCall = tree.type[node] === NodeType.Call || tree.type[node] === NodeType.Script;
-	return isCall ? tree.label[node]! : tree.callback[node]!;
 }
 
 /**
