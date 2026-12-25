@@ -216,6 +216,26 @@ describe('causal tree', () => {
 		`);
 	});
 
+	it('joins them also when none of them ran, or only one', () => {
+		const addTwice = ['>$addEventListener', '>$add', '+1 on:click', '<', '>$add', '+2 on:click', '<', '<'];
+		const removeTwice = ['>stop', '>$removeEventListener', '-1', '-2', '<', '<'];
+		const click = (reg: number, ...inside: string[]): string[] => [`T on:click ${reg} 0 2 9`, ...inside, '.'];
+		const run = (...lines: string[]): Recording => writeTrace('T script 0 0 1 0', '>app.js', ...lines);
+		const print = (recording: Recording): string => printTree(recording, { pending: true });
+
+		const removed = 'script app.js\n ~on:click (canceled)\nstop (app.js)';
+		expect(print(run(...addTwice, '<', '.', ...removeTwice))).toBe(removed);
+		// The framework finds out that the event isn't for the application.
+		const ignored = click(1, '>$redirect', '<');
+		expect(print(run(...addTwice, '<', '.', ...ignored, ...removeTwice))).toBe(removed);
+		expect(print(run(...addTwice, '<', '.', ...click(2, '>onClick', '<'), ...removeTwice))).toBe(lines`
+			script app.js
+			 ~on:click
+			  onClick (app.js)
+			stop (app.js)
+		`);
+	});
+
 	it('treats an event that the program dispatches as a call, and one that a framework dispatches as an event', () => {
 		const dispatchedBy = (name: string): Recording =>
 			writeTrace(

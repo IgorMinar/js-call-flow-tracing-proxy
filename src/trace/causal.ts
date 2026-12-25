@@ -141,22 +141,61 @@ function mergeExternalEvents(raw: RawTree, callback: Int32Array, unknownCause: n
 
 /**
  * A transparent function that adds the same listener for the same event to several targets does it on behalf of one
- * `addEventListener()` call of the application. Web Fragments does this to redirect events.
+ * `addEventListener()` call of the application. Web Fragments does this to redirect events. Usually only one of the
+ * targets gets the event, so nobody knows which listener the others had.
  */
 function mergeHiddenListeners(raw: RawTree, callback: Int32Array, labels: LabelTable): void {
+	/** For each transparent function, the outermost one that led to it. */
+	const outermost = new Int32Array(raw.size);
+	const groups = new Map<number, number[]>();
 	for (let node = 1; node < raw.size; node++) {
-		if (raw.type[node] !== NodeType.Hidden) continue;
-		const listeners = new Map<number, number>();
-		for (let child = raw.firstChild[node]!; child !== -1; child = raw.nextSibling[child]!) {
-			if (raw.type[child] !== NodeType.Registration || callback[child] === 0) continue;
-			const cause = labels.labels[raw.label[child]!]!;
-			if (cause.type !== 'text' || !cause.text.startsWith('on:')) continue;
-			const key = pairKey(raw.label[child]!, callback[child]!);
-			const first = listeners.get(key);
-			if (first === undefined) listeners.set(key, child);
-			else moveChildren(raw, child, first);
+		const parent = raw.parent[node]!;
+		if (raw.type[node] === NodeType.Hidden) outermost[node] = outermost[parent] || node;
+		if (raw.type[node] !== NodeType.Registration || outermost[parent] === 0) continue;
+		const cause = labels.labels[raw.label[node]!]!;
+		if (cause.type !== 'text' || !cause.text.startsWith('on:')) continue;
+		const key = pairKey(outermost[parent]!, raw.label[node]!);
+		const group = groups.get(key);
+		if (group) group.push(node);
+		else groups.set(key, [node]);
+	}
+	for (const group of groups.values()) {
+		for (const { called, listeners } of groupByCallback(group, callback)) {
+			const [first, ...others] = listeners as [number, ...number[]];
+			const states = listeners.map((listener) => raw.state[listener]!);
+			raw.state[first] = joinStates(states, called !== 0);
+			callback[first] = called;
+			for (const listener of others) {
+				moveChildren(raw, listener, first);
+				// Without firings, this one is left out.
+				raw.state[listener] = RegistrationState.None;
+			}
 		}
 	}
+}
+
+/** Puts listeners together that have the same callback. If nobody knows it, it can be any of the others. */
+function groupByCallback(listeners: number[], callback: Int32Array): { called: number; listeners: number[] }[] {
+	const groups: { called: number; listeners: number[] }[] = [];
+	for (const listener of listeners) {
+		const called = callback[listener]!;
+		const group = groups.find((other) => other.called === called || other.called === 0 || called === 0);
+		if (group) {
+			group.called ||= called;
+			group.listeners.push(listener);
+		} else {
+			groups.push({ called, listeners: [listener] });
+		}
+	}
+	return groups;
+}
+
+/** The application's listener is only removed if it's removed from all targets. */
+function joinStates(states: number[], hasCalled: boolean): number {
+	if (hasCalled) return RegistrationState.Fired;
+	if (states.includes(RegistrationState.Pending)) return RegistrationState.Pending;
+	// A listener that ran without calling the application is the framework's own, unless others with it still wait.
+	return states.includes(RegistrationState.Cancelled) ? RegistrationState.Cancelled : RegistrationState.None;
 }
 
 function pairKey(first: number, second: number): number {
