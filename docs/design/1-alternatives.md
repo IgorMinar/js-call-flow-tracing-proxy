@@ -118,14 +118,14 @@ Compare the causal trees from the top, skip identical parts, and align the rest.
 
 ## Dependencies
 
-| Package                        | License    | Used for                                      |
-| ------------------------------ | ---------- | --------------------------------------------- |
-| `oxc-parser`                   | MIT        | Parsing JavaScript in the proxy               |
-| `meriyah`                      | ISC        | Fallback parser, and code created in the page |
-| `parse5-html-rewriting-stream` | MIT        | Changing HTML while it streams                |
-| `ws`                           | MIT        | Receiving trace data from the page            |
-| `@jridgewell/trace-mapping`    | MIT        | Reading the application's source maps         |
-| `playwright-core`              | Apache-2.0 | Starting browsers                             |
+| Package                     | License    | Used for                                      |
+| --------------------------- | ---------- | --------------------------------------------- |
+| `oxc-parser`                | MIT        | Parsing JavaScript in the proxy               |
+| `meriyah`                   | ISC        | Fallback parser, and code created in the page |
+| `parse5`                    | MIT        | Reading HTML while it streams                 |
+| `ws`                        | MIT        | Receiving trace data from the page            |
+| `@jridgewell/trace-mapping` | MIT        | Reading the application's source maps         |
+| `playwright-core`           | Apache-2.0 | Starting browsers                             |
 
 Development only: TypeScript, Vitest, tsdown, cspell and changesets, as in Web Fragments, Oxfmt and Oxlint, `fast-check` for property tests, and React and Web Fragments as applications to test with.
 

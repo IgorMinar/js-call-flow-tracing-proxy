@@ -4,7 +4,16 @@
  * The parser works on bytes, disguised as Latin-1 text: every byte is one character, so whatever isn't changed comes out
  * exactly as it came in, also when it's malformed or in an unknown encoding.
  */
-import { RewritingStream } from 'parse5-html-rewriting-stream';
+import {
+	defaultTreeAdapter,
+	html,
+	Parser,
+	Tokenizer,
+	TokenizerMode,
+	type DefaultTreeAdapterMap,
+	type Token,
+	type TokenHandler,
+} from 'parse5';
 import { describeOriginal, scriptKindOf } from '../runtime/page/markup.ts';
 import { MARKER_ATTRIBUTE } from '../runtime/protocol.ts';
 import type { ScriptKind } from '../trace/types.ts';
@@ -29,13 +38,6 @@ import {
 import type { DocumentRecord, ScriptHint, ScriptHints } from './documents.ts';
 import { preloadsScript } from './headers.ts';
 import { prependToScript } from './page-scripts.ts';
-
-type StartTag = Parameters<RewritingStream['emitStartTag']>[0];
-type EndTag = Parameters<RewritingStream['emitEndTag']>[0];
-type Text = Parameters<RewritingStream['emitText']>[0];
-type Comment = Parameters<RewritingStream['emitComment']>[0];
-type Doctype = Parameters<RewritingStream['emitDoctype']>[0];
-type Token = StartTag | EndTag | Text | Comment | Doctype;
 
 export interface InlineScript {
 	source: string;
@@ -130,29 +132,138 @@ async function* renderSegments(segments: Segment[]): AsyncGenerator<Buffer> {
 	if (ready) yield Buffer.from(ready, 'latin1');
 }
 
-/** Gives access to the tokens as they are parsed, without the stream machinery around them. */
-class TokenStream extends RewritingStream {
-	get inForeignContent(): boolean {
-		return this.parserFeedbackSimulator.inForeignContent;
+interface TokenListener {
+	onStartTag: (tag: Token.TagToken) => void;
+	onEndTag?: (tag: Token.TagToken) => void;
+	onText?: (text: Token.CharacterToken) => void;
+	onComment?: (comment: Token.CommentToken | Token.DoctypeToken) => void;
+}
+
+/**
+ * Tells what each tag means, and calls a listener for each token. What a tag means depends on the elements around it, for
+ * example inside of `<svg>`, so it takes the whole parser to know it.
+ */
+class HtmlParser implements TokenHandler {
+	readonly #listener: TokenListener;
+	readonly #parser: Parser<DefaultTreeAdapterMap>;
+	/** Text that the listener didn't get yet. The tokenizer splits it at white space, and only knows roughly where. */
+	#text: Token.CharacterToken | undefined;
+	#isFlushing = false;
+	/** The namespace of the element that the last start tag created. */
+	namespace: html.NS | undefined;
+
+	constructor(listener: TokenListener) {
+		this.#listener = listener;
+		const treeAdapter: typeof defaultTreeAdapter = {
+			...defaultTreeAdapter,
+			createElement: (tagName, namespace, attributes) => {
+				this.namespace = namespace;
+				return defaultTreeAdapter.createElement(tagName, namespace, attributes);
+			},
+			// Only the elements are needed.
+			insertText: () => {},
+			insertTextBefore: () => {},
+			getNodeSourceCodeLocation: () => null,
+			setNodeSourceCodeLocation: () => {},
+		};
+		this.#parser = new Parser({ treeAdapter, sourceCodeLocationInfo: true });
+		this.#parser.tokenizer = new Tokenizer(this.#parser.options, this);
 	}
 
-	parse(chunk: string): void {
-		this._transformChunk(chunk);
+	/** Whether the last start tag began a script. Not every `<script>` tag does. */
+	get isInScript(): boolean {
+		return this.#parser.tokenizer.state === TokenizerMode.SCRIPT_DATA;
+	}
+
+	get isInTemplate(): boolean {
+		return this.#parser.openElements.tmplCount > 0; // cspell:ignore tmpl
+	}
+
+	write(chunk: string): void {
+		const { tokenizer } = this.#parser;
+		tokenizer.write(chunk, false);
 		// The tokenizer holds text back until the next tag, or until it has 64 KB. That would delay what users see.
-		const { preprocessor } = this.tokenizer;
+		const { preprocessor } = tokenizer;
 		const { bufferWaterline } = preprocessor;
 		preprocessor.bufferWaterline = -1;
-		this.tokenizer.flushCurrentCharacterToken();
+		this.#isFlushing = true;
+		tokenizer.flushCurrentCharacterToken();
+		this.#isFlushing = false;
 		preprocessor.bufferWaterline = bufferWaterline;
 	}
 
-	finish(): void {
-		this._final(() => {});
+	end(): void {
+		this.#parser.tokenizer.write('', true);
+		this.#passText();
 	}
+
+	#addText(text: Token.CharacterToken): void {
+		this.#text ??= { ...text, chars: '', location: { ...text.location! } };
+		this.#text.chars += text.chars;
+		this.#text.location!.endOffset = text.location!.endOffset;
+		if (this.#isFlushing) this.#passText();
+	}
+
+	#passText(): void {
+		if (this.#text) this.#listener.onText?.(this.#text);
+		this.#text = undefined;
+	}
+
+	/** In browsers, a `<select>` can have any content now. parse5 leaves most of it out, unless the element is unknown. */
+	#allowAnyContent(tag: Token.TagToken): void {
+		if (tag.tagName !== 'select') return;
+		tag.tagID = html.TAG_ID.UNKNOWN;
+		this.#parser.framesetOk = false;
+	}
+
+	onStartTag(tag: Token.TagToken): void {
+		this.#passText();
+		this.#allowAnyContent(tag);
+		this.namespace = undefined;
+		this.#parser.onStartTag(tag);
+		this.#listener.onStartTag(tag);
+	}
+
+	onEndTag(tag: Token.TagToken): void {
+		this.#passText();
+		this.#allowAnyContent(tag);
+		this.#parser.onEndTag(tag);
+		this.#listener.onEndTag?.(tag);
+	}
+
+	onCharacter(text: Token.CharacterToken): void {
+		// After a flush, the tokenizer continues with an empty text. The parser would add a `<body>` for it.
+		if (text.chars !== '') this.#parser.onCharacter(text);
+		this.#addText(text);
+	}
+
+	onWhitespaceCharacter(text: Token.CharacterToken): void {
+		this.#parser.onWhitespaceCharacter(text);
+		this.#addText(text);
+	}
+
+	onNullCharacter(text: Token.CharacterToken): void {
+		this.#parser.onNullCharacter(text);
+		this.#addText(text);
+	}
+
+	onComment(comment: Token.CommentToken): void {
+		this.#passText();
+		this.#parser.onComment(comment);
+		this.#listener.onComment?.(comment);
+	}
+
+	onDoctype(doctype: Token.DoctypeToken): void {
+		this.#passText();
+		this.#parser.onDoctype(doctype);
+		this.#listener.onComment?.(doctype);
+	}
+
+	onEof(): void {}
 }
 
 interface PendingScript {
-	tag: StartTag;
+	tag: Token.TagToken;
 	rawTag: string;
 	attributes: Attributes;
 	kind: 'script' | 'module' | 'importmap';
@@ -173,7 +284,12 @@ const END_TAGS_THAT_IMPLY_HEAD = new Set(['head', 'body', 'html', 'br']);
 
 class HtmlRewriter {
 	readonly #context: HtmlContext;
-	readonly #stream = new TokenStream();
+	readonly #parser = new HtmlParser({
+		onStartTag: (tag) => this.#handleStartTag(tag, this.#take(tag)),
+		onEndTag: (tag) => this.#handleEndTag(tag, this.#take(tag)),
+		onText: (text) => this.#handleText(text, this.#take(text)),
+		onComment: (comment) => this.#handleComment(this.#take(comment)),
+	});
 	#segments: Segment[] = [];
 	/** The end of the input, from the first character that isn't in the output yet. */
 	#rest = '';
@@ -187,8 +303,6 @@ class HtmlRewriter {
 	#hasBaseElement = false;
 	#needsRuntime: boolean;
 	#script: PendingScript | undefined;
-	/** Number of `<template>` elements around the current position. */
-	#templates = 0;
 
 	constructor(context: HtmlContext, policies: string[] = context.document.policies) {
 		this.#context = context;
@@ -196,24 +310,19 @@ class HtmlRewriter {
 		this.#encoding = context.encoding;
 		this.#baseUrl = context.url;
 		this.#needsRuntime = context.type === 'document';
-		this.#stream.on('startTag', (tag) => this.#handleStartTag(tag, this.#take(tag)));
-		this.#stream.on('endTag', (tag) => this.#handleEndTag(tag, this.#take(tag)));
-		this.#stream.on('text', (text) => this.#handleText(text, this.#take(text)));
-		this.#stream.on('comment', (comment) => this.#handleComment(this.#take(comment)));
-		this.#stream.on('doctype', (doctype) => this.#handleComment(this.#take(doctype)));
 	}
 
 	write(chunk: Buffer): Segment[] {
 		if (chunk.length > 0) {
 			const text = chunk.toString('latin1');
 			this.#rest += text;
-			this.#stream.parse(text);
+			this.#parser.write(text);
 		}
 		return this.#takeSegments();
 	}
 
 	end(): Segment[] {
-		this.#stream.finish();
+		this.#parser.end();
 		// Browsers don't run a script without an end tag.
 		if (this.#script) this.#emit(this.#script.rawTag + this.#script.body);
 		this.#addRuntime();
@@ -235,9 +344,9 @@ class HtmlRewriter {
 	 * Returns the text of the next token. The parser has no tokens for some text that browsers ignore, such as `</>`. It
 	 * stays where it is.
 	 */
-	#take({ sourceCodeLocation }: Token): string {
-		const start = sourceCodeLocation!.startOffset - this.#position;
-		const end = sourceCodeLocation!.endOffset - this.#position;
+	#take({ location }: Token.Token): string {
+		const start = location!.startOffset - this.#position;
+		const end = location!.endOffset - this.#position;
 		this.#emit(this.#rest.slice(0, start));
 		const raw = this.#rest.slice(start, end);
 		this.#rest = this.#rest.slice(end);
@@ -255,9 +364,9 @@ class HtmlRewriter {
 		this.#emit(`<script nonce="${this.#context.document.nonce}">${this.#context.runtime}</script>`);
 	}
 
-	#handleText({ text }: Text, raw: string): void {
+	#handleText({ chars }: Token.CharacterToken, raw: string): void {
 		if (this.#script) return this.#addToScript(this.#script, raw);
-		if (!this.#needsRuntime || !/[^\t\n\f\r ]/.test(text)) return this.#emit(raw);
+		if (!this.#needsRuntime || !/[^\t\n\f\r ]/.test(chars)) return this.#emit(raw);
 		// Browsers ignore white space before the first content, but not after a script.
 		const [space] = /^(?:[\t\n\f\r ]|<\/>)*/.exec(raw)!;
 		this.#emit(space);
@@ -281,15 +390,14 @@ class HtmlRewriter {
 		this.#emit(script.rawTag + script.body);
 	}
 
-	#handleStartTag(tag: StartTag, raw: string): void {
+	#handleStartTag(tag: Token.TagToken, raw: string): void {
 		const { tagName } = tag;
 		if (tagName !== 'html' && tagName !== 'head') this.#addRuntime();
-		if (tagName === 'template' && !this.#stream.inForeignContent) this.#templates++;
 		this.#rewriteStartTag(tag, raw);
 		if (tagName === 'head') this.#addRuntime();
 	}
 
-	#rewriteStartTag(tag: StartTag, raw: string): void {
+	#rewriteStartTag(tag: Token.TagToken, raw: string): void {
 		const handlers = tag.attrs.filter(({ name, value }) => EVENT_HANDLERS.has(name) && value.trim() !== '');
 		if (handlers.length === 0 && !CHANGED_TAGS.has(tag.tagName)) return this.#emit(raw);
 		const attributes: Attributes = Object.fromEntries(
@@ -328,13 +436,12 @@ class HtmlRewriter {
 		}
 	}
 
-	#handleEndTag(tag: EndTag, raw: string): void {
+	#handleEndTag(tag: Token.TagToken, raw: string): void {
 		const script = this.#script;
 		if (script && tag.tagName === 'script') {
 			this.#script = undefined;
 			this.#emit(script.kind === 'importmap' ? this.#rewriteImportMap(script) : this.#instrumentInlineScript(script));
 		}
-		if (tag.tagName === 'template' && this.#templates > 0) this.#templates--;
 		if (END_TAGS_THAT_IMPLY_HEAD.has(tag.tagName)) this.#addRuntime();
 		this.#emit(raw);
 	}
@@ -389,17 +496,14 @@ class HtmlRewriter {
 	}
 
 	/** Returns true when it takes over the script element, until its end tag. */
-	#applyScript(tag: StartTag, rawTag: string, attributes: Attributes, edits: AttributeEdits): boolean {
+	#applyScript(tag: Token.TagToken, rawTag: string, attributes: Attributes, edits: AttributeEdits): boolean {
 		const kind = scriptElementKind(attributes);
 		if (!kind) return false;
 		const isInert = attributes.type === 'inert';
-		if (this.#stream.inForeignContent) {
-			// cspell:ignore xlink
-			if (attributes.href === undefined && attributes['xlink:href'] === undefined && !tag.selfClosing) {
-				this.#context.warn(`An inline script inside <svg> in ${this.#context.url} wasn't instrumented.`);
-			}
-			return false;
+		if (this.#parser.namespace === html.NS.SVG && attributes.href === undefined && !tag.selfClosing) {
+			this.#context.warn(`An inline script inside <svg> in ${this.#context.url} wasn't instrumented.`);
 		}
+		if (!this.#parser.isInScript) return false;
 		if (attributes.src === undefined || kind === 'importmap') {
 			this.#script = { tag, rawTag, attributes, kind, isInert, body: '' };
 			return true;
@@ -438,9 +542,9 @@ class HtmlRewriter {
 		const reported = this.#context.reportOnlyPolicies.map((policy) => this.#judge(policy, script, text));
 		const needsNonce = [...verdicts, ...reported].includes('hash');
 
-		const { endLine: line, endCol: column } = script.tag.sourceCodeLocation ?? { endLine: 1, endCol: 1 };
+		const { endLine: line, endCol: column } = script.tag.location ?? { endLine: 1, endCol: 1 };
 		const { kind } = script;
-		const isInTemplate = this.#templates > 0;
+		const isInTemplate = this.#parser.isInTemplate;
 		return this.#context
 			.instrument({ source: text, kind, url: this.#context.url, inline: { line, column } })
 			.then((code) => {
@@ -494,8 +598,8 @@ class HtmlRewriter {
 		return editTag(tag, rawTag, needsNonce ? { ...edits, nonce: this.#context.document.nonce } : edits);
 	}
 
-	async #instrumentHandler(tag: StartTag, name: string, source: string): Promise<AttributeEdits> {
-		const { startLine: line, startCol: column } = attributeLocation(tag, name) ?? { startLine: 1, startCol: 1 };
+	async #instrumentHandler(tag: Token.TagToken, name: string, source: string): Promise<AttributeEdits> {
+		const { startLine: line, startCol: column } = tag.location?.attrs?.[name] ?? { startLine: 1, startCol: 1 };
 		const { url, type } = this.#context;
 		const code = await this.#context.instrument({ source, kind: 'handler', url, inline: { line, column } });
 		if (code === undefined) return {};
@@ -524,15 +628,14 @@ class HtmlRewriter {
 	}
 
 	/** Returns the value of an attribute as text. The parser only sees bytes, so it's right about ASCII alone. */
-	#attributeText(tag: StartTag, raw: string, { name, value }: StartTag['attrs'][number]): string {
+	#attributeText(tag: Token.TagToken, raw: string, { name, value }: Token.Attribute): string {
 		const source = attributeSource(tag, raw, name);
 		if (/^[\0-\x7f]*$/.test(source)) return value;
 
 		// Decode the bytes, and then parse the attribute again.
 		let text = value;
-		const parser = new TokenStream();
-		parser.on('startTag', ({ attrs }) => (text = attrs[0]?.value ?? text));
-		parser.parse(`<a ${this.#decode(source).text}>`);
+		const parser = new HtmlParser({ onStartTag: ({ attrs }) => (text = attrs[0]?.value ?? text) });
+		parser.write(`<a ${this.#decode(source).text}>`);
 		return text;
 	}
 
@@ -540,7 +643,7 @@ class HtmlRewriter {
 	 * Whether an attribute can get a new value. That doesn't depend on the document's encoding, so the text has to be what a
 	 * browser reads.
 	 */
-	#canChange(tag: StartTag, raw: string, name: string): boolean {
+	#canChange(tag: Token.TagToken, raw: string, name: string): boolean {
 		const source = attributeSource(tag, raw, name);
 		if (/^[\0-\x7f]*$/.test(source)) return true;
 		if (this.#encoding && canBeEscaped(this.#decode(source))) return true;
@@ -564,29 +667,20 @@ function scriptElementKind(attributes: Attributes): PendingScript['kind'] | unde
 	return /^importmap$/i.test(type ?? '') ? 'importmap' : scriptKindOf(type, attributes.language);
 }
 
-type Location = NonNullable<StartTag['sourceCodeLocation']>;
-
-function attributeLocation(tag: StartTag, name: string): Location | undefined {
-	// The parser's types leave out that the location of a tag has the locations of its attributes.
-	const location: (Location & { attrs?: Partial<Record<string, Location>> }) | null | undefined =
-		tag.sourceCodeLocation;
-	return location?.attrs?.[name];
-}
-
 /** Where an attribute is in the raw tag. */
-function attributeRange(tag: StartTag, name: string): { start: number; end: number } | undefined {
-	const tagStart = tag.sourceCodeLocation?.startOffset ?? 0;
-	const location = attributeLocation(tag, name);
+function attributeRange(tag: Token.TagToken, name: string): { start: number; end: number } | undefined {
+	const tagStart = tag.location?.startOffset ?? 0;
+	const location = tag.location?.attrs?.[name];
 	return location && { start: location.startOffset - tagStart, end: location.endOffset - tagStart };
 }
 
-function attributeSource(tag: StartTag, raw: string, name: string): string {
+function attributeSource(tag: Token.TagToken, raw: string, name: string): string {
 	const { start, end } = attributeRange(tag, name) ?? { start: 0, end: 0 };
 	return raw.slice(start, end);
 }
 
 /** Changes attributes in the text of a tag, and leaves the rest of the text alone. */
-function editTag(tag: StartTag, raw: string, edits: AttributeEdits): string {
+function editTag(tag: Token.TagToken, raw: string, edits: AttributeEdits): string {
 	let edited = raw;
 	const existing = Object.entries(edits)
 		.map(([name, value]) => ({ name, value, range: attributeRange(tag, name) }))

@@ -120,6 +120,7 @@ test.each([
 	'a<p',
 	'</>',
 	'<b></>x</>',
+	'<script>\r\nx',
 	'<p>x<a href="y',
 	'</p',
 	'<!x',
@@ -166,6 +167,10 @@ test('the result does not depend on how the input is split', async () => {
 		<iframe srcdoc="&lt;script&gt;c('é')&lt;/script&gt;"></iframe><script type=module>d()</script>end`;
 	const { html } = await rewrite(page);
 	for (const chunkSize of [1, 2, 3, 7, 50]) expect((await rewrite(page, { chunkSize })).html).toBe(html);
+
+	// Text would have to be in a body, so that browsers would ignore the frames, and run the script.
+	const frames = '<!doctype html>\n<frameset><script>a()</script></frameset>';
+	for (const chunkSize of [1, 16, Infinity]) expect((await rewrite(frames, { chunkSize })).scripts).toEqual([]);
 });
 
 test('text is passed on without waiting for the next tag', async () => {
@@ -288,6 +293,23 @@ describe('inline scripts', () => {
 		const { html, warnings } = await rewrite(page, { type: 'fragment' });
 		expect(html).toBe(page);
 		expect(warnings).toEqual([expect.stringContaining('inside <svg>')]);
+	});
+
+	test.each([
+		// Chromium, Firefox and WebKit agree. cspell:ignore mtext
+		['HTML', '<div><svg></div><script>a()</script>'],
+		['HTML', '<svg><p><script>a()</script>'],
+		['HTML', '<select></select><frameset><script>a()</script>'],
+		['HTML', '<svg><desc><div></desc><script>a()</script></svg>'],
+		['SVG', '<svg><desc><svg></desc><script>a()</script>'],
+		['SVG', '<table><svg><tr><td><script>a()</script>'],
+		['SVG', '<select><option><svg><script>a()</script></svg></select>'],
+		['MathML', '<math><mtext><svg></mtext><script>a()</script>'],
+	])('belong to %s in %s', async (language, page) => {
+		const { scripts, warnings } = await rewrite(page);
+		expect(scripts.map(({ source }) => source)).toEqual(language === 'HTML' ? ['a()'] : []);
+		// MathML has no scripts.
+		expect(warnings).toEqual(language === 'SVG' ? [expect.stringContaining('inside <svg>')] : []);
 	});
 });
 

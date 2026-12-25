@@ -194,7 +194,7 @@ importers:
       oxc-parser:
         specifier: ^0.164.0
         version: 0.164.0
-      parse5-html-rewriting-stream:
+      parse5:
         specifier: ^8.1.1
         version: 8.1.1
       playwright-core:
@@ -1725,12 +1725,6 @@ packages:
   package-manager-detector@1.10.0:
     resolution: {integrity: sha512-FlC7wr4YYRfVyk1E3u3qwi7Vh6qVvPowYkHQSDEoSKCN0o0F7w0TzNfJSBb/1rwEQbU3c96Exx/2vMYiCIx+wQ==}
 
-  parse5-html-rewriting-stream@8.1.1:
-    resolution: {integrity: sha512-Vkd95znJKyvcUB8I9/XlUVgLsC18RQyZERtIaaLu8Dy1/FJejDBOgRBqHN3/H/loUFwkEG6gam0eqnpNsLjcfQ==}
-
-  parse5-sax-parser@8.0.1:
-    resolution: {integrity: sha512-6eHc4FeWwv8uBX1yMZ8Vl5zcT61k8EpK/rgRwNl/BLY4pOkUqXI1RIwGSIvxyBXzl5TGj4TvIQBJGwTU4P+ddg==}
-
   parse5@8.1.1:
     resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
 
@@ -3160,16 +3154,6 @@ snapshots:
       oxlint-tsgolint: 7.1.2000
 
   package-manager-detector@1.10.0: {}
-
-  parse5-html-rewriting-stream@8.1.1:
-    dependencies:
-      entities: 9.0.0
-      parse5: 8.1.1
-      parse5-sax-parser: 8.0.1
-
-  parse5-sax-parser@8.0.1:
-    dependencies:
-      parse5: 8.1.1
 
   parse5@8.1.1:
     dependencies:

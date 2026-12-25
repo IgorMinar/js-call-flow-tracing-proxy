@@ -212,16 +212,16 @@ describe('matchFunctions with minified builds', () => {
 		const [a, b] = await Promise.all([
 			build(`
 				import { parse } from 'meriyah';
-				import { RewritingStream } from 'parse5-html-rewriting-stream';
+				import { Parser } from 'parse5';
 				import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
-				globalThis.used = [parse('1'), RewritingStream, TraceMap, originalPositionFor];
+				globalThis.used = [parse('1'), Parser, TraceMap, originalPositionFor];
 			`),
 			build(`
 				import { eachMapping, originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
-				import { RewritingStream } from 'parse5-html-rewriting-stream';
+				import { Parser } from 'parse5';
 				import { parse } from 'meriyah';
 				const log = (map) => eachMapping(map, (mapping) => console.log(mapping));
-				globalThis.used = [RewritingStream, log, parse('2'), TraceMap, originalPositionFor];
+				globalThis.used = [Parser, log, parse('2'), TraceMap, originalPositionFor];
 			`),
 		]);
 		expect(a.script.hash).not.toBe(b.script.hash);
