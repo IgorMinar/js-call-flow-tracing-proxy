@@ -1,0 +1,200 @@
+/** Checks that an application can't tell that it's being recorded. */
+
+import { createHash } from 'node:crypto';
+import type { Page } from 'playwright-core';
+import { rolldown } from 'rolldown';
+import { afterEach, describe, expect, it } from 'vitest';
+import { startBrowser, type BrowserName } from '../../src/record/browsers.ts';
+import { record, type RecordOptions } from '../../src/record/record.ts';
+import { buildExecutionTrees, type ExecutionNode } from '../../src/trace/execution.ts';
+import { readRecording } from '../../src/trace/recording.ts';
+import type { Recording } from '../../src/trace/types.ts';
+import { serveFiles, type AppServer } from './app-server.ts';
+import { useTemporaryFolder } from './temporary-folder.ts';
+
+const BROWSERS: BrowserName[] = ['chromium', 'firefox', 'webkit'];
+
+const sha256 = (text: string): string => `sha256-${createHash('sha256').update(text).digest('base64')}`;
+
+/** The page puts its results here, as JSON. */
+async function readResult(page: Page): Promise<unknown> {
+	const html = page.locator('html[data-result]');
+	await html.waitFor({ state: 'attached' });
+	return JSON.parse((await html.getAttribute('data-result')) ?? '');
+}
+
+async function minify(source: string): Promise<string> {
+	const plugin = { name: 'source', resolveId: (id: string) => id, load: () => source };
+	const bundle = await rolldown({ input: 'app.js', plugins: [plugin] });
+	const { output } = await bundle.generate({ format: 'iife', minify: true });
+	await bundle.close();
+	return output[0].code;
+}
+
+/** Wraps code that ends with `return result`. */
+const page = (code: string, body = ''): string =>
+	`<!doctype html><title>x</title><body>${body}<script>(async () => {${code}})()
+		.then((result) => { document.documentElement.dataset.result = JSON.stringify(result); })</script>`;
+
+describe.each(BROWSERS)('An application in %s', (browser) => {
+	const inFolder = useTemporaryFolder();
+	const apps: AppServer[] = [];
+	afterEach(async () => {
+		for (const app of apps.splice(0)) await app.close();
+	});
+
+	/** Runs an application without the tool, and with it. */
+	async function runBoth(
+		files: Record<string, string>,
+		options: Partial<RecordOptions> = {},
+	): Promise<{ original: unknown; recorded: unknown; recording: Recording }> {
+		const app = await serveFiles(files);
+		apps.push(app);
+		const { context, close } = await startBrowser({ name: browser });
+		let original: unknown;
+		try {
+			const page = await context.newPage();
+			await page.goto(app.url);
+			original = await readResult(page);
+		} finally {
+			await close();
+		}
+		let recorded: unknown;
+		const scenario = async (page: Page): Promise<void> => {
+			recorded = await readResult(page);
+		};
+		const out = inFolder(`recording-${apps.length}`);
+		const [folder] = await record({ url: app.url, browser, scenario, out, ...options });
+		return { original, recorded, recording: readRecording(folder!) };
+	}
+
+	it('sees its own markup and scripts', async () => {
+		const { original, recorded, recording } = await runBoth({
+			'/': page(
+				`await new Promise((resolve) => addEventListener('load', resolve));
+				const { scripts } = document;
+				const other = await (await fetch('/other.html')).text();
+				const text = await (await fetch('/late.js', { integrity: '${sha256('late()')}' })).text();
+				return [other, text, scripts[0].outerHTML, scripts[1].outerHTML, scripts[2].textContent.length,
+					scripts.length, document.querySelector('p').outerHTML, scripts[1].integrity, document.body.childNodes.length];`,
+				`<p onclick="called(1)">text</p><script type="module">let own = () => {};</script>
+				<script src="/early.js" integrity="${sha256('function called() {}')}"></script>`,
+			),
+			'/early.js': 'function called() {}',
+			'/late.js': 'late()',
+			'/other.html': '<p onclick="a()"></p><script>b()</script>',
+		});
+		expect(recorded).toEqual(original);
+		expect(recording.info.warnings.filter((warning) => !warning.includes('proxy'))).toEqual([]);
+	});
+
+	it('computes the same if it is minified and its return values are recorded', async () => {
+		const code = await minify(`
+			const log = [];
+			function create(name) { const node = { name }; node.children = []; log.push(name); return node; }
+			function connect(parent, child) { parent.children.push(child); child.parent = parent; return child; }
+			const pick = (list) => { log.push('pick'); list.sort(); return list[0]; };
+			function* visit(node) { log.push('visit'); yield node.name; for (const child of node.children) yield* visit(child); return log.length; }
+			async function load(name) { log.push('load'); await null; log.push('loaded'); return create(name); }
+			async function* names() { log.push('names'); yield 'x'; log.push('end'); return log.push('really'); }
+			class Store { #size = 0; get size() { log.push('size'); return this.#size; } add(value) { this.#size += value; log.push('add'); return this; } }
+			async function main() {
+				const root = create('root');
+				connect(root, create('child'));
+				connect(root, await load('late'));
+				const generated = [];
+				const iterator = names();
+				for (let step; !(step = await iterator.next()).done || generated.push(step.value) < 0;) generated.push(step.value);
+				return [pick(['c', 'a', 'b']), ...visit(root), root.children[1].parent === root, new Store().add(2).add(3).size, generated, log];
+			}
+			main().then((result) => { document.documentElement.dataset.result = JSON.stringify(result); });
+		`);
+		// Minifiers move statements into the return value. That's what this is about.
+		expect(code.match(/return [^;}]*\),/g)!.length).toBeGreaterThan(3);
+		const files = { '/': '<!doctype html><title>x</title><script src="/app.js"></script>', '/app.js': code };
+		const { original, recorded, recording } = await runBoth(files, { values: true });
+		expect(recorded).toEqual(original);
+		expect(original).toEqual(expect.arrayContaining(['a', 'root', 'child', 'late', true, 5]));
+		expect(recording.info.options.values).toBe(true);
+	});
+
+	it('can fail, and the recording says so', async () => {
+		const { recording } = await runBoth({
+			'/': page(`setTimeout(() => { throw new Error('nobody catches this'); });
+				Promise.reject(new Error('or this'));
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				return 1;`),
+		});
+		const { errors = [] } = recording.info;
+		expect(errors.toSorted((x, y) => (x.message < y.message ? 1 : -1))).toEqual([
+			{ message: 'Unhandled rejection: or this' },
+			{ message: expect.stringContaining('nobody catches this'), url: apps[0]!.url, line: 1 },
+		]);
+	});
+
+	it('can check the scripts that it adds', async () => {
+		const { original, recorded, recording } = await runBoth({
+			'/': page(
+				`const results = [];
+				globalThis.report = (text) => results.push(text);
+				const add = (src, integrity) => new Promise((resolve) => {
+					const script = document.createElement('script');
+					script.integrity = integrity;
+					script.src = src;
+					script.onload = () => resolve(results.push('loaded ' + src));
+					script.onerror = () => resolve(results.push('blocked ' + src));
+					document.body.append(script);
+					results.push(script.integrity);
+				});
+				await add('/right.js', '${sha256('report("right")')}');
+				await add('/wrong.js', '${sha256('something else')}');
+				return results;`,
+			),
+			'/right.js': 'report("right")',
+			'/wrong.js': 'report("wrong")',
+		});
+		expect(original).toContain('blocked /wrong.js');
+		expect(recorded).toEqual(original);
+		expect(recording.info.warnings.join('\n')).toContain("wrong.js failed: the script doesn't match");
+	});
+
+	it('can reload under a service worker that takes over its pages', async () => {
+		const { recorded, recording } = await runBoth({
+			'/': page(
+				`function start() {}
+				start();
+				const { serviceWorker } = navigator;
+				if (serviceWorker.controller) return await (await fetch('/data.txt')).text();
+				const isControlled = new Promise((resolve) => { serviceWorker.oncontrollerchange = resolve; });
+				await serviceWorker.register('/worker.js');
+				await isControlled;
+				location.reload();
+				await new Promise(() => {});`,
+			),
+			'/worker.js': `
+				addEventListener('install', () => skipWaiting());
+				addEventListener('activate', (event) => event.waitUntil(clients.claim()));
+				addEventListener('fetch', (event) => event.respondWith(fetch(event.request)));`,
+			'/data.txt': 'data',
+		});
+		expect(recorded).toBe('data');
+		expect(recording.info.incomplete).toBe(false);
+		expect(recording.info.agents.map(({ kind }) => kind).toSorted()).toEqual(['serviceworker', 'window', 'window']);
+		expect(callNames(recording).filter((name) => name === 'start')).toHaveLength(2);
+	});
+});
+
+/** The names of all functions that were called, once per call. */
+function callNames({ scripts, ...recording }: Recording): string[] {
+	const names = new Map<number, string>();
+	for (const { baseId, functions } of scripts) {
+		for (const { index, name } of functions) names.set(baseId + index, name);
+	}
+	const calls: string[] = [];
+	const visit = (node: ExecutionNode): void => {
+		if (node.type === 'call') calls.push(names.get(node.fn) ?? '');
+		if ('children' in node) node.children.forEach(visit);
+	};
+	buildExecutionTrees({ scripts, ...recording }).forEach(visit);
+	return calls;
+}

@@ -1,0 +1,272 @@
+import type { ScriptKind } from '../../trace/types.ts';
+import type { Agent, Realm } from './agent.ts';
+import type { Dom } from './dom.ts';
+import { warnAboutJavaScriptUrl, type FrameElements } from './frame-elements.ts';
+import type { HandlerAttributes } from './handler-attributes.ts';
+import { instrumentMarkup, mayHaveHandlers } from './markup.ts';
+import { getterOf, replaceGetter, replaceMethod, replaceSetter } from './patching.ts';
+import type { ScriptElements } from './script-elements.ts';
+import { prepareDocument, prepareEmptyFrames } from './windows.ts';
+import {
+	append,
+	apply,
+	includes,
+	methodOf,
+	startsWith,
+	toDomString,
+	toLowerCase,
+	type Callable,
+} from './intrinsics.ts';
+
+const NESTED_FRAME = /<iframe\b[^>]*\ssrcdoc\s*=/i;
+
+/** Wraps everything that puts elements into a document, or that turns text into elements. */
+export function installMarkupChanges(
+	agent: Agent,
+	realm: Realm,
+	parts: { dom: Dom; scripts: ScriptElements; handlers: HandlerAttributes; frames: FrameElements },
+): void {
+	const { originals, log } = agent;
+	const { global, trust } = realm;
+	const { dom, handlers } = parts;
+	const { Node, Element, Document, DocumentFragment, ShadowRoot, CharacterData, Range } = global;
+	const { HTMLIFrameElement, HTMLScriptElement } = global;
+	const parentOf = getterOf(Node.prototype, 'parentNode')!;
+
+	installInsertions();
+	installAttributes();
+	installFrameAttributes();
+	installHtml();
+	installWrite();
+	warnAboutLinks();
+
+	function installInsertions(): void {
+		const replaceInsertion = (owner: object, name: string, targetOf?: (self: unknown) => unknown): void =>
+			replaceMethod(originals, owner, name, (native) => ({
+				insert(this: unknown, ...args: unknown[]) {
+					return insert(native, this, args, targetOf ? targetOf(this) : this);
+				},
+			}));
+		for (const name of ['appendChild', 'insertBefore', 'replaceChild']) replaceInsertion(Node.prototype, name);
+		for (const { prototype } of [Element, Document, DocumentFragment]) {
+			for (const name of ['append', 'prepend', 'replaceChildren', 'moveBefore']) replaceInsertion(prototype, name);
+		}
+		for (const { prototype } of [Element, CharacterData]) {
+			for (const name of ['before', 'after', 'replaceWith']) replaceInsertion(prototype, name);
+		}
+		replaceInsertion(Element.prototype, 'insertAdjacentElement');
+		const startContainerOf = getterOf(Range.prototype, 'startContainer')!;
+		for (const name of ['insertNode', 'surroundContents']) replaceInsertion(Range.prototype, name, startContainerOf);
+	}
+
+	/** @param target A node of the document that the nodes are going to be in. */
+	function insert(native: Callable, self: unknown, args: unknown[], target: unknown): unknown {
+		if (!isInDocument(target)) return apply(native, self, args);
+		const nodes = args.length > 0 ? keepNodes(args) : args;
+		if (handlers.areUsed()) {
+			for (let i = 0; i < nodes.length; i++) {
+				if (dom.nodeType(nodes[i]) === 1) handlers.adopt(nodes[i] as Element);
+				if (dom.hasChildNodes(nodes[i])) handlers.adoptAll(nodes[i]);
+			}
+		}
+		const found = parts.scripts.find(nodes);
+		const isEmpty = found.scripts.length === 0 && found.iframes.length === 0;
+		if (isEmpty || !prepareDocument(agent, realm, target)) return apply(native, self, args);
+		const undo = parts.scripts.prepare(found.scripts);
+		try {
+			return apply(native, self, args);
+		} finally {
+			undo();
+			prepareEmptyFrames(agent, realm, found.iframes);
+		}
+	}
+
+	function isInDocument(node: unknown): boolean {
+		try {
+			return dom.isConnected(node);
+		} catch {
+			return false;
+		}
+	}
+
+	/** The arguments that are nodes. The others become text, or the browser refuses them. */
+	function keepNodes(args: unknown[]): unknown[] {
+		const nodes: unknown[] = [];
+		for (let i = 0; i < args.length; i++) {
+			try {
+				if (dom.nodeType(args[i]) > 0) append(nodes, args[i]);
+			} catch {
+				// It isn't a node.
+			}
+		}
+		return nodes;
+	}
+
+	/** Runs a function that gives a script a URL. If it's in a document, that starts the script. */
+	function setScriptUrl(script: Element, value: unknown, set: (url: unknown) => unknown): unknown {
+		if (!isInDocument(script) || !prepareDocument(agent, realm, script)) return set(value);
+		const original = toDomString(value);
+		const { url, undo } = parts.scripts.prepareUrl(script, original);
+		try {
+			return set(url === original ? value : trust.scriptUrl(url));
+		} finally {
+			undo();
+			if (url !== original) dom.setAttribute(script, 'src', trust.scriptUrl(original));
+		}
+	}
+
+	function installAttributes(): void {
+		const setAttribute = (native: Callable, self: unknown, args: unknown[], nameIndex: number): unknown => {
+			const set = (value: unknown): unknown => {
+				args[nameIndex + 1] = value;
+				return apply(native, self, args);
+			};
+			const value = args[nameIndex + 1];
+			const name = typeof args[nameIndex] === 'string' ? toLowerCase(args[nameIndex]) : '';
+			if (name === 'src' && self instanceof HTMLScriptElement) return setScriptUrl(self as Element, value, set);
+			if ((name === 'src' || name === 'srcdoc') && self instanceof HTMLIFrameElement) {
+				return setFrameContents(self as Element, name, value, set);
+			}
+			const result: unknown = apply(native, self, args);
+			if (startsWith(name, 'on')) handlers.adoptAttribute(self as Element, name);
+			return result;
+		};
+		replaceMethod(originals, Element.prototype, 'setAttribute', (native) => ({
+			setAttribute(this: unknown, ...args: unknown[]) {
+				return setAttribute(native, this, args, 0);
+			},
+		}));
+		replaceMethod(originals, Element.prototype, 'setAttributeNS', (native) => ({
+			setAttributeNS(this: unknown, ...args: unknown[]) {
+				return args[0] ? apply(native, this, args) : setAttribute(native, this, args, 1);
+			},
+		}));
+		for (const name of ['setAttributeNode', 'setAttributeNodeNS']) {
+			replaceMethod(originals, Element.prototype, name, (native) => ({
+				setAttributeNode(this: unknown, ...args: unknown[]) {
+					const result: unknown = apply(native, this, args);
+					handlers.adopt(this as Element);
+					return result;
+				},
+			}));
+		}
+		replaceSetter(originals, HTMLScriptElement.prototype, 'src', (native) => ({
+			src(this: Element, value: unknown) {
+				setScriptUrl(this, value, (url) => apply(native, this, [url]));
+			},
+		}));
+	}
+
+	function setFrameContents(iframe: Element, name: string, value: unknown, set: (value: unknown) => unknown): unknown {
+		if (typeof value !== 'string' && !trust.isHtml(value)) return set(value);
+		const original = toDomString(value);
+		const changed = parts.frames.instrument(iframe, name, original);
+		return set(changed === original ? value : trust.htmlLike(value, changed));
+	}
+
+	function installFrameAttributes(): void {
+		for (const name of ['src', 'srcdoc']) {
+			replaceSetter(originals, HTMLIFrameElement.prototype, name, (native) => ({
+				set(this: Element, value: unknown) {
+					setFrameContents(this, name, value, (contents) => apply(native, this, [contents]));
+				},
+			}));
+			replaceGetter(originals, HTMLIFrameElement.prototype, name, (native) => ({
+				get(this: object) {
+					return parts.frames.originalOf(this, apply(native, this, []));
+				},
+			}));
+		}
+		replaceMethod(originals, Element.prototype, 'getAttribute', (native) => ({
+			getAttribute(this: object, ...args: unknown[]) {
+				return parts.frames.originalOf(this, apply(native, this, args));
+			},
+		}));
+	}
+
+	function installHtml(): void {
+		/** Scripts in this HTML never run, but handlers do. */
+		const afterParsing = (value: unknown, root: unknown): void => {
+			if (typeof value !== 'string' && !trust.isHtml(value)) return;
+			const html = toDomString(value);
+			if (root && log.quietly(() => mayHaveHandlers(html))) handlers.adoptAll(root);
+			if (!includes(toLowerCase(html), '<iframe')) return;
+			if (root && isInDocument(root)) prepareEmptyFrames(agent, realm, dom.findAll(root, 'iframe'));
+			if (log.quietly(() => NESTED_FRAME.test(html))) {
+				const message = "The srcdoc of an iframe isn't recorded, because it was part of other HTML.";
+				agent.connection.sendMessage({ type: 'warning', message });
+			}
+		};
+		for (const { prototype } of [Element, ShadowRoot]) {
+			replaceSetter(originals, prototype, 'innerHTML', (native) => ({
+				innerHTML(this: unknown, value: unknown) {
+					apply(native, this, [value]);
+					afterParsing(value, this);
+				},
+			}));
+			replaceMethod(originals, prototype, 'setHTMLUnsafe', (native) => ({
+				setHTMLUnsafe(this: unknown, ...args: unknown[]) {
+					apply(native, this, args);
+					afterParsing(args[0], this);
+				},
+			}));
+		}
+		replaceSetter(originals, Element.prototype, 'outerHTML', (native) => ({
+			outerHTML(this: unknown, value: unknown) {
+				const parent: unknown = parentOf(this);
+				apply(native, this, [value]);
+				afterParsing(value, parent);
+			},
+		}));
+		replaceMethod(originals, Element.prototype, 'insertAdjacentHTML', (native) => ({
+			insertAdjacentHTML(this: unknown, ...args: unknown[]) {
+				apply(native, this, args);
+				afterParsing(args[1], parentOf(this) ?? this);
+			},
+		}));
+		replaceMethod(originals, Range.prototype, 'createContextualFragment', (native) => ({
+			createContextualFragment(this: unknown, ...args: unknown[]) {
+				const fragment: unknown = apply(native, this, args);
+				afterParsing(args[0], fragment);
+				return fragment;
+			},
+		}));
+	}
+
+	function installWrite(): void {
+		const instrument = (code: string, kind: ScriptKind): string => agent.dynamicCode.instrument(code, kind);
+		for (const name of ['write', 'writeln']) {
+			replaceMethod(originals, Document.prototype, name, (native) => ({
+				write(this: Document, ...args: unknown[]) {
+					// Scripts don't run in other documents. They're instrumented once they move to one where they do.
+					if (!prepareDocument(agent, realm, this)) return apply(native, this, args);
+					let html = '';
+					for (let i = 0; i < args.length; i++) html += toDomString(args[i]);
+					const { html: instrumented, isCut } = log.quietly(() => instrumentMarkup(html, instrument));
+					if (isCut) {
+						const message = `A script isn't recorded, because the application wrote it in parts with document.${name}().`;
+						agent.connection.sendMessage({ type: 'warning', message });
+					}
+					// Otherwise, the browser gets exactly what the application passed.
+					apply(native, this, instrumented === html ? args : [trust.htmlLike(args[0], instrumented)]);
+					if (log.quietly(() => mayHaveHandlers(html))) handlers.adoptAll(this);
+				},
+			}));
+		}
+	}
+
+	/** Browsers run the code in such a link after the last listener. */
+	function warnAboutLinks(): void {
+		const addListener = methodOf(global.EventTarget.prototype, 'addEventListener');
+		const pathOf = methodOf(global.Event.prototype, 'composedPath');
+		const onClick = (event: Event): void => {
+			const path = pathOf(event) as unknown[];
+			for (let i = 0; i < path.length; i++) {
+				const node = path[i];
+				if (!(node instanceof Element) || !dom.getAttribute(node, 'href')) continue;
+				return warnAboutJavaScriptUrl(agent.connection, dom.getAttribute(node, 'href')!);
+			}
+		};
+		addListener(global, 'click', onClick, { capture: true, passive: true });
+	}
+}

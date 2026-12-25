@@ -1,0 +1,42 @@
+import type { Callable } from './intrinsics.ts';
+
+/** A listener that was added with `addEventListener()`. */
+export interface Listener {
+	/** What the browser calls. */
+	wrapper: Callable;
+	reg: number;
+	/** The listener ends when this signal is aborted. */
+	signal: WeakRef<AbortSignal> | undefined;
+}
+
+/** What the runtime remembers about an event object. */
+export interface EventInfo {
+	/** The task in which the event was dispatched, if it was dispatched by the browser. */
+	task: number;
+	/** The time when it was dispatched, with a virtual clock. */
+	time: number;
+}
+
+/**
+ * What the runtime knows about events and listeners. The realms of an agent share it, because an application can add a
+ * listener with the function of one realm and remove it with the function of another. It doesn't keep anything alive.
+ */
+export interface EventRegistry {
+	events: WeakMap<object, EventInfo>;
+	/** By target, then by event type and phase, then by the application's callback. */
+	listeners: WeakMap<object, Map<string, WeakMap<object, Listener>>>;
+	/** The application's functions, by the functions that the browser got for `onclick` and similar properties. */
+	handlers: WeakMap<object, Callable>;
+	/** The registrations of these properties, by target, then by event type. */
+	handlerRegistrations: WeakMap<object, Map<string, number>>;
+}
+
+/** Creates an empty registry for an agent. */
+export function createEventRegistry(): EventRegistry {
+	return {
+		events: new WeakMap(),
+		listeners: new WeakMap(),
+		handlers: new WeakMap(),
+		handlerRegistrations: new WeakMap(),
+	};
+}

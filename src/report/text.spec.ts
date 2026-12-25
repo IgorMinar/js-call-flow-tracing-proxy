@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest';
+import type { DiffReport, Finding, FunctionRef } from '../diff/types.ts';
+import { enrichReport } from './source-maps.ts';
+import {
+	APP_URL,
+	call,
+	divergedReport,
+	equivalentReport,
+	functionRef,
+	inconclusiveReport,
+	SHOP,
+	testRecording,
+} from './test-fixtures.ts';
+import { formatText } from './text.ts';
+
+const recordings = [SHOP];
+
+/** The format is public API. A change to these files must be deliberate, and described in a changeset. */
+describe('the text format', () => {
+	it.each([
+		['equivalent', enrichReport(equivalentReport(), recordings), { recordings }],
+		['inconclusive', enrichReport(inconclusiveReport(), recordings), { recordings }],
+		['diverged', enrichReport(divergedReport(), recordings), { recordings }],
+		['diverged-without-source-maps', divergedReport(), { recordings }],
+		['diverged-without-recordings', divergedReport(), {}],
+	])('%s', async (name, report, options) => {
+		await expect(formatText(report, options)).toMatchFileSnapshot(`./snapshots/${name}.txt`);
+	});
+});
+
+function reportWith(finding: Partial<Finding>, report: Partial<DiffReport> = {}): DiffReport {
+	const [first] = divergedReport().findings;
+	return { ...equivalentReport(), verdict: 'diverged', ...report, findings: [{ ...first!, ...finding }] };
+}
+
+function named(name: string, url: string = APP_URL): FunctionRef {
+	return { name, location: { script: 'unknown', url, line: 1, column: 1 } };
+}
+
+describe('formatText', () => {
+	it('says how many findings were left out, and how to see them', () => {
+		const text = formatText(divergedReport(), { maxFindings: 2 });
+		expect(text.match(/^#\d+ .*/gm)).toEqual(['#1 replaced, start here', '#2 not-fired']);
+		expect(text).toContain(
+			'\nleft out: 8 findings. Use --max-findings all to see everything, or --json for the complete data.\n',
+		);
+		expect(formatText(divergedReport(), { maxFindings: 9, seeAll: 'Pass all.' })).toContain(
+			'\nleft out: 1 finding. Pass all.\n',
+		);
+		expect(formatText(divergedReport(), { maxFindings: Infinity })).not.toContain('left out');
+	});
+
+	it('shortens a very long path in the middle', () => {
+		const path = Array.from({ length: 1000 }, (_, index) => call(named(`step${index}`)));
+		const text = formatText(reportWith({ path }));
+		expect(text).toContain('    step0 (');
+		expect(text).toContain('    step19 (');
+		expect(text).toContain('    (976 steps left out)\n    step996 (');
+		expect(text).toContain('    step999 (');
+		expect(text).not.toContain('step20 (');
+	});
+
+	it('keeps names, URLs and code of the application from forging lines, colors or the reading direction', () => {
+		const name = 'a\n#9 extra\r\u001b[31m\u202e\u2028\u{e0041}\ud800';
+		const report = reportWith(
+			{ a: named(name, `https://shop.example/${encodeURI('\n')}`), path: [{ type: 'root', label: name }] },
+			{ transparent: [name], notes: [name] },
+		);
+		const text = formatText(report);
+		expect(text).toContain('a\\u{a}#9 extra\\u{d}\\u{1b}[31m\\u{202e}\\u{2028}\\u{e0041}\\u{d800}');
+		expect(text).not.toMatch(/^#9/m);
+		// Only line breaks that the report makes itself are left.
+		expect(text.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cs}\u202e\u2028]/u);
+
+		const source = 'function run() { // \u202e\n\tgo("\u001b[2J");\n}';
+		const recording = testRecording([{ url: APP_URL, source }]);
+		const run = functionRef(recording, APP_URL, 'function');
+		const code = formatText(reportWith({ in: call(run), path: [], a: undefined, b: undefined }), {
+			recordings: [recording],
+		});
+		expect(code).toContain('| function run() { // \\u{202e}\n');
+		expect(code).toContain('| \tgo("\\u{1b}[2J");\n');
+	});
+
+	it('keeps emoji and letters of all languages', () => {
+		expect(formatText(reportWith({ a: named('prix価格👩‍💻') }))).toContain('prix価格👩‍💻');
+	});
+
+	it('cuts very long names', () => {
+		const text = formatText(reportWith({ a: named('x'.repeat(100_000)) }));
+		expect(Math.max(...text.split('\n').map((line) => line.length))).toBeLessThan(1000);
+	});
+
+	it('points to the callee inside of minified code', () => {
+		const text = formatText(divergedReport(), { recordings });
+		const lines = text.split('\n');
+		const caretLine = lines.findIndex((line) => line.includes('^'));
+		const marked = [...lines[caretLine]!.matchAll(/\^+/g)].map(({ index }) =>
+			lines[caretLine - 1]!.slice(index, index + 40),
+		);
+		expect(marked).toEqual([
+			'function(e,t){e.replaceChildren(document',
+			expect.stringMatching(/^function\(e,t\)\{e\.textContent=/),
+		]);
+		expect(lines[caretLine - 1]!.replace(/^.*?\| /, '')).toHaveLength(160);
+	});
+
+	it('says in one sentence what is different', () => {
+		const a = named('parse');
+		const other = { ...a, name: 'load', location: { ...a.location, column: 9 } };
+		const what = (finding: Partial<Finding>): string =>
+			/^ {2}what: (.*)$/m.exec(formatText(reportWith({ a: undefined, b: undefined, ...finding })))![1]!;
+		const inLoad = { kind: 'outcome', in: call(other), after: undefined } as const;
+		expect(what({ ...inLoad, a })).toBe('`load` catches an error from `parse` only in A');
+		expect(what({ ...inLoad, b: a })).toBe('`load` catches an error from `parse` only in B');
+		expect(what({ ...inLoad, b: other })).toBe('`load` catches an error only in B');
+		expect(what({ ...inLoad, b: other, after: a })).toBe(
+			'`load` catches an error only in B, right after it called `parse`',
+		);
+		expect(what({ kind: 'count', a, b: a, counts: { a: [1, 1], b: [2, 1200] } })).toBe(
+			'A calls `parse` once, but B 2 to 1,200 times',
+		);
+		expect(what({ kind: 'order', a, b: other })).toBe('A calls `parse` before `load`, but B `load` before `parse`');
+		expect(what({ kind: 'await', a, b: a, waitsIn: 'b' })).toBe('Only B waits for a promise before it calls `parse`');
+		const timeout = { type: 'async', cause: 'timeout' } as const;
+		expect(what({ kind: 'canceled', b: a, path: [timeout] })).toBe(
+			'A and B both schedule a setTimeout callback, but it is canceled only in B',
+		);
+		expect(what({ kind: 'canceled', a, path: [{ ...timeout, cause: 'on:click' }] })).toBe(
+			'A and B both add a click listener, but it is removed only in A',
+		);
+		expect(what({ kind: 'not-fired', b: a })).toBe('A and B both schedule `parse`, but it runs only in B');
+		expect(what({ kind: 'missing', a: named('(top level)') })).toBe('Only A runs the script /assets/app.js');
+		expect(what({ kind: 'extra', after: a, b: a })).toBe('B calls `parse` more often than A');
+		expect(what({ kind: 'missing' })).toBe("A does something that B doesn't");
+		expect(what({ kind: 'extra' })).toBe("B does something that A doesn't");
+		expect(what({ kind: 'replaced', a })).toBe('A and B continue in different ways');
+	});
+
+	it('suggests to hide a script that only one version loads', () => {
+		const script = named('(top level)', 'https://shop.example/assets/shell.js?v=2');
+		const text = formatText(
+			reportWith({ kind: 'extra', in: { type: 'root', label: 'the page' }, a: undefined, b: script }),
+		);
+		expect(text).toContain(
+			"next: Find out why A doesn't load this script. If it only belongs to the framework that you are testing, hide it with --transparent /shell.js",
+		);
+	});
+
+	it('says what an equivalent verdict leaves open', () => {
+		const summary = (report: Partial<DiffReport>): string[] =>
+			formatText({ ...divergedReport(), verdict: 'equivalent', findings: [], ...report })
+				.split('\n')
+				.slice(2, 4);
+		expect(summary({ repeats: [], reorderings: [], noise: [], b: divergedReport().a })).toEqual([
+			'summary: A and B made the same calls.',
+			'details: Compared 5 recordings of A and 5 of B.',
+		]);
+		const [all, details] = summary({});
+		expect(all).toBe(
+			'summary: A and B made the same calls, but some of them in a different order, and some of them more often in one version.',
+		);
+		expect(details).toContain('2 calls always happened more often in one of the versions.');
+		expect(details).toMatch(/ A warning says what the recordings may miss\.$/);
+	});
+});

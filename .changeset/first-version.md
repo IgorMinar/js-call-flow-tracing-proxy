@@ -1,0 +1,28 @@
+---
+'js-call-flow-tracing-proxy': minor
+---
+
+feat: record how a web application executes, and find where two versions of it diverge
+
+The first version. It records every function call of an application in two versions, for example with and without a framework, and points to the first call that differs. Differences that only come from network latency or timing are left out. The application needs no changes, because a proxy instruments its JavaScript on the way to the browser.
+
+```sh
+js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --html report.html
+```
+
+- `compare` records both versions and reports where they diverge. The exit code is 0 if they are equivalent, 1 if they diverge, 2 after an error, and 3 if the result is inconclusive.
+- Reports show the difference in your own code first. `--transparent node_modules/react` hides a library, and `--preset web-fragments` hides Web Fragments.
+- `record` and `diff` do the same in separate steps, `show` prints a recording as a tree, and `proxy` records a browser that you use yourself.
+- It works in Chromium, Firefox, WebKit and the installed Google Chrome. It never installs a certificate.
+- Reports are available as text, JSON and HTML.
+- A recording contains the application's source code and URLs, so only you can read its files.
+
+The same is available from code:
+
+```ts
+import { compareRecordings, readRecording, recordBoth } from 'js-call-flow-tracing-proxy';
+
+const { a, b } = await recordBoth({ a: 'http://localhost:3000', b: 'http://localhost:4000', out: 'recordings' });
+const report = compareRecordings(a.map(readRecording), b.map(readRecording));
+console.log(report.verdict); // 'equivalent', 'diverged' or 'inconclusive'
+```

@@ -17,7 +17,7 @@ How the parts of the [chosen design](./1-alternatives.md) fit together. The type
 | `src/trace`      | Reads and writes recordings, and builds the execution tree and the causal tree.                                   |
 | `src/diff`       | Matches functions, compares causal trees, removes noise and ranks findings.                                       |
 | `src/report`     | Renders a comparison as text, JSON or HTML.                                                                       |
-| `src/cli.ts`     | The command line.                                                                                                 |
+| `src/cli`        | The command line, which `src/cli.ts` starts.                                                                      |
 
 ## Instrumentation
 
@@ -44,10 +44,14 @@ function total(items) {
 | `__ftU(id)`, `__ftUA(id)`   | bodies that can't be wrapped in `try`. Used with `using`.                       |
 | `__ftY(token, value)`       | before `await` or `yield`: the activation leaves the stack                      |
 | `__ftR(token, value)`       | after `await` or `yield`: the activation returns to the stack                   |
-| `__ftC(token)`              | start of a `catch` or `finally` block, and after `for await`: repairs the stack |
+| `__ftK(token)`              | start of a `catch` block: repairs the stack, and records the exception          |
+| `__ftC(token)`              | start of a `finally` block, and after `for await`: repairs the stack            |
 | `__ftW(token, iterable)`    | the iterable of `for await`                                                     |
 | `__ftS(id)`, `__ftZ(id)`    | start and end of a classic script                                               |
-| `__ftV(eval, code)`         | the argument of a direct `eval()`                                               |
+| `__ftV(eval, code)`         | the argument of a direct call of `eval`                                         |
+| `__ftQ(0, eval)`            | `eval` where its value is read, as in `const run = eval`                        |
+| `__ftG(0, object)`          | the object that `eval` is read from, as in `window.eval(code)`                  |
+| `__ftI(0, url)`             | the URL in `import(url)`                                                        |
 | `__ftP(token, value)`       | only with the `values` option: notes the return value                           |
 
 Function ids are numbers. The recorder gives each script a block of ids, starting at `baseId`. The block depends only on the script's text and kind, so the same script always gets the same instrumented code in a recording.
@@ -57,17 +61,39 @@ Function ids are numbers. The recorder gives each script a block of ids, startin
 - One stack and one event buffer per agent. A same-origin iframe uses the state of its parent window, because they share an event loop. Each realm gets its own hooks.
 - It wraps the browser's scheduling functions to learn which call registered a callback. If a wrapper is missing, the calls are still recorded, under a root of kind `unknown`. We can lose a cause, but never a call.
 - The virtual clock stands still during a task, except that each reading moves it forward by 1/64 ms. That keeps code such as React's scheduler from taking a different path in each run.
-- `Function.prototype.toString()` returns the original source.
+- `Function.prototype.toString()` returns the original source, and so do the DOM's ways to read markup, scripts and attributes. Elements that the proxy changed have the attribute `__ft`, which says what to give back. The runtime removes it before the application can see it.
+- Code that never goes through the network is instrumented in the page: `eval()`, `new Function()`, inserted scripts and markup, event handler attributes, `srcdoc`, and `blob:` and `data:` URLs. That's why the runtime contains the instrumenter.
+- It reports errors that the application doesn't catch. They can be the only sign that something is wrong.
+- A service worker's own responses never reach the proxy, so the runtime warns about them.
 - The runtime must not change the order of microtasks, and must not keep the application's objects alive.
+
+## Proxy
+
+- **Policies.** It adds what the runtime needs to a Content Security Policy, and nothing else. A script that the policy would block stays blocked, except those that an `Integrity-Policy` blocks, with a warning.
+- **Integrity.** Browsers can't check an instrumented script. So the proxy removes `integrity` and compares the original script itself. If a script gets its `integrity` in the page, the runtime tells the proxy about it first.
+- **What the application fetches stays as it is.** Only what the browser runs is instrumented, according to `Sec-Fetch-Dest`. The exception is a response that a service worker passes on to a page.
+- **Access.** `record` and `compare` create a random password for each run, which only their own browser knows. The `proxy` command can't do that, because Chrome has no option for it. In reverse mode, the proxy only answers requests for its own address, so that other websites can't reach it by DNS rebinding.
+
+## Recordings
+
+- Only the user who created a recording can read it, and Git ignores the folder.
+- A scenario that fails doesn't delete anything: the recording is kept, says what went wrong, and `record` returns the exit code 2.
+- The recorder loads source maps directly from the servers. The source map of a public website can't be at a local address, not even after a redirect. Otherwise, a website could make this tool read something from the local network.
+- Recordings can come from someone else, so `src/trace/validation.ts` checks every file, and reports escape control characters.
 
 ## Comparing
 
-1. Build the causal tree of each recording. A callback is a child of the call that registered it. Code after an `await` stays in its own function.
-2. Match the functions of both modes by content: script hash and index first, then the text of the function, then its shape, then its neighbors. Never by URL or position.
-3. Remove transparent functions, such as a framework that only one mode uses, and attach their children to the parent.
-4. Fold loops, hash the subtrees, skip equal ones and align the rest.
+1. Build the causal tree of each recording. A callback is a child of the call that registered it. Code after an `await` stays in its own function, and the tree says which calls come after an `await`.
+2. Match the functions of both modes by content: script hash and index first, then the text of the function, then its shape. What is left was changed, and is matched by its name or its place among its siblings, if the rest of the script matches. Never by URL or position.
+3. Remove transparent functions, such as a framework that only one mode uses, and attach their children to the parent. The helpers and module wrappers of bundlers are always transparent, because they aren't the application's code.
+4. Choose the most typical recording of each mode. Fold loops, hash the subtrees, skip equal ones and align the rest. Calls in one synchronous stretch are paired by their order, so that a difference in one of three equal widgets isn't blamed on another.
 5. Compare the recordings of the same mode with each other. What differs there is noise.
-6. Report what differs in every pair of A and B and isn't noise, earliest first.
+6. Count how often each function calls each other one, in every recording. If that always happens in one mode and never in the other, or much more often, it's a real difference, even at a place with noise. This finds bugs in applications whose framework does everything in one callback that runs again and again. Constant but small differences need at least five recordings per mode. With fewer, the result is inconclusive.
+7. Order the findings. Differences in the application's code come first, in the order in which they ran. Then come callbacks that run again and again, scripts that only one mode loads, and libraries. A finding that follows from another one refers to it.
+
+How often a loop repeats depends on time if it's a timer or has an `await` in it. So the number of repeats is no divergence, but the report lists numbers that never overlap. In other loops, one more iteration is a divergence.
+
+The comparison needs functions that are the same in both modes. Another bundler or minifier changes too many of them: names, the order of modules, and code that moves from one function to another. That's a limit of this design.
 
 ## Rules for every part
 

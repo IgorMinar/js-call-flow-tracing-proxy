@@ -1,0 +1,718 @@
+import { describe, expect, it } from 'vitest';
+import { createFault, createProgram, isFramework, runProgram, type RunOptions } from '../trace/testing/simulator.ts';
+import {
+	isTransparent,
+	writeTrace,
+	writeTraceWith,
+	type WrittenRecordingOptions,
+} from '../trace/testing/written-recording.ts';
+import type { Recording } from '../trace/types.ts';
+import { compareRecordings, compareWithTrees } from './compare.ts';
+import type { DiffReport, Finding, PathStep } from './types.ts';
+
+function stepText(step: PathStep): string {
+	if (step.type === 'call') return step.fn.name;
+	return step.type === 'async' ? `~${step.cause}` : step.label.replace('https://example.test/', '');
+}
+
+function findingText({ kind, in: place, after, a, b, inLoop }: Finding): string {
+	const sides = [a && `a: ${a.name}`, b && `b: ${b.name}`].filter(Boolean).join(', ');
+	return `${kind} in ${stepText(place)}${after ? ` after ${after.name}` : ''}, ${sides}${inLoop ? ', in a loop' : ''}`;
+}
+
+function repeat(recording: Recording, count: number = 3): Recording[] {
+	return Array.from({ length: count }, () => recording);
+}
+
+/** Compares three equal recordings of each trace. The top level of `app.js` calls `main`, which does what is given. */
+function compareMain(a: string[], b: string[], options: WrittenRecordingOptions = {}): DiffReport {
+	// Every function is in both scripts, because real scripts have the functions that aren't called too.
+	const names = [...a, ...b].flatMap((line) => Array.from(line.matchAll(/^>([^~\n]+)/gm), ([, name]) => name!));
+	const scripts = [{ functions: [...new Set(['main', ...names])] }];
+	const [head, rest] = [
+		(lines: string[]) => lines.slice(0, split(lines)),
+		(lines: string[]) => lines.slice(split(lines)),
+	];
+	const record = (lines: string[]): Recording =>
+		writeTraceWith(
+			{ scripts, ...options },
+			'T script 0 0 1 0',
+			'>app.js',
+			'>main',
+			...head(lines),
+			'<',
+			'<',
+			'.',
+			...rest(lines),
+		);
+	return compareRecordings(repeat(record(a)), repeat(record(b)), { transparent: isTransparent });
+}
+
+/** The position of the first turn after the script. */
+function split(lines: string[]): number {
+	const position = lines.findIndex((line) => line.startsWith('T ') || line.startsWith('^'));
+	return position === -1 ? lines.length : position;
+}
+
+const call = (name: string, ...inside: string[]): string[] => [`>${name}`, ...inside, '<'];
+
+describe('compareRecordings', () => {
+	it('says that equal recordings are equivalent', () => {
+		const report = compareMain(call('load'), call('load'));
+		expect(report).toEqual({
+			version: 1,
+			verdict: 'equivalent',
+			notes: [],
+			a: { label: 'test', url: 'https://example.test/', recordings: 3, calls: 3, functions: 3, warnings: [] },
+			b: { label: 'test', url: 'https://example.test/', recordings: 3, calls: 3, functions: 3, warnings: [] },
+			findings: [],
+			reorderings: [],
+			repeats: [],
+			noise: [],
+			unmatched: { scriptsOnlyInA: [], scriptsOnlyInB: [], functionsOnlyInA: 0, functionsOnlyInB: 0 },
+			transparent: [],
+		});
+	});
+
+	describe('findings', () => {
+		const [load, show, hide] = [call('load'), call('show'), call('hide')];
+		const later = (kind: string, name: string): string[] => [`T ${kind} 1 0 2 9`, ...call(name), '.'];
+
+		it.each<[string, string[], string[], string[]]>([
+			['missing calls', [...load, ...show], load, ['missing in main after load, a: show']],
+			['extra calls', load, [...show, ...load], ['extra in main, b: show']],
+			['replaced calls', [...load, ...show], [...load, ...hide], ['replaced in main after load, a: show, b: hide']],
+			['a different number of calls', [...show, '*4'], [...show, '*3'], ['missing in main after show, a: show']],
+			['calls in another order', [...load, ...show], [...show, ...load], ['order in main, a: load, b: show']],
+			['nested calls', call('load', ...call('parse')), load, ['missing in load, a: parse']],
+			[
+				'callbacks that nobody asked for',
+				['+1 timeout', ...load, ...later('timeout', 'show')],
+				load,
+				['missing in main, a: show'],
+			],
+			[
+				'callbacks that never ran',
+				['+1 on:load', ...load, ...later('on:load', 'show')],
+				['+1 on:load', ...load],
+				['not-fired in main, a: show'],
+			],
+			[
+				'callbacks that were canceled',
+				['+1 timeout', '-1', ...load],
+				['+1 timeout', ...load, ...later('timeout', 'show')],
+				['not-fired in main, b: show'],
+			],
+			[
+				'exceptions that were caught',
+				[...call('load', ...call('parse'), ...call('check')), ...show],
+				[...call('load', ...call('parse')), '!', ...show],
+				['outcome in main after load, b: load'],
+			],
+			[
+				'exceptions without an earlier difference',
+				[...load, ...show],
+				[...load, '!', ...show],
+				['outcome in main after load, b: main'],
+			],
+			['events', [...load, 'T event:click 0 0 2 9 a#x', ...show, '.'], load, ['missing in the page, a: show']],
+		])('has %s', (_, a, b, expected) => {
+			const report = compareMain(a, b);
+			expect(report.verdict).toBe('diverged');
+			expect(report.findings.map(findingText)).toEqual(expected);
+		});
+
+		it('has different return values, if both modes recorded them', () => {
+			const returning = (value: string): string[] => ['>main', '>load', `<=${value}`, '>show', '<', '<'];
+			const values = { values: true };
+			const [a, b] = [
+				compareMain(returning('1'), returning('2'), values),
+				compareMain(returning('1'), returning('1'), values),
+			];
+			expect(a.findings.map(findingText)).toEqual(['value in load, a: load, b: load']);
+			expect(b.verdict).toBe('equivalent');
+		});
+
+		it('describes the way to the difference, and where the functions are', () => {
+			const a = ['+1 then', 'T then 1 0 1 9', ...call('onData', ...call('show')), '.'];
+			const b = ['+1 then', 'T then 1 0 1 9', ...call('onData'), '.'];
+			const { findings } = compareMain(a, b);
+			expect(findings[0]!.path.map(stepText)).toEqual(['onData', '~then', 'main', '(top level)', 'script app.js']);
+			expect(findings[0]).toMatchObject({
+				seen: { a: 3, b: 3 },
+				contexts: 1,
+				a: { name: 'show', location: { url: 'https://example.test/app.js', line: 4, column: 1 } },
+			});
+		});
+
+		it('says that a missing callback is scheduled', () => {
+			const { findings } = compareMain(['+1 timeout', ...later('timeout', 'show')], []);
+			expect(findings[0]!.path.slice(0, 2).map(stepText)).toEqual(['~timeout', 'main']);
+		});
+
+		it('names the earliest difference first, and what follows from it', () => {
+			const a = [...call('load', ...call('parse')), ...show, ...call('update', ...call('render'))];
+			const b = [...load, ...show, ...call('update')];
+			const { findings } = compareMain(a, b);
+			expect(findings.map(findingText)).toEqual(['missing in load, a: parse', 'missing in update, a: render']);
+			// `update` runs after `load` in the same caller, but isn't a caller of it.
+			expect(findings[1]!.consequenceOf).toBeUndefined();
+
+			const inCaller = compareMain([...call('load', ...call('parse')), ...show], load).findings;
+			expect(inCaller.map(findingText)).toEqual(['missing in load, a: parse', 'missing in main after load, a: show']);
+			expect(inCaller[1]!.consequenceOf).toBe(0);
+		});
+
+		it('joins the same difference at several places', () => {
+			const outer = (...inside: string[]): string[] => [...call('first', ...inside), ...call('second', ...inside)];
+			const { findings } = compareMain(outer(...call('load', ...show)), outer(...load));
+			expect(findings.map(findingText)).toEqual(['missing in load, a: show']);
+			expect(findings[0]!.contexts).toBe(2);
+		});
+
+		it('marks differences in loops, whose number of iterations is not compared', () => {
+			const tick = (...inside: string[]): string[] => ['T interval 1 0 2 9', ...call('tick', ...inside), '.'];
+			const report = compareMain(
+				['+1 interval', ...tick(...show), ...tick(...show)],
+				['+1 interval', ...tick(), ...tick(), ...tick()],
+			);
+			expect(report.findings.map(findingText)).toEqual(['missing in tick, a: show, in a loop']);
+		});
+
+		it('does not run out of stack space, and shortens long paths', () => {
+			const depth = 30_000;
+			const nested = (inside: string): string[] => [`${'>f\n'.repeat(depth)}${inside}${'\n<'.repeat(depth)}`];
+			const { findings } = compareMain(nested('>show\n<'), nested('>hide\n<'));
+			expect(findings.map(findingText)).toEqual(['replaced in f, a: show, b: hide']);
+			expect(findings[0]!.path.length).toBeLessThan(200);
+			expect(findings[0]!.path.map(stepText)).toContain('(29883 steps left out)');
+		});
+	});
+
+	describe('noise', () => {
+		/** Two requests. The second response calls `done`, whichever that is. */
+		const race = (first: 1 | 2, ...inDone: string[]): Recording =>
+			writeTraceWith(
+				{ scripts: [{ functions: ['main', 'onA', 'onB', 'done', 'show'] }] },
+				'T script 0 0 1 0',
+				'>app.js',
+				'>main',
+				'+1 on:load',
+				'+2 on:load',
+				'<',
+				'<',
+				'.',
+				`T on:load ${first} 0 2 9`,
+				first === 1 ? '>onA' : '>onB',
+				'<',
+				'.',
+				`T on:load ${3 - first} 0 3 9`,
+				first === 1 ? '>onB' : '>onA',
+				'>done',
+				...inDone,
+				'<',
+				'<',
+				'.',
+			);
+
+		it('is what also differs between recordings of the same mode', () => {
+			const report = compareRecordings([race(1), race(2), race(1)], [race(2), race(2), race(1)]);
+			expect(report.verdict).toBe('equivalent');
+			expect(report.findings).toEqual([]);
+			expect(report.noise.flatMap(({ path }) => stepText(path[0]!))).toEqual(expect.arrayContaining(['onA', 'onB']));
+		});
+
+		it('is reported as another order, if each mode always has the same one', () => {
+			const report = compareRecordings(repeat(race(1)), repeat(race(2)));
+			expect(report.verdict).toBe('equivalent');
+			expect(report.reorderings).toHaveLength(1);
+			const [{ kind, description, a, b }] = report.reorderings as [DiffReport['reorderings'][0]];
+			expect([kind, description]).toEqual(['moved', 'done is called at another place']);
+			expect([a, b].map((path) => path.slice(0, 2).map(stepText))).toEqual([
+				['done', 'onB'],
+				['done', 'onA'],
+			]);
+		});
+
+		describe('in one of three widgets', () => {
+			const functions = ['main', 'load', 'init', 'build', 'show', 'fail'];
+			/** The first widget that is ready has to initialize something. */
+			const widget = (isFirst: boolean, hasFailed: boolean): string[] =>
+				call(
+					'load',
+					...call(hasFailed ? 'fail' : 'show'),
+					...(isFirst ? call('init', ...call('build', ...call('build', ...call('build')))) : []),
+				);
+			const recordAll = (failing: number | undefined, record: (widgets: string[][]) => Recording): Recording[] =>
+				[0, 1, 2].map((first) => record([0, 1, 2].map((index) => widget(index === first, index === failing))));
+			const finding = { kind: 'replaced', in: { fn: { name: 'load' } }, a: { name: 'show' }, b: { name: 'fail' } };
+
+			it('does not hide that another one fails', () => {
+				const record = (widgets: string[][]): Recording =>
+					writeTraceWith(
+						{ scripts: [{ functions }] },
+						'T script 0 0 1 0',
+						'>app.js',
+						...call('main', ...widgets.flat()),
+						'<',
+						'.',
+					);
+				const original = recordAll(undefined, record);
+				expect(compareRecordings(original, recordAll(undefined, record)).verdict).toBe('equivalent');
+				for (const failing of [0, 1, 2]) {
+					const { findings } = compareRecordings(original, recordAll(failing, record));
+					expect(findings).toMatchObject([finding]);
+				}
+			});
+
+			it('does not hide it either if they come in the order of the responses', () => {
+				const continueMain = (lines: string[], index: number): string[] => [
+					'T await 0 0 2 9',
+					'^1',
+					...lines,
+					index === 2 ? '<~1' : '|1',
+					'.',
+				];
+				const record = (widgets: string[][]): Recording =>
+					writeTraceWith(
+						{ scripts: [{ functions }] },
+						'T script 0 0 1 0',
+						'>app.js',
+						'>main~1',
+						'|1',
+						'<',
+						'.',
+						...widgets.flatMap(continueMain),
+					);
+				const original = recordAll(undefined, record);
+				expect(compareRecordings(original, recordAll(undefined, record)).verdict).toBe('equivalent');
+				for (const failing of [0, 1, 2]) {
+					const { findings } = compareRecordings(original, recordAll(failing, record));
+					expect(findings).toMatchObject([finding]);
+				}
+			});
+		});
+
+		it('does not hide a difference inside of what moved', () => {
+			const report = compareRecordings(repeat(race(1, '>show', '<')), repeat(race(2)));
+			expect(report.findings.map(findingText)).toEqual(['missing in done, a: show, in a loop']);
+		});
+	});
+
+	describe('code that runs again and again', () => {
+		/** A click for each list. The listener makes these calls. */
+		const clicks = (...listeners: string[][]): string[] => [
+			'+1 on:click',
+			...listeners.flatMap((calls) => ['T on:click 1 0 2 9', '>onClick', ...calls, '<', '.']),
+		];
+		const [check, save, draw, render] = [call('check'), call('save'), call('draw'), call('render')];
+		const times = (count: number, calls: string[]): string[] => Array.from({ length: count }, () => calls).flat();
+
+		it('has real differences, even if recordings of the same mode differ there too', () => {
+			// Like a framework that renders as often as the browser gives it time.
+			const record = (renders: number, ...calls: string[]): Recording => {
+				const scripts = [{ functions: ['main', 'onClick', 'check', 'save', 'render', 'draw'] }];
+				const lines = clicks([...times(renders, render), ...calls, ...times(renders % 2, draw)], [...render, ...calls]);
+				return writeTraceWith({ scripts }, 'T script 0 0 1 0', '>app.js', '+1 on:click', '<', '.', ...lines.slice(1));
+			};
+			const a = [2, 5, 3, 4, 7].map((renders) => record(renders, ...check, ...save));
+			const b = [3, 6, 2, 7, 5].map((renders) => record(renders, ...save));
+			for (const order of [a, a.toReversed()]) {
+				const { verdict, findings } = compareRecordings(order, b);
+				expect(verdict).toBe('diverged');
+				expect(findings.map(findingText)).toEqual(['missing in onClick after render, a: check, in a loop']);
+				expect(findings[0]).toMatchObject({ loop: 'callback', counts: { a: [2, 2], b: [0, 0] } });
+			}
+			expect(
+				compareRecordings(
+					a,
+					[6, 2, 3, 5, 4].map((renders) => record(renders, ...check, ...save)),
+				),
+			).toMatchObject({
+				verdict: 'equivalent',
+				findings: [],
+			});
+		});
+
+		it('needs many recordings for a small difference in the number of calls', () => {
+			const record = (renders: number, saves: number): Recording => {
+				const scripts = [{ functions: ['main', 'onClick', 'save', 'render'] }];
+				const lines = clicks([...times(renders, render)], [...times(saves, [...save, ...render])]);
+				return writeTraceWith({ scripts }, 'T script 0 0 1 0', '>app.js', '+1 on:click', '<', '.', ...lines.slice(1));
+			};
+			const a = [2, 4, 3, 5, 6].map((renders) => record(renders, 5));
+			const b = [3, 2, 6, 4, 5].map((renders) => record(renders, 6));
+			const few = compareRecordings(a.slice(0, 3), b.slice(0, 3));
+			expect(few).toMatchObject({ verdict: 'inconclusive', findings: [] });
+			expect(few.notes).toEqual([expect.stringContaining('Record each mode at least 5 times to find out.')]);
+			const { verdict, findings } = compareRecordings(a, b);
+			expect(verdict).toBe('diverged');
+			expect(findings.map(findingText)).toEqual(['count in onClick after render, a: save, b: save, in a loop']);
+			expect(findings[0]!.counts).toEqual({ a: [5, 5], b: [6, 6] });
+		});
+
+		it.each([
+			['first', 0],
+			['middle', 1],
+			['last', 2],
+		])('has one finding if the %s iteration of a loop with an await is different', (_, failing) => {
+			const load = (fail: boolean): string[] => call('loadPage', ...(fail ? call('skip') : call('add')));
+			const run = (failingPage: number): string[] => [
+				'>loadAll~1',
+				'|1',
+				'<',
+				...[0, 1, 2].flatMap((page) => [
+					'T await 0 0 2 9',
+					'^1',
+					...load(page === failingPage),
+					page === 2 ? '<~1' : '|1',
+					'.',
+				]),
+			];
+			const names = ['main', 'loadAll', 'loadPage', 'skip', 'add'];
+			const record = (failingPage: number): Recording => {
+				const [start, , end, ...rest] = run(failingPage);
+				return writeTraceWith(
+					{ scripts: [{ functions: names }] },
+					'T script 0 0 1 0',
+					'>app.js',
+					start!,
+					'|1',
+					end!,
+					'<',
+					'.',
+					...rest,
+				);
+			};
+			const { findings } = compareRecordings(repeat(record(-1)), repeat(record(failing)));
+			expect(findings.map(findingText)).toEqual(['replaced in loadPage, a: add, b: skip, in a loop']);
+			expect(findings[0]!.loop).toBe('await');
+		});
+
+		it('comes in the order in which it diverged, but timers come last', () => {
+			const listener = (...calls: string[]): string[] => clicks(calls, calls).slice(1);
+			const later = (...calls: string[]): string[] => ['T on:load 2 0 3 9', '>onLoad', ...calls, '<', '.'];
+			const [a, b] = [check, save].map((calls) => [
+				'+1 on:click',
+				'+2 on:load',
+				...listener(...calls),
+				...later(...calls),
+			]);
+			expect(compareMain(a!, b!).findings.map(findingText)).toEqual([
+				'replaced in onClick, a: check, b: save, in a loop',
+				'replaced in onLoad, a: check, b: save',
+			]);
+			const [timerA, timerB] = [a!, b!].map((lines) => lines.map((line) => line.replace('on:click', 'interval')));
+			expect(compareMain(timerA!, timerB!).findings.map(({ in: place }) => stepText(place))).toEqual([
+				'onLoad',
+				'onClick',
+			]);
+		});
+
+		it('says how often calls ran if that is all that differs', () => {
+			const polls = (count: number): string[] => [
+				'+1 interval',
+				...times(count, ['T interval 1 0 2 9', ...call('poll', ...call('send')), '.']),
+			];
+			const { verdict, findings, repeats } = compareMain(polls(3), polls(300));
+			// `send` also runs more often, but only because `poll` does.
+			expect({ verdict, findings }).toEqual({ verdict: 'equivalent', findings: [] });
+			expect(repeats.map(({ in: place, fn, a, b }) => [stepText(place), fn.name, a, b])).toEqual([
+				['main', 'poll', [3, 3], [300, 300]],
+			]);
+			expect(compareMain(polls(3), polls(3)).repeats).toEqual([]);
+		});
+
+		it('says how often a function ran that schedules itself', () => {
+			const poll = (count: number): string[] => [
+				'>poll',
+				...call('send'),
+				'+1 timeout',
+				'<',
+				...Array.from({ length: count }, (_, index) => [
+					`T timeout ${index + 1} 0 ${index + 2} 9`,
+					'>poll',
+					...call('send'),
+					...(index < count - 1 ? [`+${index + 2} timeout`] : []),
+					'<',
+					'.',
+				]).flat(),
+			];
+			const { verdict, repeats } = compareMain(poll(3), poll(200));
+			expect(verdict).toBe('equivalent');
+			expect(repeats.map(({ in: place, fn, a, b }) => [stepText(place), fn.name, a, b])).toEqual([
+				['poll', 'poll', [3, 3], [200, 200]],
+			]);
+		});
+
+		it('comes with a note that its return values are not compared', () => {
+			const values = { values: true };
+			const twice = (first: string): string[] => clicks(['>check', `<=${first}`], ['>check', '<=2']);
+			const { notes, findings } = compareMain(twice('1'), twice('3'), values);
+			expect(findings).toEqual([]);
+			expect(notes).toEqual([expect.stringContaining('The return values of 2 of 3 different calls were not compared')]);
+			expect(compareMain(call('check'), call('check'), values).notes).toEqual([]);
+		});
+	});
+
+	it('finds a missing await', () => {
+		const submit = (isWaiting: boolean): string[] =>
+			isWaiting
+				? ['>submit~1', ...call('save'), '|1', '<', 'T await 0 0 2 9', '^1', ...call('close'), '<~1', '.']
+				: ['>submit~1', ...call('save'), ...call('close'), '<~1', '<'];
+		const report = compareMain(submit(true), submit(false));
+		expect(report.verdict).toBe('diverged');
+		expect(report.findings.map(findingText)).toEqual(['await in submit after save, a: close, b: close']);
+		expect(report.findings[0]!.waitsIn).toBe('a');
+	});
+
+	it('finds a callback that is no longer canceled', () => {
+		const debounce = (isCanceled: boolean): string[] => ['+1 timeout', ...(isCanceled ? ['-1'] : []), ...call('load')];
+		const { findings } = compareMain(debounce(true), debounce(false));
+		expect(findings.map(findingText)).toEqual(['canceled in main, a: main']);
+		expect(findings[0]!.path.slice(0, 2).map(stepText)).toEqual(['~timeout', 'main']);
+	});
+
+	it('puts the own code of the application before its libraries', () => {
+		const url = 'https://example.test/node_modules/react/index.js';
+		const scripts = [{ url, functions: ['render', 'fast', 'slow'] }, { functions: ['App', 'load', 'save'] }];
+		const record = (inLibrary: string, own: string): Recording =>
+			writeTraceWith(
+				{ scripts },
+				'T script 0 0 1 0',
+				'>app.js',
+				...call('render', ...call(inLibrary), ...call('App', ...call(own))),
+				'<',
+				'.',
+			);
+		const { findings, notes } = compareRecordings(repeat(record('fast', 'load')), repeat(record('slow', 'save')));
+		expect(findings.map(findingText)).toEqual([
+			'replaced in App, a: load, b: save',
+			'replaced in render, a: fast, b: slow',
+		]);
+		expect(notes).toEqual([]);
+		const inLibrary = compareRecordings(repeat(record('fast', 'load')), repeat(record('slow', 'load')));
+		expect(inLibrary.findings.map(findingText)).toEqual(['replaced in render, a: fast, b: slow']);
+	});
+
+	it('names the function of the application whose error a library catches', () => {
+		const url = 'https://example.test/node_modules/react/index.js';
+		const scripts = [{ url, functions: ['renderRoot', 'renderWithHooks'] }, { functions: ['App', 'load'] }];
+		const record = (...lines: string[]): Recording =>
+			writeTraceWith(
+				{ scripts },
+				'T script 0 0 1 0',
+				'>app.js',
+				...call('renderRoot', ...call('renderWithHooks', ...call('App', ...call('load'))), ...lines),
+				'<',
+				'.',
+			);
+		const { findings } = compareRecordings(repeat(record()), repeat(record('!')));
+		expect(findings.map(findingText)).toEqual(['outcome in renderRoot after renderWithHooks, b: App']);
+	});
+
+	it('is inconclusive if only one mode always has an error that nobody caught', () => {
+		const record = (...messages: string[]): Recording =>
+			writeTraceWith(
+				{ errors: messages.map((message) => ({ message, url: 'https://example.test/app.js', line: 7 })) },
+				'T script 0 0 1 0',
+				'>app.js',
+				'<',
+				'.',
+			);
+		const { verdict, notes } = compareRecordings(
+			repeat(record('Both 1')),
+			[1, 2, 3].map((id) => record('Both 2', `TypeError: x${id} is not a function`)),
+		);
+		expect(verdict).toBe('inconclusive');
+		expect(notes).toEqual([
+			"An error that the application didn't catch only happened in B: TypeError: x1 is not a function (https://example.test/app.js:7).",
+		]);
+		const sometimes = [record('Sometimes'), record(), record()];
+		expect(compareRecordings(repeat(record()), sometimes)).toMatchObject({ verdict: 'equivalent', notes: [] });
+	});
+
+	it('reports scripts that always run in another order', () => {
+		const urls = ['a.js', 'b.js', 'c.js'];
+		const scripts = urls.map((name) => ({ url: `https://example.test/${name}`, functions: [`in-${name}`] }));
+		const run = (...order: string[]): Recording =>
+			writeTraceWith({ scripts }, ...order.flatMap((name) => ['T script 0 0 1 0', `>${name}`, '<', '.']));
+		const report = compareRecordings(repeat(run('a.js', 'b.js', 'c.js')), repeat(run('b.js', 'c.js', 'a.js')));
+		expect(report.verdict).toBe('equivalent');
+		expect(report.reorderings.map(({ kind, a, b }) => [kind, a.map(stepText), b.map(stepText)])).toEqual([
+			['scripts', ['script c.js', 'script b.js', 'script a.js'], ['script a.js', 'script c.js', 'script b.js']],
+		]);
+		const mixed = [run('a.js', 'b.js', 'c.js'), run('b.js', 'a.js', 'c.js'), run('b.js', 'c.js', 'a.js')];
+		expect(compareRecordings(mixed, repeat(run('b.js', 'c.js', 'a.js'))).reorderings).toEqual([]);
+	});
+
+	describe('verdict', () => {
+		const a = writeTrace('T script 0 0 1 0', '>app.js', '>load', '<', '<', '.');
+		const b = writeTrace('T script 0 0 1 0', '>app.js', '>load', '<', '>load', '<', '<', '.');
+
+		it('is inconclusive when something differs in fewer than three recordings', () => {
+			for (const [countA, countB, text] of [
+				[1, 5, 'There is only 1 recording of a mode.'],
+				[2, 2, 'There are only 2 recordings of a mode.'],
+			] as const) {
+				const report = compareRecordings(repeat(a, countA), repeat(b, countB));
+				expect(report.verdict).toBe('inconclusive');
+				expect(report.findings).toHaveLength(1);
+				expect(report.notes[0]).toContain(text);
+			}
+			expect(compareRecordings([a], [a])).toMatchObject({ verdict: 'equivalent', notes: [expect.any(String)] });
+		});
+
+		it('leaves out incomplete recordings, or says that they are a problem', () => {
+			const incomplete = { ...b, info: { ...b.info, incomplete: true } };
+			const enough = compareRecordings([...repeat(a), incomplete], repeat(a));
+			expect(enough).toMatchObject({ verdict: 'equivalent', a: { recordings: 3 } });
+			expect(enough.notes).toEqual(['1 of 4 recordings of A is incomplete, and was left out.']);
+
+			const few = compareRecordings([...repeat(a, 2), incomplete], repeat(a));
+			expect(few.verdict).toBe('inconclusive');
+			expect(few.notes[0]).toContain('1 of 3 recordings of A is incomplete');
+		});
+
+		it('is inconclusive when only one mode has recorded a script', () => {
+			const skipped = { ...a.scripts[0]!, id: 9, baseId: 99, hash: 'x', functions: [], skipped: 'syntax error' };
+			const withSkipped = { ...a, scripts: [...a.scripts, skipped] };
+			const one = compareRecordings(repeat(a), repeat(withSkipped));
+			expect(one.verdict).toBe('inconclusive');
+			expect(one.notes).toEqual([
+				'These scripts ran without being recorded in B only: https://example.test/app.js (syntax error).',
+			]);
+			const both = compareRecordings(repeat(withSkipped), repeat(withSkipped));
+			expect(both.verdict).toBe('equivalent');
+			expect(both.notes[0]).toContain('in both modes');
+		});
+
+		it('is inconclusive when nothing was recorded', () => {
+			const empty = writeTrace();
+			expect(compareRecordings(repeat(empty), repeat(empty)).verdict).toBe('inconclusive');
+			expect(() => compareRecordings([], [a])).toThrow('at least one recording');
+		});
+
+		it('comes with notes about different settings', () => {
+			const other = { ...a, info: { ...a.info, browser: 'firefox', options: { virtualClock: false, values: true } } };
+			const { notes, verdict } = compareRecordings(repeat(a), repeat(other));
+			expect(verdict).toBe('equivalent');
+			expect(notes).toEqual([
+				'Return values were not compared, because only some of the recordings have them.',
+				expect.stringContaining('virtual clock'),
+				'The recordings were made with different browsers: unknown browser, firefox.',
+			]);
+		});
+	});
+
+	it('lists what only one mode has, without what is hidden', () => {
+		const record = (...files: [string, string[]][]): Recording => {
+			const scripts = files.map(([name, functions]) => ({ url: `https://example.test/${name}`, functions }));
+			return writeTraceWith({ scripts }, 'T script 0 0 1 0', '>app.js', '<', '.');
+		};
+		const a = record(['app.js', ['load', 'old']], ['a.js', ['x']]);
+		const b = record(['app.js', ['load']], ['b.js', ['y', 'z']], ['framework.js', ['$run', '$patch']]);
+		const report = compareRecordings(repeat(a), repeat(b), {
+			transparent: (script, fn) => isTransparent(script, fn) || script.url.endsWith('framework.js'),
+		});
+		expect(report.unmatched).toEqual({
+			scriptsOnlyInA: ['https://example.test/a.js'],
+			scriptsOnlyInB: ['https://example.test/b.js'],
+			functionsOnlyInA: 3,
+			functionsOnlyInB: 3,
+		});
+		expect(report.transparent).toEqual(['https://example.test/framework.js']);
+	});
+
+	it('gives the trees around the first finding', () => {
+		const record = (...lines: string[]): Recording =>
+			writeTraceWith(
+				{ scripts: [{ functions: ['main', 'load', 'show', 'draw'] }] },
+				'T script 0 0 1 0',
+				'>app.js',
+				'>main',
+				'>load',
+				'<',
+				'*2',
+				'+1 then',
+				'<',
+				'<',
+				'.',
+				'T then 1 0 1 1',
+				'>show',
+				...lines,
+				'<',
+				'.',
+			);
+		const { report, trees } = compareWithTrees(repeat(record('>draw', '<')), repeat(record()));
+		expect(report.findings.map(findingText)).toEqual(['missing in show, a: draw']);
+		const text = (lines: typeof trees.a): string[] =>
+			[...lines].map(
+				({ depth, step, times, differs }) =>
+					`${depth} ${stepText(step)}${times ? ` x${times}` : ''}${differs ? ' !' : ''}`,
+			);
+		expect(text(trees.a)).toEqual(['0 script app.js', '1 main', '2 load x3', '2 ~then', '3 show', '4 draw !']);
+		expect(text(trees.b)).toEqual(['0 script app.js', '1 main', '2 load x3', '2 ~then', '3 show !']);
+	});
+});
+
+/**
+ * Random programs with races, network latencies, timers, and functions that return a different value each time. The
+ * limits are what a prototype reached in the research for this tool, measured with other random programs.
+ */
+describe('compareRecordings with random programs', () => {
+	const RECORDINGS = 5;
+
+	function compareProgram(seed: number, options: { fault: boolean; values: boolean; asyncFunctions: boolean }) {
+		const { values, asyncFunctions } = options;
+		const program = createProgram(seed, { asyncFunctions });
+		const fault = options.fault ? createFault(program, seed) : undefined;
+		const record = (first: number, runOptions: RunOptions = {}): Recording[] =>
+			Array.from(
+				{ length: RECORDINGS },
+				(_, index) => runProgram(program, first + index, { values, ...runOptions }).recording,
+			);
+		const b = record(300, { framework: true, ...(fault ? { fault } : {}) });
+		return { fault, report: compareRecordings(record(100), b, { transparent: isFramework }) };
+	}
+
+	/** Whether the finding is in the function with the fault, or in one of its callbacks. */
+	function isIn(finding: Finding, fn: number): boolean {
+		return finding.in.type === 'call' && new RegExp(`^fn${fn}(Callback\\d+)?$`).test(finding.in.fn.name);
+	}
+
+	it.each([
+		{ values: false, asyncFunctions: false },
+		{ values: true, asyncFunctions: false },
+		{ values: false, asyncFunctions: true },
+	])('finds nothing in unchanged programs: %o', (options) => {
+		for (let seed = 1; seed <= 60; seed++) {
+			const { report } = compareProgram(seed, { ...options, fault: false });
+			expect(report.findings.map(findingText), `seed ${seed}`).toEqual([]);
+			expect(report.verdict).toBe('equivalent');
+		}
+	});
+
+	it.each([
+		{ values: false, limits: { found: 0.94, first: 0.77, firstThree: 0.783 } },
+		{ values: true, limits: { found: 0.98, first: 0.91, firstThree: 0.943 } },
+	])('finds injected faults, and ranks them first: %o', ({ values, limits }) => {
+		const count = { all: 0, found: 0, first: 0, firstThree: 0 };
+		const foundByType = new Map<string, number>();
+		for (let seed = 1; seed <= 100; seed++) {
+			const { fault, report } = compareProgram(seed, { values, asyncFunctions: false, fault: true });
+			if (!fault) continue;
+			count.all++;
+			if (report.findings.length === 0) continue;
+			count.found++;
+			foundByType.set(fault.type, (foundByType.get(fault.type) ?? 0) + 1);
+			if (isIn(report.findings[0]!, fault.fn)) count.first++;
+			if (report.findings.slice(0, 3).some((finding) => isIn(finding, fault.fn))) count.firstThree++;
+		}
+		expect(count.all).toBeGreaterThan(95);
+		expect([...foundByType.keys()].sort()).toEqual(['extra', 'skip', 'swap', 'throw', 'value']);
+		expect(count.found / count.all).toBeGreaterThanOrEqual(limits.found);
+		expect(count.first / count.all).toBeGreaterThanOrEqual(limits.first);
+		expect(count.firstThree / count.all).toBeGreaterThanOrEqual(limits.firstThree);
+	});
+});

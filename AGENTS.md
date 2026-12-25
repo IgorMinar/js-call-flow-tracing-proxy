@@ -14,14 +14,30 @@ Requires pnpm 12 and a Node.js version that the `engines` field of [`package.jso
 
 ```sh
 pnpm install
-pnpm check                 # everything below, as in CI
+pnpm check                 # everything up to the unit tests, as in CI
 pnpm format:check          # Oxfmt; or format:fix
 pnpm lint:check            # Oxlint, with type information; or lint:fix
 pnpm cspell:check          # spelling; add real words to .cspell/project-dictionary.txt
 pnpm types:check
 pnpm build
 pnpm test:unit             # vitest, src/**/*.spec.ts
+pnpm test:browser          # vitest, src/**/*.browser.spec.ts in Chromium, Firefox and WebKit
+pnpm test:e2e              # vitest, test/e2e, with the built command line in the three browsers
+pnpm test:262              # the language tests of ECMAScript, with and without instrumentation
+pnpm dev <command>         # runs the command line from the source
 ```
+
+The browser tests need the browsers of Playwright once: `pnpm exec playwright-core install`. To run them in one browser, add `-t 'in firefox'`: the title of every test that needs a browser says which one. `test:262` downloads the tests on the first run; `--shard=1/8` runs a part of them.
+
+`test/e2e/web-fragments.spec.ts` compares two applications with and without Web Fragments. It uses the version from npm. To test a build of your own, set `WEB_FRAGMENTS_DIR` to the folder of its package.
+
+## What to run for a change
+
+- `src/instrument/**`: `test:unit`, `test:262` and `test:browser`
+- `src/runtime/**` and `src/proxy/**`: `test:unit`, `test:browser` and `test:e2e`
+- `src/record/**`, `src/cli/**` and the build: `test:unit` and `test:e2e`
+- `src/trace/**`, `src/diff/**` and `src/report/**`: `test:unit`, and `test:e2e` if a verdict or a finding can change
+- Always: `pnpm check`
 
 Servers in tests listen on port 0, so that several checkouts can run the tests at the same time. Don't hardcode a port, or look for a free one first: another process can take it before the server does.
 

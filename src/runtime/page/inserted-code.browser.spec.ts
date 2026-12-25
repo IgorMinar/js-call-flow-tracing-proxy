@@ -1,0 +1,236 @@
+import { expect, it } from 'vitest';
+import { describeInBrowsers, pageWith } from '../testing/browsers.ts';
+
+const DONE = 'document.documentElement.dataset.done = "";';
+
+/** In all of these, `CODE` is a string with JavaScript that calls the page's function `run()`. */
+const INSERTIONS: Record<string, string> = {
+	'an inline script': `
+		const script = document.createElement('script');
+		script.textContent = CODE;
+		document.body.appendChild(script);`,
+	'an inline module': `
+		const script = document.createElement('script');
+		script.type = 'module';
+		script.text = CODE;
+		document.body.prepend(script);`,
+	'a script in a fragment': `
+		const fragment = document.createRange().createContextualFragment('<p><script>' + CODE + '<' + '/script></p>');
+		document.body.replaceChildren(fragment);`,
+	'a cloned script': `
+		const script = document.createElement('script');
+		script.text = CODE;
+		document.body.append(script.cloneNode(true));`,
+	'a script in an SVG image': `
+		const script = document.createElementNS('http://www.w3.org/2000/svg', 'script');
+		script.textContent = CODE;
+		const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		svg.append(script);
+		document.body.append(svg);`,
+	'document.write()': `document.write('<p>text</p><script>' + CODE + '<' + '/script>');`,
+	'a blob URL': `
+		const script = document.createElement('script');
+		script.src = URL.createObjectURL(new Blob([CODE], { type: 'text/javascript' }));
+		document.body.append(script);`,
+	'a data URL that is set after the insertion': `
+		const script = document.createElement('script');
+		document.body.append(script);
+		script.src = 'data:text/javascript,' + encodeURIComponent(CODE);`,
+	'an import from a blob URL': `import(URL.createObjectURL(new Blob([CODE], { type: 'text/javascript' })));`,
+	'an event handler in HTML': `
+		document.body.innerHTML = '<button onclick="' + CODE + '">';
+		document.querySelector('button').click();`,
+	'an event handler in inserted HTML': `
+		document.body.insertAdjacentHTML('beforeend', '<div><button onclick="' + CODE + '"></div>');
+		document.querySelector('button').click();`,
+	'an event handler as an attribute node': `
+		const attribute = document.createAttribute('onclick');
+		attribute.value = CODE;
+		document.body.setAttributeNode(attribute);
+		document.body.click();`,
+	'an iframe with srcdoc': `
+		const frame = document.createElement('iframe');
+		frame.srcdoc = '<!doctype html><script>' + CODE.replace('run', 'parent.run') + '<' + '/script>';
+		document.body.append(frame);`,
+	'an iframe with a blob URL': `
+		const frame = document.createElement('iframe');
+		const html = '<script>' + CODE.replace('run', 'parent.run') + '<' + '/script>';
+		frame.setAttribute('src', URL.createObjectURL(new Blob([html], { type: 'text/html' })));
+		document.body.append(frame);`,
+	'a document that is written into an iframe': `
+		const frame = document.createElement('iframe');
+		document.body.append(frame);
+		const other = frame.contentDocument;
+		other.open();
+		other.write('<script>' + CODE.replace('run', 'parent.run') + '<' + '/script>');
+		other.close();`,
+	'the window of an iframe by its index': `
+		document.body.append(document.createElement('iframe'));
+		const other = window[0].document;
+		const script = other.createElement('script');
+		script.text = CODE.replace('run', 'parent.run');
+		other.body.append(script);`,
+	'eval() through a variable': `const run = eval; run(CODE);`,
+	'eval.call()': `eval.call(undefined, CODE);`,
+	'Reflect.apply() with eval': `Reflect.apply(window.eval, undefined, [CODE]);`,
+	'a subclass of Function': `
+		class Task extends Function {}
+		const task = new Task(CODE);
+		if (task instanceof Task) task();`,
+};
+
+describeInBrowsers('code that the application inserts', (open) => {
+	it.each(Object.entries(INSERTIONS))('is recorded in %s', async (_name, insert) => {
+		const { finish, problems } = await open({
+			files: pageWith(`
+				const CODE = '(function inserted() { run(); })();';
+				function run() { setTimeout(() => { ${DONE} }); }
+				(() => {${insert}})();
+			`),
+		});
+		const agent = await finish();
+		expect(problems).toEqual([]);
+		expect(agent.draw()).toMatch(/\n +inserted\n +run\n/);
+		expect(agent.all('warning')).toEqual([]);
+	});
+
+	it('looks like the original to the application', async () => {
+		const script = `
+			const result = {};
+			result.own = document.currentScript.textContent.trim().slice(0, 18);
+			result.staticHandler = document.querySelector('p').outerHTML;
+
+			const inline = document.createElement('script');
+			inline.textContent = 'function a() {}';
+			document.body.append(inline);
+			result.inline = inline.outerHTML;
+
+			const external = document.createElement('script');
+			external.src = 'data:text/javascript,function b() {}';
+			document.body.append(external);
+			result.external = [external.outerHTML, external.src];
+
+			const frame = document.createElement('iframe');
+			frame.srcdoc = '<i></i>';
+			document.body.append(frame);
+			result.srcdoc = [frame.srcdoc, frame.getAttribute('srcdoc')];
+
+			const box = document.createElement('div');
+			box.innerHTML = '<i onclick="d()"></i>';
+			result.handler = [box.innerHTML, String(box.firstChild.onclick)];
+			box.firstChild.onclick = null;
+			document.body.append(box);
+			result.removedHandler = box.firstChild.onclick;
+
+			addEventListener('load', () => {
+				result.module = document.querySelector('[type=module]').outerHTML;
+				document.documentElement.dataset.result = JSON.stringify(result);
+				${DONE}
+			});
+		`;
+		const { page, finish, problems } = await open({
+			files: {
+				'/index.html': `<!doctype html><body><p onclick="c()"></p><script>${script}</script><script type="module">let e = () => {};</script>`,
+			},
+		});
+		await finish();
+		expect(problems).toEqual([]);
+		expect(JSON.parse((await page.locator('html').getAttribute('data-result'))!)).toEqual({
+			own: 'const result = {};',
+			staticHandler: '<p onclick="c()"></p>',
+			inline: '<script>function a() {}</script>',
+			external: [
+				'<script src="data:text/javascript,function b() {}"></script>',
+				'data:text/javascript,function b() {}',
+			],
+			srcdoc: ['<i></i>', '<i></i>'],
+			handler: ['<i onclick="d()"></i>', expect.stringMatching(/^function onclick\(event\) \{\s*d\(\)\s*\}$/)],
+			removedHandler: null,
+			module: '<script type="module">let e = () => {};</script>',
+		});
+	});
+
+	it('goes through the functions that the application replaced', async () => {
+		const { page, finish, problems } = await open({
+			files: pageWith(`
+				const calls = [];
+				for (const [owner, name] of [[Element, 'setAttribute'], [Node, 'appendChild'], [Element, 'removeAttribute']]) {
+					const native = owner.prototype[name];
+					owner.prototype[name] = function (...args) {
+						calls.push([name, ...args.filter((arg) => typeof arg === 'string')].join(' '));
+						return native.apply(this, args);
+					};
+				}
+				const script = document.createElement('script');
+				script.setAttribute('integrity', 'sha256-x');
+				script.setAttribute('onclick', 'a()');
+				script.textContent = 'function a() {}';
+				document.body.appendChild(script);
+				calls.push(script.getAttribute('integrity'), script.integrity, script.hasAttribute('integrity'));
+
+				window.eval = (code) => 'replaced ' + code;
+				calls.push(window.eval('1'), eval('2'));
+				document.documentElement.dataset.result = JSON.stringify(calls);
+				${DONE}
+			`),
+		});
+		await finish();
+		expect(problems).toEqual([]);
+		expect(JSON.parse((await page.locator('html').getAttribute('data-result'))!)).toEqual([
+			'setAttribute integrity sha256-x',
+			'setAttribute onclick a()',
+			'appendChild',
+			'sha256-x',
+			'sha256-x',
+			true,
+			'replaced 1',
+			'replaced 2',
+		]);
+	});
+
+	it('says so when it runs without being recorded', async () => {
+		const { site, finish } = await open({
+			files: pageWith(`
+				function run() {}
+				document.body.innerHTML = '<a href="javascript:run()">a</a><a href="javascript:void(0)">b</a>';
+				for (const link of document.querySelectorAll('a')) link.click();
+				document.body.insertAdjacentHTML('beforeend', '<iframe srcdoc="<script>parent.run()<' + '/script>"></iframe>');
+				const late = document.createElement('script');
+				document.body.append(late);
+				late.text = 'run()';
+				document.write('<script>run();');
+				document.write('</' + 'script>');
+				setTimeout(() => { ${DONE} });
+			`),
+		});
+		const agent = await finish();
+		await site.until(() => agent.all('warning').length >= 4, 'the warnings');
+		expect(
+			agent
+				.all('warning')
+				.map(({ message }) => message)
+				.toSorted(),
+		).toEqual([
+			"A script isn't recorded, because it got its code after it was added to the document.",
+			"A script isn't recorded, because the application wrote it in parts with document.write().",
+			"The code in a javascript: URL isn't recorded: javascript:run()",
+			"The srcdoc of an iframe isn't recorded, because it was part of other HTML.",
+		]);
+	});
+});
+
+describeInBrowsers('a with statement', (open) => {
+	it('can hide every global variable from the code inside', async () => {
+		const { finish, problems } = await open({
+			files: pageWith(`
+				const sandbox = new Proxy({}, { has: () => true, get: (_, key) => key === Symbol.unscopables ? undefined : key });
+				const read = new Function('sandbox', 'with (sandbox) { return (() => anything)(); }');
+				function finish(value) { if (value === 'anything') ${DONE} }
+				finish(read(sandbox));
+			`),
+		});
+		const agent = await finish();
+		expect(problems).toEqual([]);
+		expect(agent.only('warning').message).toMatch(/inside of its `with` statements aren't recorded/);
+	});
+});

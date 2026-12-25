@@ -31,12 +31,29 @@ export type FindingKind =
 	| 'extra'
 	/** Different functions are called at the same place. */
 	| 'replaced'
-	/** The call left with an exception in one mode only. */
+	/** The same calls, but one mode always makes them more often, in code that runs again and again. */
+	| 'count'
+	/** Two calls in the same function are swapped. `a` is the one that comes first in A, and `b` the one in B. */
+	| 'order'
+	/** The function waits with an `await` right before the call in one mode only, which is `waitsIn`. */
+	| 'await'
+	/**
+	 * A catch block of `in` ran in one mode only. `a` or `b` is the call that the exception came from, or the same
+	 * function as `in` if the recordings don't tell. `after` is the last call before the catch block.
+	 */
 	| 'outcome'
 	/** Same call, different return value. Only with the `values` option. */
 	| 'value'
 	/** A callback was registered in both modes and only ran in one. */
-	| 'not-fired';
+	| 'not-fired'
+	/**
+	 * Only one mode cancels a callback before it runs, for example with `clearTimeout()`. `a` or `b` is the function that
+	 * scheduled it, which is the same as `in`. The recordings don't know the callback itself.
+	 */
+	| 'canceled';
+
+/** The smallest and the largest number in the recordings of a mode. */
+export type CountRange = [min: number, max: number];
 
 export interface Finding {
 	kind: FindingKind;
@@ -51,6 +68,12 @@ export interface Finding {
 	seen: { a: number; b: number };
 	/** Inside a polling, animation or event loop, where the number of repeats isn't compared. */
 	inLoop: boolean;
+	/** What repeats the code: a callback such as an event listener, a loop around an `await`, or a timer. */
+	loop?: 'callback' | 'await' | 'timer';
+	/** How often `in` made the call in a recording of each mode, wherever it was. Only for code in loops. */
+	counts?: { a: CountRange; b: CountRange };
+	/** Only for `await`. */
+	waitsIn?: 'a' | 'b';
 	/** How many places in the tree show the same difference. */
 	contexts: number;
 	/** Index of an earlier finding that probably caused this one. */
@@ -63,6 +86,15 @@ export interface Reordering {
 	description: string;
 	a: PathStep[];
 	b: PathStep[];
+}
+
+/** The same call in both modes, but always more often in one of them. */
+export interface RepeatDifference {
+	/** The function, event or script that makes the call. */
+	in: PathStep;
+	fn: FunctionRef;
+	a: CountRange;
+	b: CountRange;
 }
 
 export interface ModeSummary {
@@ -83,13 +115,24 @@ export interface DiffReport {
 	notes: string[];
 	a: ModeSummary;
 	b: ModeSummary;
-	/** Real differences. The first one is the earliest divergence. */
+	/**
+	 * Real differences. The first one is the best place to start: the earliest one in the application's own code, or
+	 * else in a library.
+	 */
 	findings: Finding[];
 	reorderings: Reordering[];
+	/**
+	 * Calls whose number differs, but that don't count as a divergence. How often a timer or a loop around an `await` runs
+	 * depends on time, and small differences in code that varies from run to run can be a coincidence.
+	 */
+	repeats: RepeatDifference[];
 	/** Differences that also appear between recordings of the same mode, by the place where they appear. */
 	noise: { path: PathStep[]; count: number }[];
 	/** Scripts that only one mode loaded, and functions that couldn't be matched. */
 	unmatched: { scriptsOnlyInA: string[]; scriptsOnlyInB: string[]; functionsOnlyInA: number; functionsOnlyInB: number };
-	/** Functions hidden from the comparison by `--transparent` or a preset, by script URL. */
+	/**
+	 * Functions hidden from the comparison by `--transparent` or a preset, by script URL. The helpers that bundlers add
+	 * are always hidden, and aren't in this list.
+	 */
 	transparent: string[];
 }

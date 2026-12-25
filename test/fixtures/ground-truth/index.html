@@ -1,0 +1,14 @@
+<!doctype html>
+<title>An application that notes its own calls</title>
+<button id="button" onclick="hit('inlineAttribute')">Go</button>
+<script src="/truth.js"></script>
+<script>
+	'use strict';
+	function inlineDeclaration() {
+		hit('inlineDeclaration');
+		return this === undefined;
+	}
+	document.documentElement.dataset.strict = inlineDeclaration();
+</script>
+<script src="/library.js"></script>
+<script type="module" src="/main.js"></script>

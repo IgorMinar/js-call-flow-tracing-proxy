@@ -3,3 +3,6 @@ dist/
 *.tsbuildinfo
 .DS_Store
 .research/
+
+# default output of the command line, which contains the source code of applications
+recordings

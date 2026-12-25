@@ -1,0 +1,254 @@
+import type { DiffReport, Finding, FunctionRef, PathStep } from '../diff/types.ts';
+import type { Recording } from '../trace/types.ts';
+import { type ExcerptLine, type ExcerptOptions, excerpt, findCalls, type SourceRange } from './excerpts.ts';
+import { RecordedSources, type SourceText, TOP_LEVEL } from './source-maps.ts';
+import type { Phrase } from './wording.ts';
+
+/** A position in a file, in the words of the report. */
+export interface Place {
+	/** Path of the file, without the origin when it's the application's own. */
+	file: string;
+	line: number;
+	column: number;
+}
+
+/** The file that a place is in, and its text when the recording has it. */
+export interface PlaceSource {
+	/** The same for two scripts with the same text. */
+	key: string;
+	file: string;
+	text: SourceText;
+	/** Added to the lines of an inline script to get lines of the document. */
+	lineOffset: number;
+	/** False when it's the script that the browser received. */
+	isAuthored: boolean;
+	/** What to point at. */
+	ranges: SourceRange[];
+	/** The function that starts there. Undefined if it's the calls in a function. */
+	definition?: FunctionRef;
+}
+
+/** Names, places and source code for the functions in a report. */
+export class ReportView {
+	readonly sources: RecordedSources;
+	readonly #origins: Set<string>;
+
+	constructor(report: DiffReport, recordings: readonly Recording[]) {
+		this.sources = new RecordedSources(recordings);
+		this.#origins = new Set([report.a.url, report.b.url].map((url) => parseUrl(url)?.origin ?? ''));
+	}
+
+	/** The authored name when it's known. Undefined for an anonymous function. */
+	name(fn: FunctionRef): string | undefined {
+		if (this.isTopLevel(fn)) return `the script ${this.place(fn).file}`;
+		return printable(fn.location.original?.name ?? fn.name) || undefined;
+	}
+
+	/** True for the top level of a script, which runs like a function but isn't one. */
+	isTopLevel(fn: FunctionRef): boolean {
+		return fn.name === TOP_LEVEL || this.sources.record(fn)?.kind === 'toplevel';
+	}
+
+	/** The code of a script starts at its top level, so the script itself is no other step. */
+	withoutRepeatedScript(path: readonly PathStep[]): readonly PathStep[] {
+		const [topLevel, script] = path.slice(-2);
+		const isSame =
+			topLevel?.type === 'call' &&
+			this.isTopLevel(topLevel.fn) &&
+			script?.type === 'root' &&
+			script.label === `script ${topLevel.fn.location.url}`;
+		return isSame ? path.slice(0, -1) : path;
+	}
+
+	/** Where the function is: in the authored file when there's a source map, and else in the served file. */
+	place(fn: FunctionRef): Place {
+		const { original } = fn.location;
+		if (!original) return this.servedPlace(fn);
+		return { file: printable(authoredPath(original.source)), line: original.line, column: original.column };
+	}
+
+	/** Where the function is in the script that the browser received. */
+	servedPlace({ location }: FunctionRef): Place {
+		const script = this.sources.script(location.script);
+		const { line, column } = location;
+		const file = this.#urlPath(location.url);
+		if (script?.inline) {
+			return {
+				file: `${file} (inline script)`,
+				line: line + script.inline.line - 1,
+				column: line === 1 ? column + script.inline.column - 1 : column,
+			};
+		}
+		const suffix = { eval: ' (eval)', function: ' (new Function)', handler: ' (inline handler)' }[
+			script?.kind as string
+		];
+		return { file: file + (suffix ?? ''), line, column };
+	}
+
+	/** The source file of a function, pointing at its name or start. */
+	source(fn: FunctionRef): PlaceSource | undefined {
+		const source = this.#sourceOf(fn);
+		return source && { ...source, definition: fn };
+	}
+
+	#sourceOf(fn: FunctionRef): PlaceSource | undefined {
+		const { original, script, line, column } = fn.location;
+		const { file } = this.place(fn);
+		const authored = original && this.sources.authored(script, original.source);
+		if (original && authored) {
+			const offset = authored.text.offsetAt(original.line, original.column);
+			const range = { offset, length: wordLength(authored.text.content, offset) };
+			return {
+				key: `${file}\n${authored.text.content}`,
+				file,
+				text: authored.text,
+				lineOffset: 0,
+				isAuthored: true,
+				ranges: [range],
+			};
+		}
+		const text = this.sources.served(script);
+		if (!text) return undefined;
+		const offset = text.offsetAt(line, column);
+		return {
+			key: script,
+			file: this.servedPlace(fn).file,
+			text,
+			lineOffset: (this.sources.script(script)?.inline?.line ?? 1) - 1,
+			isAuthored: false,
+			ranges: [{ offset, length: wordLength(text.content, offset) }],
+		};
+	}
+
+	/**
+	 * The source code to look at for a finding: the calls that differ, or else the start of the function they're in.
+	 * The recording doesn't say where in a function a call is, so this looks for the names.
+	 */
+	findingSource(finding: Finding): PlaceSource | undefined {
+		const caller = [finding.in, ...finding.path].find((step) => step.type === 'call')?.fn;
+		const callee = finding.a ?? finding.b;
+		const calls = caller && this.#differentCalls(finding, caller);
+		if (calls) return calls;
+		// The start of a script says nothing, and a callback is usually written where it's scheduled.
+		const prefersCallee = !caller || finding.kind === 'not-fired' || this.isTopLevel(caller);
+		const fn = prefersCallee ? (callee ?? caller) : caller;
+		return fn && this.source(fn);
+	}
+
+	#differentCalls(finding: Finding, caller: FunctionRef): PlaceSource | undefined {
+		const source = this.#sourceOf(caller);
+		const body = source && this.#bodyOf(caller, source);
+		if (!body) return undefined;
+		const callsTo = (callee: FunctionRef | undefined): SourceRange[] => {
+			if (!callee) return [];
+			const calls = findCalls(source.text.content, body.start, body.end, this.#nameIn(caller, callee));
+			if (calls.length > 0) return calls;
+			// A function that is written inside of its caller is often called or passed on right there.
+			const own = this.#sourceOf(callee);
+			return own?.key === source.key
+				? own.ranges.filter(({ offset }) => body.start <= offset && offset < body.end)
+				: [];
+		};
+		const [lastCommonCall] = callsTo(finding.after);
+		const calls = [finding.a, finding.b]
+			.map((callee) => {
+				const found = callsTo(callee);
+				const later = found.filter(({ offset }) => offset > (lastCommonCall?.offset ?? -1));
+				return later.length > 0 ? later : found;
+			})
+			// Many calls with the same name say little about which one it was, for example `e()` in minified code.
+			.flatMap((found) => (found.length <= 3 ? found : []))
+			.sort((x, y) => x.offset - y.offset);
+		return calls.length > 0 ? { ...source, ranges: calls } : undefined;
+	}
+
+	/** Where to look for the reason of a finding, as part of a sentence. */
+	placeToOpen(finding: Finding): Phrase {
+		const source = this.findingSource(finding);
+		if (!source) {
+			const fn = finding.in.type === 'call' ? finding.in.fn : (finding.a ?? finding.b);
+			return [fn ? formatPlace(this.place(fn)) : 'the source'];
+		}
+		const { line, column } = source.text.positionAt(source.ranges[0]!.offset);
+		const place = formatPlace({ file: source.file, line: line + source.lineOffset, column });
+		const { definition } = source;
+		return definition && !this.isTopLevel(definition) ? [place, ', where ', definition, ' is defined'] : [place];
+	}
+
+	/** The lines to show for a finding. */
+	findingExcerpt(finding: Finding, options: ExcerptOptions): { source: PlaceSource; lines: ExcerptLine[] } | undefined {
+		const source = this.findingSource(finding);
+		if (!source) return undefined;
+		const lines = excerpt(source.text, source.ranges, options);
+		return {
+			source,
+			lines: lines.map(({ line, parts }) => ({ line: line + source.lineOffset, parts: parts.map(printableCode) })),
+		};
+	}
+
+	/** The name that a callee has in the file of its caller. */
+	#nameIn(caller: FunctionRef, callee: FunctionRef): string {
+		return (caller.location.original && callee.location.original?.name) || callee.name;
+	}
+
+	#bodyOf(fn: FunctionRef, source: PlaceSource): { start: number; end: number } | undefined {
+		const { original, script } = fn.location;
+		const record = this.sources.record(fn);
+		const authored = original && this.sources.authored(script, original.source);
+		if (!authored) return record;
+		const found = authored.functionAt(source.ranges[0]!.offset, record?.kind);
+		return found && { start: found.headEnd, end: found.end };
+	}
+
+	#urlPath(url: string): string {
+		const parsed = parseUrl(url);
+		if (!parsed || !/^https?:$/.test(parsed.protocol)) return printable(url, 100) || '(unknown script)';
+		const isOwnFile = this.#origins.has(parsed.origin) && parsed.pathname !== '/';
+		return printable((isOwnFile ? '' : parsed.host) + parsed.pathname);
+	}
+}
+
+/** `file:line:column` */
+export function formatPlace({ file, line, column }: Place): string {
+	return `${file}:${line}:${column}`;
+}
+
+/** A path relative to the project, as far as the source map tells. Bundlers add prefixes such as `webpack://app/./`. */
+export function authoredPath(source: string): string {
+	return source
+		.replace(/^webpack:\/\/[^/]*\//, '')
+		.replace(/\?.*$/s, '')
+		.replace(/^(\.{1,2}\/)+/, '');
+}
+
+/**
+ * Makes text from the traced application safe to print. Control characters could forge lines of the report or change
+ * the colors of a terminal, and invisible ones can hide text or change the reading direction.
+ */
+export function printable(text: string, maxLength: number = 200): string {
+	const cut = text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+	// The two excluded characters are harmless joiners, which emoji and some languages need.
+	return cut.replace(
+		/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu,
+		(character) => `\\u{${character.codePointAt(0)!.toString(16)}}`,
+	);
+}
+
+/** The same for source code, which can contain tabs and be long. */
+export function printableCode(code: string): string {
+	return code
+		.split('\t')
+		.map((part) => printable(part, Infinity))
+		.join('\t');
+}
+
+export function parseUrl(url: string): URL | undefined {
+	return URL.canParse(url) ? new URL(url) : undefined;
+}
+
+/** Length of the identifier or keyword at an offset, or 1 for anything else. */
+function wordLength(text: string, offset: number): number {
+	const word = /[#\p{ID_Continue}$]+/uy;
+	word.lastIndex = offset;
+	return word.exec(text)?.[0].length ?? 1;
+}

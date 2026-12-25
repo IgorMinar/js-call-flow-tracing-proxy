@@ -1,0 +1,196 @@
+/** Turns the differences between two trees into the findings of a report. */
+
+import { NodeType, type CausalTree } from '../trace/causal.ts';
+import { enclosingLabel, pairOf, type CallPair } from './call-graph.ts';
+import type { NodeDescriber } from './describe.ts';
+import type { PlacedDifference } from './noise.ts';
+import { childBefore, isInside, LoopKind, type Operation } from './tree-diff.ts';
+import type { CountRange, Finding, FindingKind } from './types.ts';
+
+const KINDS: Record<Exclude<Operation, 'moved'>, FindingKind> = {
+	missing: 'missing',
+	extra: 'extra',
+	replaced: 'replaced',
+	exception: 'outcome',
+	value: 'value',
+	'not-fired': 'not-fired',
+	canceled: 'canceled',
+	order: 'order',
+	await: 'await',
+};
+
+const LOOPS: Record<LoopKind, Finding['loop']> = {
+	[LoopKind.None]: undefined,
+	[LoopKind.Callback]: 'callback',
+	[LoopKind.Await]: 'await',
+	[LoopKind.Timer]: 'timer',
+};
+
+export interface ComparedMode {
+	tree: CausalTree;
+	describer: NodeDescriber;
+}
+
+/**
+ * Groups the differences between the same functions, because one cause often shows up at many places. `differences` has
+ * to be ranked, without moved calls. The groups are in the order of their most important difference, which comes first.
+ */
+export function groupDifferences(
+	a: ComparedMode,
+	b: ComparedMode,
+	differences: PlacedDifference[],
+): PlacedDifference[][] {
+	const groups = new Map<string, PlacedDifference[]>();
+	for (const difference of differences) {
+		const key = [
+			difference.operation,
+			isInCall(difference) ? '' : enclosingLabel(a.tree, difference.parentA),
+			difference.a === -1 ? '' : calledLabel(a.tree, difference.a),
+			difference.b === -1 ? '' : calledLabel(b.tree, difference.b),
+		].join();
+		const group = groups.get(key);
+		if (group) group.push(difference);
+		else groups.set(key, [difference]);
+	}
+	return [...groups.values()];
+}
+
+/**
+ * Creates one finding for each group. `seen` says in how many recordings of each mode the differences show up, and
+ * `countsOf` how often a call happened in them.
+ */
+export function createFindings(
+	a: ComparedMode,
+	b: ComparedMode,
+	groups: PlacedDifference[][],
+	seen: Finding['seen'],
+	countsOf: (pair: CallPair) => NonNullable<Finding['counts']>,
+): Finding[] {
+	const representatives = groups.map((group) => group[0]!);
+	return groups.map((group, index) => {
+		const difference = representatives[index]!;
+		const finding: Finding = {
+			...describeDifference(a, b, difference),
+			seen: { ...seen },
+			inLoop: difference.loop !== LoopKind.None,
+			contexts: new Set(group.map(({ signature }) => signature)).size,
+		};
+		const loop = LOOPS[difference.loop];
+		if (loop) finding.loop = loop;
+		const counts = loop && countsFor(a.tree, b.tree, difference, countsOf);
+		if (counts) finding.counts = counts;
+		if (difference.isCounted && counts && happens(counts.a) && happens(counts.b)) {
+			const fn = finding.a ?? finding.b;
+			if (fn) Object.assign(finding, { kind: 'count', a: finding.a ?? fn, b: finding.b ?? fn });
+		}
+		const cause = findCause(a.tree, b.tree, representatives, index);
+		if (cause !== -1) finding.consequenceOf = cause;
+		return finding;
+	});
+}
+
+/** How often the call of a finding about a single call happened. */
+function countsFor(
+	treeA: CausalTree,
+	treeB: CausalTree,
+	{ operation, a, b }: PlacedDifference,
+	countsOf: (pair: CallPair) => NonNullable<Finding['counts']>,
+): Finding['counts'] {
+	if (operation !== 'missing' && operation !== 'extra') return undefined;
+	return countsOf(a === -1 ? pairOf(treeB, b) : pairOf(treeA, a));
+}
+
+function happens([min]: CountRange): boolean {
+	return min > 0;
+}
+
+/** Whether the difference is in the call itself, and not in what is around it. */
+function isInCall({ operation }: PlacedDifference): boolean {
+	return operation === 'exception' || operation === 'value';
+}
+
+function calledLabel(tree: CausalTree, node: number): string {
+	return `${tree.type[node]} ${tree.label[node]} ${tree.callback[node]}`;
+}
+
+type Description = Pick<Finding, 'kind' | 'in' | 'after' | 'a' | 'b' | 'path' | 'waitsIn'>;
+
+function describeDifference(a: ComparedMode, b: ComparedMode, difference: PlacedDifference): Description {
+	const { operation, a: nodeA, b: nodeB } = difference;
+	// It's described from the side of A, unless it only exists in B.
+	const [mode, node, parent, after] =
+		nodeA === -1
+			? [b, nodeB, difference.parentB, difference.afterB]
+			: [a, nodeA, difference.parentA, difference.afterA];
+	const { tree, describer } = mode;
+	const { caught } = difference;
+	// An exception is described where it was caught.
+	const place = caught !== undefined ? tree.parent[caught]! : operation === 'value' ? node : parent;
+	const lastCommon = caught !== undefined ? childBefore(tree, caught) : operation === 'value' ? -1 : after;
+	const path = describer.pathFrom(place);
+	const isOneCall = operation !== 'replaced' && operation !== 'order';
+	if (tree.type[node] === NodeType.Registration && isOneCall) {
+		// Say that the callback is scheduled and not called.
+		path.unshift(describer.stepOf(node)!);
+	}
+	const description: Description = {
+		kind: KINDS[operation as Exclude<Operation, 'moved'>],
+		in: describer.placeOf(place),
+		path,
+	};
+	const last = lastCommon === -1 ? undefined : describer.functionOf(lastCommon);
+	if (last) description.after = last;
+	if (operation === 'await') description.waitsIn = tree.isAfterAwait[node] === 1 ? 'a' : 'b';
+	// For `not-fired`, the registration whose callback didn't run has no function.
+	const fnA = nodeA === -1 ? undefined : a.describer.functionOf(nodeA);
+	const fnB = nodeB === -1 ? undefined : b.describer.functionOf(nodeB);
+	if (fnA) description.a = fnA;
+	if (fnB) description.b = fnB;
+	if (operation === 'canceled' && description.in.type === 'call')
+		description[nodeA === -1 ? 'b' : 'a'] = description.in.fn;
+	return description;
+}
+
+/**
+ * Finds the earliest finding that probably caused another one, or returns -1. After a divergence in a function,
+ * everything that ran later in its callers can differ because of it, and so can everything that the function started
+ * after that point. For unrelated callbacks there is no way to tell.
+ */
+function findCause(a: CausalTree, b: CausalTree, differences: PlacedDifference[], index: number): number {
+	const later = differences[index]!;
+	for (let candidate = 0; candidate < index; candidate++) {
+		const earlier = differences[candidate]!;
+		if (earlier.loop > later.loop) continue;
+		const inA = isConsequence(a, placeInA(earlier), placeInA(later));
+		if (inA && isConsequence(b, placeInB(earlier), placeInB(later))) return candidate;
+	}
+	return -1;
+}
+
+/** Where a difference is in one of the trees. */
+interface Place {
+	parent: number;
+	after: number;
+	position: number;
+}
+
+function placeInA({ parentA, afterA, positionA }: PlacedDifference): Place {
+	return { parent: parentA, after: afterA, position: positionA };
+}
+
+function placeInB({ parentB, afterB, positionB }: PlacedDifference): Place {
+	return { parent: parentB, after: afterB, position: positionB };
+}
+
+function isConsequence(tree: CausalTree, earlier: Place, later: Place): boolean {
+	// At the top, scripts and events are independent of each other.
+	if (earlier.parent === 0 || later.position < earlier.position) return false;
+	if (later.parent === earlier.parent) return later.after === earlier.after;
+	if (isInside(tree, earlier.parent, later.parent)) {
+		// A caller goes on only when the function returns, and not when a callback of the function does.
+		const unit = tree.unit[earlier.parent];
+		return unit === tree.unit[later.parent] || unit === later.parent;
+	}
+	const start = earlier.after === -1 ? earlier.parent : tree.subtreeEnd[earlier.after]!;
+	return isInside(tree, later.parent, earlier.parent) && later.parent >= start;
+}

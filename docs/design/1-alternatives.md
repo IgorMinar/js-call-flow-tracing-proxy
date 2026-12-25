@@ -127,7 +127,7 @@ Compare the causal trees from the top, skip identical parts, and align the rest.
 | `@jridgewell/trace-mapping`    | MIT        | Reading the application's source maps         |
 | `playwright-core`              | Apache-2.0 | Starting browsers                             |
 
-Development only: TypeScript, Vitest, tsdown, cspell and changesets, as in Web Fragments, Oxfmt and Oxlint, and `fast-check` for property tests.
+Development only: TypeScript, Vitest, tsdown, cspell and changesets, as in Web Fragments, Oxfmt and Oxlint, `fast-check` for property tests, and React and Web Fragments as applications to test with.
 
 ## Known limits
 

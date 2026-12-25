@@ -1,0 +1,410 @@
+/** What the HTML report contains, prepared so that the page only has to show it. */
+import type { DiffReport, Finding, FindingKind, FunctionRef, ModeSummary, PathStep, Verdict } from '../diff/types.ts';
+import { formatPlace, parseUrl, type PlaceSource, printable, printableCode, ReportView } from './report-view.ts';
+import {
+	describeCause,
+	describeLoop,
+	describeRepeat,
+	difference,
+	headline,
+	KIND_LABELS,
+	nextStep,
+	type Phrase,
+	sides,
+	times,
+	verdictDetails,
+} from './wording.ts';
+
+/** A number is an index in `ReportData.functions`. */
+export type RichText = (string | number)[];
+
+export interface ReportData {
+	verdict: Verdict;
+	headline: RichText;
+	details: string;
+	modes: { a: ModeData; b: ModeData };
+	notes: string[];
+	functions: FunctionData[];
+	findings: FindingData[];
+	kindLabels: Record<FindingKind, string>;
+	reorderings: { description: string; a: PathData; b: PathData }[];
+	/** One sentence for each. */
+	repeats: RichText[];
+	noise: { path: PathData; count: number }[];
+	unmatched: { a: LinkData[]; b: LinkData[]; functionsOnlyInA: number; functionsOnlyInB: number };
+	transparent: LinkData[];
+	files: FileData[];
+	trees?: { a: TreeData; b: TreeData };
+}
+
+export interface ModeData extends Omit<ModeSummary, 'url'> {
+	url: LinkData;
+}
+
+export interface LinkData {
+	text: string;
+	/** Only for addresses that are safe to open. */
+	href?: string;
+}
+
+export interface FunctionData {
+	/** Undefined for an anonymous function. */
+	name?: string;
+	/** `file:line:column` */
+	place: string;
+	isTopLevel?: true;
+	/** Where it is in `files`. */
+	embedded?: { file: number; line: number; column: number };
+	/** The script that the browser received, when `place` is in an authored file. */
+	served?: string;
+	url?: string;
+	editor?: string;
+}
+
+/** Outermost first. */
+export type PathData = RichText;
+
+export interface FindingData {
+	kind: FindingKind;
+	title: RichText;
+	in: RichText;
+	after?: number;
+	a: RichText;
+	b: RichText;
+	/** Whether the function in `a` and `b` is at this place in A and B. Otherwise it's only there in the other version. */
+	hasPlace: { a: boolean; b: boolean };
+	path: PathData;
+	next: RichText;
+	seen: { a: number; b: number };
+	/** What repeats the code around it. */
+	loop?: string;
+	/** How often each version makes the call. */
+	counts?: { a: string; b: string };
+	contexts: number;
+	consequenceOf?: number;
+	source?: {
+		place: string;
+		embedded: { file: number; line: number; column: number };
+		editor?: string;
+		lines: { line: number; parts: string[] }[];
+	};
+}
+
+/** A source file, or the parts of it that matter when it's large. */
+export interface FileData {
+	name: string;
+	isComplete: boolean;
+	parts: { line: number; column: number; text: string }[];
+}
+
+/** Lines of an execution tree in the order of the calls. The arrays have one entry for each line. */
+export interface TreeData {
+	depths: number[];
+	/** A function, or the description of a callback or a script. */
+	steps: (number | string)[];
+	/** `[line, times]` for calls that ran several times in a row. */
+	repeats: [number, number][];
+	/** The lines where the versions differ. */
+	different: number[];
+	/** Lines that were left out before and after, because the tree is too large. */
+	isCutAtStart: boolean;
+	isCutAtEnd: boolean;
+}
+
+/** One line of an execution tree. The lines come in the order of the calls, and `depth` tells how they nest. */
+export interface TreeLine {
+	/** 0 for a script or an event. */
+	depth: number;
+	step: PathStep;
+	/** How many times in a row the call ran, when it's more than one. */
+	times?: number;
+	/** Marks where the versions differ. The report opens the tree there. */
+	differs?: boolean;
+}
+
+export interface EditorOptions {
+	/**
+	 * Address that opens a file. `{path}` is the absolute path, for example `vscode://file{path}:{line}:{column}`, or
+	 * `idea://open?file={path}&line={line}`.
+	 */
+	url: string;
+	/** Folder of the application's source code. The paths in its source maps are relative to it. */
+	root: string;
+}
+
+/** Large files are reduced to the parts around the functions in the report. */
+const LARGEST_WHOLE_FILE = 300_000;
+const LARGEST_TOTAL = 5_000_000;
+const PART_RADIUS = 3_000;
+/** Findings beyond this number link to the application instead of to source code in the report. */
+const FINDINGS_WITH_FILES = 200;
+const TREE_LINES_AROUND_DIFFERENCE = 25_000;
+
+export class ReportDataBuilder {
+	readonly #report: DiffReport;
+	readonly #view: ReportView;
+	readonly #editor: EditorOptions | undefined;
+	readonly #functions: FunctionData[] = [];
+	readonly #functionIndex = new Map<string, number>();
+	readonly #files: { source: PlaceSource; offsets: number[] }[] = [];
+	readonly #fileIndex = new Map<string, number>();
+
+	constructor(report: DiffReport, view: ReportView, editor?: EditorOptions) {
+		this.#report = report;
+		this.#view = view;
+		this.#editor = editor;
+	}
+
+	build(trees?: { a: Iterable<TreeLine>; b: Iterable<TreeLine> }): ReportData {
+		const report = this.#report;
+		const { unmatched } = report;
+		return {
+			verdict: report.verdict,
+			headline: this.#text(headline(report)),
+			details: verdictDetails(report),
+			modes: { a: mode(report.a), b: mode(report.b) },
+			notes: report.notes.map((note) => printable(note, 1000)),
+			findings: report.findings.map((finding, index) => this.#finding(finding, index < FINDINGS_WITH_FILES)),
+			kindLabels: KIND_LABELS,
+			reorderings: report.reorderings.map(({ description, a, b }) => ({
+				description: printable(description, 1000),
+				a: this.#path(a),
+				b: this.#path(b),
+			})),
+			repeats: report.repeats.map((repeat) => this.#text(describeRepeat(repeat))),
+			noise: report.noise.map(({ path, count }) => ({ path: this.#path(path), count })),
+			unmatched: {
+				a: unmatched.scriptsOnlyInA.map(link),
+				b: unmatched.scriptsOnlyInB.map(link),
+				functionsOnlyInA: unmatched.functionsOnlyInA,
+				functionsOnlyInB: unmatched.functionsOnlyInB,
+			},
+			transparent: report.transparent.map(link),
+			...(trees ? { trees: { a: this.#tree(trees.a), b: this.#tree(trees.b) } } : {}),
+			// Last, because everything above adds to them.
+			functions: this.#functions,
+			files: this.#fileData(),
+		};
+	}
+
+	#finding(finding: Finding, withFiles: boolean): FindingData {
+		const embed = { withFiles };
+		const { kind, after, seen, counts, contexts, consequenceOf } = finding;
+		const loop = describeLoop(finding);
+		const { a, b } = sides(finding);
+		const excerpt = this.#view.findingExcerpt(finding, { before: 3, after: 6, width: 160 });
+		const range = excerpt?.source.ranges[0];
+		const position = excerpt && range && excerpt.source.text.positionAt(range.offset);
+		const place =
+			excerpt && position
+				? { file: excerpt.source.file, line: position.line + excerpt.source.lineOffset, column: position.column }
+				: undefined;
+		return {
+			kind,
+			title: this.#text(difference(finding), embed),
+			in: [this.#step(finding.in, embed)],
+			...(after ? { after: this.#fn(after, embed) } : {}),
+			a: this.#text(a, embed),
+			b: this.#text(b, embed),
+			hasPlace: { a: finding.a !== undefined, b: finding.b !== undefined },
+			path: this.#path(finding.path, embed),
+			next: this.#text(nextStep(finding, this.#view.placeToOpen(finding)), embed),
+			seen,
+			...(loop === undefined ? {} : { loop }),
+			...(counts ? { counts: { a: times(counts.a), b: times(counts.b) } } : {}),
+			contexts,
+			...(consequenceOf === undefined ? {} : { consequenceOf }),
+			...(excerpt && place && withFiles
+				? {
+						source: {
+							place: formatPlace(place),
+							embedded: this.#embed(excerpt.source, range!.offset),
+							...this.#editorLink(place.file, place.line, place.column, excerpt.source.isAuthored),
+							lines: excerpt.lines,
+						},
+					}
+				: {}),
+		};
+	}
+
+	#text(phrase: Phrase, options?: { withFiles: boolean }): RichText {
+		return phrase
+			.filter((part) => part !== '')
+			.map((part) => (typeof part === 'string' ? printable(part, 1000) : this.#fn(part, options)));
+	}
+
+	#path(path: readonly PathStep[], options?: { withFiles: boolean }): PathData {
+		return this.#view
+			.withoutRepeatedScript(path)
+			.map((step) => this.#step(step, options))
+			.reverse();
+	}
+
+	#step(step: PathStep, options?: { withFiles: boolean }): string | number {
+		switch (step.type) {
+			case 'call':
+				return this.#fn(step.fn, options);
+			case 'async':
+				return printable(describeCause(step.cause));
+			case 'root':
+				return printable(step.label);
+		}
+	}
+
+	/** Adds a function to the report once, and returns its index. */
+	#fn(fn: FunctionRef, { withFiles }: { withFiles: boolean } = { withFiles: true }): number {
+		const { script, line, column, url } = fn.location;
+		const key = `${script}:${line}:${column}:${fn.name}`;
+		const known = this.#functionIndex.get(key);
+		if (known !== undefined) return known;
+
+		const { original } = fn.location;
+		const place = this.#view.place(fn);
+		const name = this.#view.name(fn);
+		const source = withFiles ? this.#view.source(fn) : undefined;
+		const data: FunctionData = {
+			...(name ? { name } : {}),
+			place: formatPlace(place),
+			...(this.#view.isTopLevel(fn) ? { isTopLevel: true } : {}),
+			...(source ? { embedded: this.#embed(source, source.ranges[0]!.offset) } : {}),
+			...(original ? { served: formatPlace(this.#view.servedPlace(fn)) } : {}),
+			...(link(url).href ? { url: link(url).href! } : {}),
+			...this.#editorLink(place.file, place.line, place.column, Boolean(original)),
+		};
+		this.#functionIndex.set(key, this.#functions.length);
+		return this.#functions.push(data) - 1;
+	}
+
+	/** Remembers that the report needs this part of a file. */
+	#embed(source: PlaceSource, offset: number): { file: number; line: number; column: number } {
+		let file = this.#fileIndex.get(source.key);
+		if (file === undefined) {
+			file = this.#files.push({ source, offsets: [] }) - 1;
+			this.#fileIndex.set(source.key, file);
+		}
+		this.#files[file]!.offsets.push(offset);
+		const { line, column } = source.text.positionAt(offset);
+		return { file, line: line + source.lineOffset, column };
+	}
+
+	#fileData(): FileData[] {
+		let total = 0;
+		return this.#files.map(({ source, offsets }) => {
+			const { text, lineOffset, file } = source;
+			const { length } = text.content;
+			const isComplete = length <= LARGEST_WHOLE_FILE && total + length <= LARGEST_TOTAL;
+			const ranges = isComplete ? [{ start: 0, end: length }] : partsAround(offsets, length);
+			for (const { start, end } of ranges) total += end - start;
+			return {
+				name: file,
+				isComplete,
+				parts: ranges.map(({ start, end }) => {
+					const { line, column } = text.positionAt(start);
+					return { line: line + lineOffset, column, text: printableLines(text.content.slice(start, end)) };
+				}),
+			};
+		});
+	}
+
+	#editorLink(file: string, line: number, column: number, isAuthored: boolean): { editor?: string } {
+		if (!this.#editor || !isAuthored) return {};
+		const { url, root } = this.#editor;
+		// The path comes from the application's source map. It must not lead out of the source folder.
+		const steps = file.split('/').filter((step) => step !== '' && step !== '.' && step !== '..');
+		const path = ['', ...root.split(/[\\/]+/).filter(Boolean), ...steps].join('/');
+		const href = url
+			.replaceAll('{path}', path.split('/').map(encodeURIComponent).join('/').replaceAll('%3A', ':'))
+			.replaceAll('{line}', String(line))
+			.replaceAll('{column}', String(column));
+		const { protocol } = parseUrl(href) ?? {};
+		return protocol && !/^(javascript|data|blob|vbscript):$/.test(protocol) ? { editor: href } : {};
+	}
+
+	#tree(lines: Iterable<TreeLine>): TreeData {
+		const { window, isCutAtStart, isCutAtEnd } = linesAroundDifference(lines, TREE_LINES_AROUND_DIFFERENCE);
+		const tree: TreeData = { depths: [], steps: [], repeats: [], different: [], isCutAtStart, isCutAtEnd };
+		window.forEach(({ depth, step, times, differs }, index) => {
+			if (step.type === 'call' && !step.fn.location.original) {
+				const original = this.#view.sources.originalOf(step.fn);
+				if (original) step.fn.location.original = original;
+			}
+			tree.depths.push(depth);
+			tree.steps.push(this.#step(step, { withFiles: false }));
+			if (times !== undefined && times > 1) tree.repeats.push([index, times]);
+			if (differs) tree.different.push(index);
+		});
+		return tree;
+	}
+}
+
+function mode({ label, url, browser, recordings, calls, functions, warnings }: ModeSummary): ModeData {
+	return {
+		label: printable(label),
+		url: link(url),
+		...(browser ? { browser: printable(browser) } : {}),
+		recordings,
+		calls,
+		functions,
+		warnings: warnings.map((warning) => printable(warning, 1000)),
+	};
+}
+
+/** Only web addresses become links. An application can put anything in a URL, such as `javascript:`. */
+function link(url: string): LinkData {
+	const isWebAddress = /^https?:$/.test(parseUrl(url)?.protocol ?? '');
+	return { text: printable(url), ...(isWebAddress ? { href: url } : {}) };
+}
+
+function printableLines(text: string): string {
+	return text
+		.split(/\r?\n/)
+		.map((line) => printableCode(line))
+		.join('\n');
+}
+
+function partsAround(offsets: readonly number[], length: number): { start: number; end: number }[] {
+	const parts: { start: number; end: number }[] = [];
+	for (const offset of offsets.toSorted((x, y) => x - y)) {
+		const start = Math.max(0, offset - PART_RADIUS);
+		const end = Math.min(length, offset + PART_RADIUS);
+		const previous = parts.at(-1);
+		if (previous && start <= previous.end) previous.end = end;
+		else parts.push({ start, end });
+	}
+	return parts;
+}
+
+/** Keeps the lines around the first difference, and the callers of the first line that is kept. */
+export function linesAroundDifference(
+	lines: Iterable<TreeLine>,
+	radius: number,
+): { window: TreeLine[]; isCutAtStart: boolean; isCutAtEnd: boolean } {
+	let window: TreeLine[] = [];
+	let isCutAtStart = false;
+	let linesAfter = 0;
+	let isAfterDifference = false;
+	for (const line of lines) {
+		if (isAfterDifference && ++linesAfter > radius) return { window, isCutAtStart, isCutAtEnd: true };
+		window.push(line);
+		isAfterDifference ||= line.differs === true;
+		if (!isAfterDifference && window.length >= 2 * radius) {
+			window = withoutStart(window, radius);
+			isCutAtStart = true;
+		}
+	}
+	return { window, isCutAtStart, isCutAtEnd: false };
+}
+
+function withoutStart(lines: TreeLine[], count: number): TreeLine[] {
+	const kept = lines.slice(-count);
+	const callers: TreeLine[] = [];
+	let depth = kept[0]!.depth;
+	for (let index = lines.length - count - 1; index >= 0 && depth > 0; index--) {
+		const line = lines[index]!;
+		if (line.depth < depth) {
+			callers.unshift(line);
+			depth = line.depth;
+		}
+	}
+	return [...callers, ...kept];
+}

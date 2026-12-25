@@ -74,6 +74,14 @@ export interface ScriptRecord {
 	skipped?: string;
 }
 
+/** An error, or a rejected promise, that the application didn't catch. */
+export interface UncaughtError {
+	message: string;
+	/** The script that threw it, and the line in it. Browsers don't tell it for promises. */
+	url?: string;
+	line?: number;
+}
+
 export interface RecordingInfo {
 	version: 1;
 	tool: string;
@@ -89,6 +97,10 @@ export interface RecordingInfo {
 	incomplete: boolean;
 	/** Things that make the recording less faithful, such as a relaxed policy or an uninstrumented script. */
 	warnings: string[];
+	/** Errors that the application didn't catch, without repeats. */
+	errors?: UncaughtError[];
+	/** Why the scenario failed, for example because it waited for a button that never came. The recording ends there. */
+	scenarioError?: string;
 }
 
 /**

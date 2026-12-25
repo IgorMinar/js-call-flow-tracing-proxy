@@ -1,0 +1,189 @@
+/** Rules that hide the code of well-known frameworks from a comparison. */
+
+import type { FunctionRecord, ScriptRecord } from '../trace/types.ts';
+import { isBundlerHelper } from './bundler-helpers.ts';
+import type { TransparentRule } from './compare.ts';
+
+/** A text or a function name that only the runtime of Web Fragments has. */
+interface Marker {
+	/** Texts that minifiers keep. */
+	text: RegExp;
+	/** Whether it proves that this is Web Fragments. The others only show how far its code goes. */
+	isProof: boolean;
+	/** Whether it's in the last class of the runtime. */
+	isAtEnd?: boolean;
+}
+
+const MARKERS: Marker[] = [
+	{ text: /\breframed:(?:initialized|references|metadata|navigate)/g, isProof: true },
+	{ text: /\bWeb Fragments: reframed/g, isProof: true },
+	{ text: /\bweb-fragments:loaded\b/g, isProof: true },
+	{ text: /@layer web-fragments-defaults\b/g, isProof: true },
+	{ text: /<web-fragment-host> is missing\b/g, isProof: true },
+	{ text: /<web-fragment> (?:is missing|contains a)\b/g, isProof: true, isAtEnd: true },
+	{ text: /\bthis copy of web-fragments didn't register\b/g, isProof: true, isAtEnd: true },
+	{ text: /\bwf-html, ?wf-head, ?wf-body\b/g, isProof: true },
+	{ text: /\bwf-(?:document|html|head|body)\b/g, isProof: false },
+	{ text: /\.whenDefined\(\s*["'`]web-fragment-host["'`]/g, isProof: false, isAtEnd: true },
+	// `writable-dom`, which is a part of the runtime.
+	{ text: /createHTMLDocument\(\s*(?:""|''|``)\s*\)/g, isProof: false },
+	{ text: /<!DOCTYPE html><body><template>/g, isProof: false },
+];
+
+/** Functions that have these names in code that isn't minified. */
+const FUNCTION_NAMES = new Set([
+	'reframedDomInsertion',
+	'executeScriptsInPiercedFragment',
+	'attachScriptsToIframe',
+	'patchSpecialHtmlElement',
+	'initializeMainContext',
+	'initializeMainContextPatchesInFrame',
+	'monkeyPatchDOMInsertionMethods',
+	'monkeyPatchMiscNodeMethods',
+	'monkeyPatchHistoryAPI',
+	'initializeIFrameContext',
+	'reframeWithFetch',
+	'reframeFromTarget',
+	'createWritableDOMStream',
+	'redirectSheetMutations',
+	'initializeWebFragments',
+]);
+
+/**
+ * The files of the package: installed, prepared by Vite's development server, or in the repository of Web Fragments
+ * itself.
+ */
+const PACKAGE = /(?:^|\/)(?:(?:node_modules|packages)\/web-fragments\/(?:dist|src)\/|\.vite\/deps\/web-fragments\.js$)/;
+
+/** An application can mention one of the texts, but hardly several of them close together. */
+const MIN_PROOFS = 3;
+/** The runtime has no part of this length without a marker. In characters. */
+const MAX_GAP = 16_000;
+/**
+ * Small functions right before or after the runtime that belong to it: its `assert()`, a bundler's CommonJS wrapper, and
+ * `initializeWebFragments()`.
+ */
+const HELPERS = /console\.assert\(|\bexports:\s*\{\s*\}|\.define\(\s*["'`]web-fragment(?:-host)?["'`]/;
+const MAX_HELPER_DISTANCE = 300;
+const MAX_HELPER_LENGTH = 400;
+
+/**
+ * Hides the runtime of Web Fragments, so that an application with it can be compared with the same application without
+ * it. The runtime is recognized by the path of its files, if the URL or a source map has it, and by its content. It's
+ * usually part of the application's own bundle, where its functions have other names in every build.
+ *
+ * ```ts
+ * compareRecordings(without, withFragments, { transparent: webFragments() });
+ * ```
+ */
+export function webFragments(): TransparentRule {
+	const runtimes = new Map<string, Set<number>>();
+	return (script, fn, { readSource, authoredPath }) => {
+		if (isInPackage(script.url) || isInPackage(authoredPath() ?? '')) return true;
+		let functions = runtimes.get(script.hash);
+		if (!functions) runtimes.set(script.hash, (functions = findCode(script, readSource(script.hash) ?? '')));
+		return functions.has(fn.index);
+	};
+}
+
+/** Presets by the name that people use to select them. */
+export const PRESETS: Record<string, () => TransparentRule> = { 'web-fragments': webFragments };
+
+function isInPackage(path: string): boolean {
+	return PACKAGE.test(path.replace(/[?#].*$/s, ''));
+}
+
+interface TextRange {
+	start: number;
+	end: number;
+}
+
+interface RuntimeText {
+	/** From the first to the last marker. */
+	range: TextRange;
+	/** Markers in functions that a minifier moved to their only call, which is in the application's code. */
+	moved: TextRange[];
+}
+
+/** A script that does nothing else than to start the runtime. */
+const STARTER =
+	/^\s*import\s*\{\s*initializeWebFragments(?:\s+as\s+(?<alias>[\w$]+))?\s*\}\s*from\s*["'][^"']+["'];?\s*(?:\k<alias>|initializeWebFragments)\(\s*\);?\s*$/;
+
+/** Returns the indexes of the functions that are only there because of Web Fragments. */
+function findCode(script: ScriptRecord, source: string): Set<number> {
+	if (script.functions.length === 1) return new Set(STARTER.test(withoutComments(source)) ? [0] : []);
+	const runtime = findRuntime(script, source);
+	if (runtime.size === 0) return runtime;
+	const others = script.functions.filter(({ index, kind }) => !runtime.has(index) && kind !== 'toplevel');
+	// The published package has nothing else than the runtime and what its bundler added.
+	if (others.every((fn) => isBundlerHelper(script, fn, source))) runtime.add(0);
+	return runtime;
+}
+
+function withoutComments(source: string): string {
+	return source.replaceAll(/\/\*.*?\*\/|^\s*\/\/[^\n]*$/gms, '');
+}
+
+/** Returns the indexes of the functions that belong to the runtime of Web Fragments. */
+function findRuntime({ functions }: ScriptRecord, source: string): Set<number> {
+	const runtime = new Set<number>();
+	const isAround = (inner: TextRange, { start, end }: TextRange): boolean => start <= inner.start && end >= inner.end;
+	const isSmall = ({ start, end }: TextRange): boolean => end - start <= MAX_HELPER_LENGTH;
+	for (const { range, moved } of findRuntimeTexts(functions, source)) {
+		/** The functions around the runtime: the top level, and in some bundles a function for each module. */
+		const containers = functions.filter((fn) => isAround(range, fn));
+		const siblings = functions.filter(({ parent }) => parent === containers.at(-1)?.index);
+		const isHelper = (fn: TextRange): boolean => isSmall(fn) && HELPERS.test(source.slice(fn.start, fn.end));
+		let { start, end } = range;
+		for (const fn of siblings) {
+			if (fn.start >= end + MAX_HELPER_DISTANCE) break;
+			if (fn.end > start && (fn.start < end || isHelper(fn))) end = Math.max(end, fn.end);
+		}
+		for (const fn of siblings.reverse()) {
+			if (fn.end <= start - MAX_HELPER_DISTANCE) break;
+			if (fn.start < end && (fn.end > start || isHelper(fn))) start = Math.min(start, fn.start);
+		}
+		const isContainer = new Set(containers);
+		for (const fn of functions) {
+			const isInRange = fn.start < end && fn.end > start;
+			const isMoved = isSmall(fn) && moved.some((marker) => isAround(marker, fn));
+			if ((isInRange || isMoved) && !isContainer.has(fn)) runtime.add(fn.index);
+		}
+		// A container that has nothing else is part of the runtime too.
+		for (const { index } of containers.reverse()) {
+			if (functions.some((fn) => fn.parent === index && !runtime.has(fn.index))) break;
+			runtime.add(index);
+		}
+	}
+	return runtime;
+}
+
+function findRuntimeTexts(functions: FunctionRecord[], source: string): RuntimeText[] {
+	const found: (TextRange & { proof: string | undefined; isAtEnd: boolean })[] = [];
+	for (const { text, isProof, isAtEnd = false } of MARKERS) {
+		for (const match of source.matchAll(text)) {
+			const start = match.index;
+			found.push({ start, end: start + match[0].length, proof: isProof ? match[0] : undefined, isAtEnd });
+		}
+	}
+	for (const { name, start, end } of functions) {
+		if (FUNCTION_NAMES.has(name)) found.push({ start, end, proof: name, isAtEnd: false });
+	}
+	found.sort((a, b) => a.start - b.start);
+
+	const groups: (typeof found)[] = [];
+	let groupEnd = -Infinity;
+	for (const marker of found) {
+		if (marker.start - groupEnd > MAX_GAP) groups.push([]);
+		groups.at(-1)!.push(marker);
+		groupEnd = Math.max(groupEnd, marker.end);
+	}
+	return groups
+		.filter((group) => new Set(group.flatMap(({ proof }) => proof ?? [])).size >= MIN_PROOFS)
+		.map((group) => {
+			const last = group.findLastIndex(({ isAtEnd }) => isAtEnd);
+			const ordered = last === -1 ? group : group.slice(0, last + 1);
+			const end = Math.max(...ordered.map((marker) => marker.end));
+			return { range: { start: group[0]!.start, end }, moved: group.slice(ordered.length) };
+		});
+}

@@ -1,6 +1,6 @@
 {
 	"version": "0.2",
-	"ignorePaths": ["pnpm-lock.yaml", "/test/fixtures/**"],
+	"ignorePaths": ["pnpm-lock.yaml", "/test/fixtures/**", "/src/report/snapshots/**"],
 	"useGitignore": true,
 	"dictionaryDefinitions": [
 		{

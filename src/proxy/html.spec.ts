@@ -1,0 +1,346 @@
+// cspell:ignore notit onfoo eacute
+
+import { createHash } from 'node:crypto';
+import { describe, expect, test } from 'vitest';
+import { DocumentRecord, ScriptHints } from './documents.ts';
+import { rewriteHtml, type HtmlContext, type InlineScript } from './html.ts';
+
+const sha256 = (text: string) => `sha256-${createHash('sha256').update(text).digest('base64')}`;
+const RUNTIME = '<script nonce="P">RUNTIME</script>';
+
+interface Options extends Partial<Omit<HtmlContext, 'document' | 'detachedScripts' | 'instrument'>> {
+	policies?: string[];
+	chunkSize?: number;
+	instrument?: (script: InlineScript) => string | undefined;
+}
+
+async function rewrite(
+	html: string | Buffer,
+	{ policies = [], chunkSize = Infinity, instrument, ...options }: Options = {},
+) {
+	const document = new DocumentRecord('P');
+	document.policies.push(...policies);
+	const detachedScripts = new ScriptHints();
+	const scripts: InlineScript[] = [];
+	const warnings: string[] = [];
+	const context: HtmlContext = {
+		url: 'https://app.test/dir/page',
+		type: 'document',
+		encoding: 'utf-8',
+		document,
+		detachedScripts,
+		reportOnlyPolicies: [],
+		relaxation: { scriptSource: "'nonce-P'", connectSources: ['wss://app.test/__ft/'], trustedTypesPolicy: 'ft' },
+		runtime: 'RUNTIME',
+		guard: 'GUARD;',
+		instrument: async (script) => {
+			scripts.push(script);
+			return instrument ? instrument(script) : `/*I*/${script.source}`;
+		},
+		isExcluded: (url) => url.includes('excluded'),
+		warn: (message) => warnings.push(message),
+		...options,
+	};
+	const input = Buffer.from(html);
+	async function* chunks() {
+		for (let start = 0; start < input.length; start += chunkSize) yield input.subarray(start, start + chunkSize);
+	}
+	const output: Buffer[] = [];
+	for await (const chunk of rewriteHtml(chunks(), context)) output.push(chunk);
+	const bytes = Buffer.concat(output);
+	return { bytes, html: bytes.toString(), document, detachedScripts, scripts, warnings };
+}
+
+describe('the runtime', () => {
+	test.each([
+		[
+			'after <head>',
+			'<!doctype html><html><head><title>x</title></head>',
+			`<!doctype html><html><head>${RUNTIME}<title>x</title></head>`,
+		],
+		[
+			'before the first element',
+			'<!doctype html>\n<!-- c -->\n<title>x',
+			`<!doctype html>\n<!-- c -->\n${RUNTIME}<title>x`,
+		],
+		['before a body with a handler', '<html><body onload="a()">', `<html>${RUNTIME}<body __ft="" onload="/*I*/a()">`],
+		['before the first text', '\n text <b>x</b>', `${RUNTIME}\n text <b>x</b>`],
+		['before the first script', '<script>a()</script>', `${RUNTIME}<script>/*I*/a()</script>`],
+		['in an empty document', '', RUNTIME],
+		['before a meta policy', '<meta charset=utf-8>', `${RUNTIME}<meta charset=utf-8>`],
+	])('goes %s', async (_name, input, expected) => {
+		expect((await rewrite(input)).html).toBe(expected);
+	});
+
+	test("isn't added to fragments", async () => {
+		const { html } = await rewrite('<p>x</p><script>a()</script>', { type: 'fragment' });
+		expect(html).toBe('<p>x</p><script>GUARD;/*I*/a()</script>');
+	});
+});
+
+test('everything that is not a script keeps its bytes, however the input is split', async () => {
+	const page = Buffer.concat([
+		Buffer.from(
+			'<!DOCTYPE html>\r\n<HTML lang=en><head><meta charset="windows-1252">\r\n<TITLE>a &amp b &copy;</TITLE>',
+		),
+		Buffer.from(
+			'<style>a>b{content:"\xe9"}</style></head><body class=\'x\' class="y"><p>caf\xe9 \x80 \xff &notit; &#0;<br/>',
+			'latin1',
+		),
+		Buffer.from(
+			'<table><p>misplaced</table></p><textarea>\n<script>no()</script></textarea><!-- <script>no()</script> -->',
+		),
+		Buffer.from(
+			'<svg viewBox="0 0 1 1"><path d="M0"/><![CDATA[ <b> ]]></svg><b><i></b></i></nothing>\0<a href=x?a=1&b=2>',
+		),
+		Buffer.from(
+			'<script type="text/template"><p></script><xmp><b></xmp><![if IE]><plaintext></body> \r \xe9',
+			'latin1',
+		),
+	]);
+	for (const chunkSize of [1, 2, 3, 7, 50, Infinity]) {
+		const { bytes } = await rewrite(page, { type: 'fragment', encoding: undefined, chunkSize });
+		expect(bytes.toString('latin1')).toBe(page.toString('latin1'));
+	}
+});
+
+test('the result does not depend on how the input is split', async () => {
+	const page = `<!doctype html><title>é</title><script>a("é😀")</script><body onload="b('é')"><p>text
+		<iframe srcdoc="&lt;script&gt;c('é')&lt;/script&gt;"></iframe><script type=module>d()</script>end`;
+	const { html } = await rewrite(page);
+	for (const chunkSize of [1, 2, 3, 7, 50]) expect((await rewrite(page, { chunkSize })).html).toBe(html);
+});
+
+test('text is passed on without waiting for the next tag', async () => {
+	const context: HtmlContext = {
+		document: new DocumentRecord('P'),
+		detachedScripts: new ScriptHints(),
+		url: 'https://app.test/',
+		type: 'fragment',
+		encoding: 'utf-8',
+		reportOnlyPolicies: [],
+		relaxation: { scriptSource: '', connectSources: [], trustedTypesPolicy: '' },
+		runtime: '',
+		guard: '',
+		instrument: async () => undefined,
+		isExcluded: () => false,
+		warn: () => {},
+	};
+	const { promise: never } = Promise.withResolvers<void>();
+	async function* body() {
+		yield Buffer.from('<p>Loading');
+		yield Buffer.from(' more');
+		await never;
+	}
+	const output = rewriteHtml(body(), context);
+	let text = '';
+	while (!text.endsWith('more')) text += (await output.next()).value;
+	expect(text).toBe('<p>Loading more');
+});
+
+describe('inline scripts', () => {
+	test('are instrumented by their type', async () => {
+		const { scripts, html } = await rewrite(
+			`<script>a()</script><script type="text/javascript">b()</script><script type=module>c()</script>` +
+				`<script type="application/json">{}</script><script type="text/x-template">d()</script><script> </script>` +
+				`<script language="JavaScript1.2">e()</script><SCRIPT TYPE="Text/JavaScript">f()</SCRIPT>`,
+		);
+		expect(scripts.map(({ source, kind }) => [source, kind])).toEqual([
+			['a()', 'script'],
+			['b()', 'script'],
+			['c()', 'module'],
+			['e()', 'script'],
+			['f()', 'script'],
+		]);
+		expect(html).toContain('<script type="application/json">{}</script><script type="text/x-template">d()</script>');
+	});
+
+	test('of Web Fragments are inert, and keep their real type in another attribute', async () => {
+		const { scripts, html } = await rewrite(
+			`<script type="inert">a()</script><script type="inert" data-script-type="module">b()</script>` +
+				`<script type="inert" data-script-type="application/json">{}</script>`,
+			{ policies: ["script-src 'nonce-A'"] },
+		);
+		expect(scripts.map(({ source, kind }) => [source, kind])).toEqual([
+			['a()', 'script'],
+			['b()', 'module'],
+		]);
+		expect(html).toContain('<script type="inert">GUARD;/*I*/a()</script>');
+	});
+
+	test('know their position', async () => {
+		const { scripts } = await rewrite('<title>x</title>\n  <script>a()</script>');
+		expect(scripts[0]).toMatchObject({ url: 'https://app.test/dir/page', inline: { line: 2, column: 11 } });
+	});
+
+	test('keep the encoding of the document', async () => {
+		const page = Buffer.from('<meta charset=windows-1251><script>a("\xcf")</script>', 'latin1');
+		const { scripts, bytes } = await rewrite(page, { encoding: undefined });
+		expect(scripts[0]?.source).toBe('a("П")');
+		expect(bytes.toString('latin1')).toContain('<script>/*I*/a("\xcf")</script>');
+	});
+
+	test('keep their bytes when the encoding is unknown', async () => {
+		const { bytes } = await rewrite(Buffer.from('<script>a("\xcf")</script>', 'latin1'), { encoding: undefined });
+		expect(bytes.toString('latin1')).toContain('<script>/*I*/a("\xcf")</script>');
+	});
+
+	test('stay as they are when they cannot be instrumented, or have no end tag', async () => {
+		expect((await rewrite('<script>a(</script>', { instrument: () => undefined })).html).toBe(
+			`${RUNTIME}<script>a(</script>`,
+		);
+		expect((await rewrite('<script>a(')).html).toBe(`${RUNTIME}<script>a(`);
+	});
+
+	test('in SVG are left alone, with a warning', async () => {
+		const page = '<svg><script>a() &amp;&amp; b()</script></svg>';
+		const { html, warnings } = await rewrite(page, { type: 'fragment' });
+		expect(html).toBe(page);
+		expect(warnings).toEqual([expect.stringContaining('inside <svg>')]);
+	});
+});
+
+test('an inline script that is too large runs without instrumentation', async () => {
+	const html = `<script>${'x'.repeat(33 * 1024 * 1024)}</script><script>small()</script>`;
+	const { bytes, scripts, warnings } = await rewrite(html, { chunkSize: 1024 * 1024 });
+	expect(scripts.map(({ source }) => source)).toEqual(['small()']);
+	expect(bytes.length).toBeGreaterThan(html.length);
+	expect(warnings).toEqual([expect.stringMatching(/^An inline script in .* larger than 32 MB\.$/)]);
+});
+
+describe('a Content Security Policy', () => {
+	test('with nonces still allows and blocks the same scripts', async () => {
+		const { html, scripts } = await rewrite(
+			'<script nonce=A>a()</script><script nonce=B>b()</script><script>c()</script>',
+			{
+				policies: ["script-src 'nonce-A'"],
+			},
+		);
+		expect(html).toBe(`${RUNTIME}<script nonce=A>/*I*/a()</script><script nonce=B>b()</script><script>c()</script>`);
+		expect(scripts).toHaveLength(1);
+	});
+
+	test('with hashes allows changed scripts by a nonce', async () => {
+		const { html } = await rewrite('<script>a()\r\n</script><script>b()</script>', {
+			policies: [`script-src '${sha256('a()\n')}'`],
+		});
+		expect(html).toBe(`${RUNTIME}<script nonce="P">/*I*/a()\r\n</script><script>b()</script>`);
+	});
+
+	test('that only reports does not report changed scripts', async () => {
+		const { html } = await rewrite('<script>a()</script><script>b()</script>', {
+			reportOnlyPolicies: [`script-src '${sha256('a()')}'`],
+		});
+		expect(html).toBe(`${RUNTIME}<script nonce="P">/*I*/a()</script><script>/*I*/b()</script>`);
+	});
+
+	test('in a meta element is relaxed, and applies to what follows', async () => {
+		const { html, document } = await rewrite(
+			`<head><meta http-equiv=Content-Security-Policy content="script-src '${sha256('a()')}'"><script>a()</script><script>b()</script>`,
+		);
+		expect(html).toContain(`content="script-src '${sha256('a()')}' 'nonce-P'"`);
+		expect(html).toContain('<script nonce="P">/*I*/a()</script><script>b()</script>');
+		expect(document.policies).toHaveLength(1);
+	});
+});
+
+describe('external scripts', () => {
+	test('leave hints about their type, charset and integrity', async () => {
+		const { html, document, detachedScripts } = await rewrite(
+			`<base href="/base/"><script src=a.js charset=koi8-r integrity="sha256-a"></script><script type=module src=/b.js></script>` +
+				`<link rel=modulepreload href=/c.js integrity=sha256-c><link rel=preload as=script href=/d.js integrity=sha256-d>` +
+				`<link rel=stylesheet href=/e.css integrity=sha256-e><script type=inert src=/f.js></script>`,
+		);
+		expect(html).toBe(
+			`${RUNTIME}<base href="/base/"><script __ft="sha256-a" src=a.js charset=koi8-r ></script><script type=module src=/b.js></script>` +
+				`<link __ft="sha256-c" rel=modulepreload href=/c.js ><link __ft="sha256-d" rel=preload as=script href=/d.js >` +
+				`<link rel=stylesheet href=/e.css integrity=sha256-e><script type=inert src=/f.js></script>`,
+		);
+		const hint = (path: string) => document.scripts.get(`https://app.test${path}`);
+		expect(hint('/base/a.js')).toEqual({ kind: 'script', charset: 'koi8-r', integrity: 'sha256-a' });
+		expect(hint('/b.js')).toMatchObject({ kind: 'module' });
+		expect(hint('/c.js')).toEqual({ kind: 'module', integrity: 'sha256-c' });
+		expect(hint('/d.js')).toEqual({ integrity: 'sha256-d' });
+		expect(hint('/f.js')).toBeUndefined();
+		expect(detachedScripts.get('https://app.test/f.js')).toMatchObject({ kind: 'script' });
+	});
+
+	const PAGE = '<script src=/a.js integrity="sha256-a="></script><script src=/b.js integrity="sha256-b="></script>';
+
+	test('get a nonce when a policy allowed them by their integrity', async () => {
+		const { html } = await rewrite(PAGE, { policies: ["script-src 'sha256-a='"] });
+		expect(html).toBe(
+			`${RUNTIME}<script __ft="sha256-a=" nonce="P" src=/a.js ></script><script __ft="sha256-b=" src=/b.js ></script>`,
+		);
+	});
+
+	test('get no nonce when another policy blocks them', async () => {
+		const { html } = await rewrite(PAGE, { policies: ["script-src 'sha256-a=' 'sha256-b='", "script-src 'none'"] });
+		expect(html).not.toContain('nonce="P" src');
+		const both = await rewrite(PAGE, { policies: ["script-src 'sha256-a='", "script-src 'self'"] });
+		expect(both.html.match(/nonce="P" src=\S+/g)).toEqual(['nonce="P" src=/a.js']);
+	});
+
+	test('keep their integrity when they are excluded', async () => {
+		const page = '<script src=/excluded.js integrity="sha256-a"></script>';
+		expect((await rewrite(page, { type: 'fragment' })).html).toBe(page);
+	});
+
+	test('of an import map lose their integrity', async () => {
+		const map = JSON.stringify({ imports: { dep: '/dep.js' }, integrity: { '/dep.js': 'sha384-x' } });
+		const { html, document } = await rewrite(`<script type=importmap>${map}</script>`, {
+			policies: [`script-src '${sha256(map)}'`],
+		});
+		expect(html).toBe(`${RUNTIME}<script nonce="P" type=importmap>{"imports":{"dep":"/dep.js"}}</script>`);
+		expect(document.scripts.get('https://app.test/dep.js')).toEqual({ kind: 'module', integrity: 'sha384-x' });
+	});
+});
+
+describe('event handlers', () => {
+	test('are instrumented and escaped', async () => {
+		const { html, scripts } = await rewrite(`<p onclick='a("é") && b()' onfoo="c()" onkeydown="">`);
+		expect(html).toBe(
+			`${RUNTIME}<p __ft="" onclick="/*I*/a(&quot;&#xe9;&quot;) &amp;&amp; b()" onfoo="c()" onkeydown="">`,
+		);
+		expect(scripts).toMatchObject([{ kind: 'handler', source: 'a("é") && b()' }]);
+	});
+
+	test('decode character references in any encoding', async () => {
+		const page = Buffer.from('<p onclick="a(&quot;\xcf&eacute;&quot;)">', 'latin1');
+		const { scripts } = await rewrite(page, { encoding: 'windows-1251' });
+		expect(scripts[0]?.source).toBe('a("Пé")');
+	});
+
+	test('stay as they are when a policy lists hashes or nonces', async () => {
+		const page = '<p onclick="a()">';
+		const { html } = await rewrite(page, { policies: ["script-src 'unsafe-hashes' 'sha256-x='"] });
+		expect(html).toBe(RUNTIME + page);
+	});
+});
+
+test('srcdoc documents are rewritten, too', async () => {
+	const { html, scripts } = await rewrite(
+		`<iframe srcdoc="<p>é</p><script>a(&quot;é&quot;)</script>" name=x></iframe>`,
+		{
+			policies: ["script-src 'unsafe-inline'"],
+		},
+	);
+	expect(html).toBe(
+		`${RUNTIME}<iframe srcdoc="<script nonce=&quot;P&quot;>RUNTIME</script><p>&#xe9;</p>` +
+			`<script>/*I*/a(&quot;&#xe9;&quot;)</script>" name=x></iframe>`,
+	);
+	expect(scripts).toMatchObject([{ url: 'about:srcdoc', source: 'a("é")' }]);
+});
+
+describe('byte order marks and encodings that are not based on ASCII', () => {
+	test('a UTF-8 mark stays first', async () => {
+		expect((await rewrite('\ufeff<p>', { chunkSize: 1 })).bytes.toString()).toBe(`\ufeff${RUNTIME}<p>`);
+	});
+
+	test.each([1, 5, Infinity])('UTF-16 becomes UTF-8 (chunks of %d)', async (chunkSize) => {
+		const page = Buffer.from('\ufeff<p>é😀</p><script>a("é")</script>', 'utf16le');
+		const { html, warnings } = await rewrite(page, { encoding: undefined, chunkSize });
+		expect(html).toBe(`\ufeff${RUNTIME}<p>é😀</p><script>/*I*/a("é")</script>`);
+		expect(warnings).toEqual([expect.stringContaining('utf-16le')]);
+	});
+});

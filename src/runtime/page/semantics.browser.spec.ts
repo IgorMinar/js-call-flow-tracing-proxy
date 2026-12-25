@@ -1,0 +1,215 @@
+import { readFile } from 'node:fs/promises';
+import { expect, it } from 'vitest';
+import type { Open } from '../testing/browsers.ts';
+import { describeInBrowsers, pageWith } from '../testing/browsers.ts';
+
+/** Runs a script with and without the runtime, and returns what it writes with `log()` each time. */
+async function runBoth(open: Open, script: string, body = ''): Promise<{ plain: string[]; traced: string[] }> {
+	const files = pageWith(
+		`
+			const lines = [];
+			const log = (...values) => { lines.push(values.map(String).join(' ')); };
+			const finish = () => {
+				document.documentElement.dataset.log = JSON.stringify(lines);
+				document.documentElement.dataset.done = '';
+			};
+			${script}
+		`,
+		body,
+	);
+	const results: string[][] = [];
+	for (const path of ['/plain/index.html', '/index.html']) {
+		const { page } = await open({ files }, path);
+		const root = page.locator('html[data-done]');
+		await root.waitFor({ state: 'attached', timeout: 10_000 });
+		results.push(JSON.parse((await root.getAttribute('data-log'))!) as string[]);
+	}
+	return { plain: results[0]!, traced: results[1]! };
+}
+
+describeInBrowsers('a traced application', (open, browserName) => {
+	it('runs everything in the same order', async () => {
+		const puzzle = await readFile(new URL('../../../test/fixtures/order-puzzle.js', import.meta.url), 'utf8');
+		// WebKit makes `finally()` two microtasks slower as soon as anything assigns `Promise.prototype.then`, even the
+		// original function. Applications with zone.js or core-js have the same effect.
+		const setup = browserName === 'webkit' ? 'Promise.prototype.then = Promise.prototype.then;' : '';
+		const { plain, traced } = await runBoth(open, `${setup}${puzzle}`);
+		expect(plain.length).toBeGreaterThan(90);
+		expect(traced).toEqual(plain);
+	});
+
+	it('sees the same functions', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const describe = (object, name) => {
+					const { value, get, set, ...attributes } = Object.getOwnPropertyDescriptor(object, name);
+					for (const f of [value, get, set]) {
+						if (!f) continue;
+						log(name, f.name, f.length, Object.getOwnPropertyNames(f).sort(), 'prototype' in f, f.toString());
+					}
+					log(JSON.stringify(attributes));
+				};
+				for (const name of [
+					'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'requestAnimationFrame', 'queueMicrotask',
+					'MutationObserver', 'ResizeObserver', 'Worker', 'Date', 'Function', 'onclick',
+				]) describe(window, name);
+				for (const name of ['addEventListener', 'removeEventListener']) describe(EventTarget.prototype, name);
+				for (const name of ['setAttribute', 'getAttribute']) describe(Element.prototype, name);
+				describe(HTMLIFrameElement.prototype, 'contentWindow');
+				describe(HTMLElement.prototype, 'onclick');
+				describe(Promise.prototype, 'then');
+				describe(Performance.prototype, 'now');
+				describe(Function.prototype, 'toString');
+				log(MutationObserver.prototype.constructor === MutationObserver, Date.prototype.constructor === Date);
+				log((() => {}).constructor === Function, new Date() instanceof Date, Function('') instanceof Function);
+				function own(a, b = () => a) { try { return b(); } catch { return 1; } }
+				log(own, own.toString(), String(async (x) => await x), class { m() { return 1; } });
+				log(Object.keys(window).filter((name) => name.includes('__' + 'ft')));
+				finish();
+			`,
+		);
+		expect(traced).toEqual(plain);
+	});
+
+	it('gets the same errors', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const attempt = (callback) => {
+					try { log('returned', callback()); } catch (error) { log(error.name, error instanceof Error); }
+				};
+				attempt(() => setTimeout());
+				attempt(() => queueMicrotask(1));
+				attempt(() => requestAnimationFrame({}));
+				attempt(() => new setTimeout(() => {}));
+				attempt(() => addEventListener('x'));
+				attempt(() => addEventListener('x', 1));
+				attempt(() => addEventListener('x', null));
+				attempt(() => addEventListener(Symbol(), () => {}));
+				attempt(() => EventTarget.prototype.addEventListener.call({}, 'x', () => {}));
+				attempt(() => Promise.prototype.then.call({}, () => {}));
+				attempt(() => MutationObserver(() => {}));
+				attempt(() => new MutationObserver());
+				attempt(() => new Function('}'));
+				attempt(() => Worker('x'));
+				attempt(() => Performance.prototype.now.call({}));
+				attempt(() => document.body.setAttribute('1', 'x'));
+				attempt(() => document.body.setAttribute('onclick'));
+				attempt(() => Function.prototype.toString.call({}));
+				attempt(() => typeof Date());
+				attempt(() => new Date(2020, 1, 1).getMonth());
+				finish();
+			`,
+		);
+		expect(traced).toEqual(plain);
+	});
+
+	it('can use event listeners in unusual ways', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const target = new EventTarget();
+				const send = () => target.dispatchEvent(new Event('x'));
+				const listener = () => log('listener');
+				const controller = new AbortController();
+				target.addEventListener('x', listener, { signal: controller.signal });
+				send();
+				controller.abort();
+				send();
+				target.addEventListener('x', listener);
+				target.addEventListener('x', listener, { capture: false, passive: true });
+				send();
+				target.removeEventListener('x', listener, true);
+				send();
+				target.removeEventListener('x', listener);
+				send();
+				target.addEventListener('x', listener, { once: true });
+				send();
+				target.addEventListener('x', listener, { once: true });
+				send();
+				send();
+				const late = {};
+				target.addEventListener('x', late);
+				late.handleEvent = function (event) { log('late', this === late, event.type, arguments.length); };
+				send();
+				target.addEventListener({ toString: () => 'x' }, () => log('converted'));
+				send();
+				const noisy = {};
+				for (const name of ['capture', 'once', 'passive', 'signal']) {
+					Object.defineProperty(noisy, name, { get() { log('reads ' + name); } });
+				}
+				target.addEventListener('z', listener, noisy);
+				target.removeEventListener('z', listener, noisy);
+				const frame = document.createElement('iframe');
+				document.body.append(frame);
+				const other = frame.contentWindow.EventTarget.prototype;
+				const shared = () => log('shared');
+				addEventListener('y', shared);
+				other.removeEventListener.call(window, 'y', shared);
+				dispatchEvent(new Event('y'));
+				onerror = (...args) => { log('onerror', args.length); return true; };
+				setTimeout(() => { throw new Error('x'); });
+				setTimeout(finish, 20);
+			`,
+		);
+		expect(plain).toContain('late true x 1');
+		expect(traced).toEqual(plain);
+	});
+
+	it('can replace and break built-in functions', async () => {
+		const { finish, problems } = await open({
+			files: pageWith(`
+				const hostile = () => { throw new Error('The runtime called a function of the application'); };
+				const setTimer = setTimeout;
+				const methods = [
+					[Array.prototype, ['push', 'map', 'join', 'forEach', 'slice', 'indexOf', Symbol.iterator]],
+					[String.prototype, ['slice', 'replace', 'startsWith', 'includes', 'charCodeAt', 'indexOf', 'split']],
+					[RegExp.prototype, ['exec', 'test', Symbol.replace]],
+					[Map.prototype, ['get', 'set', 'has', 'delete', 'forEach']],
+					[WeakMap.prototype, ['get', 'set', 'has', 'delete']],
+					[Function.prototype, ['call', 'apply', 'bind']],
+					[Reflect, ['apply', 'construct', 'defineProperty']],
+					[Object, ['defineProperty', 'getOwnPropertyDescriptor', 'keys', 'entries', 'assign']],
+					[JSON, ['stringify', 'parse']],
+					[Math, ['floor', 'ceil', 'round', 'max', 'imul']],
+					[WebSocket.prototype, ['send', 'close']],
+					[Performance.prototype, ['now']],
+					[window, ['WebSocket', 'setTimeout', 'queueMicrotask', 'Int32Array', 'Map', 'WeakMap']],
+				];
+				const replacements = methods.flatMap(([object, names]) => names.map((name) => ({ object, name })));
+				for (let i = 0; i < replacements.length; i++) replacements[i].object[replacements[i].name] = hostile;
+				Object.prototype.toJSON = Array.prototype.toJSON = hostile;
+				let runs = 0;
+				const target = new EventTarget();
+				target.addEventListener('x', () => { runs++; });
+				target.dispatchEvent(new Event('x'));
+				const later = async () => { await null; runs++; };
+				later().then(() => {
+					setTimer(() => { document.documentElement.dataset.done = runs; }, 100);
+				});
+			`),
+		});
+		const agent = await finish();
+		expect(problems).toEqual([]);
+		expect(agent.draw()).toContain('...later');
+		expect(agent.draw()).not.toContain('hostile');
+	});
+
+	it('can wrap built-in functions that the parser needs', async () => {
+		const { finish, problems } = await open({
+			files: pageWith(`
+				for (const [object, name] of [[String.prototype, 'charCodeAt'], [Array.prototype, 'push'], [Map.prototype, 'get']]) {
+					const native = object[name];
+					object[name] = function wrapper(...args) { return Reflect.apply(native, this, args); };
+				}
+				const add = new Function('a', 'b', 'return a + b');
+				document.documentElement.dataset.done = add(1, 2);
+			`),
+		});
+		const agent = await finish();
+		expect(problems).toEqual([]);
+		expect(agent.draw()).toContain('anonymous');
+		expect(agent.draw()).not.toContain('wrapper');
+	});
+});

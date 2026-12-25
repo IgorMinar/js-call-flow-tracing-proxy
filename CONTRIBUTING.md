@@ -21,7 +21,8 @@ You need pnpm 12 and a Node.js version that the `engines` field of [`package.jso
 
 ```sh
 pnpm install
-pnpm check # formatting, linting, spelling, types, build and tests
+pnpm check # formatting, linting, spelling, types, build and unit tests
+pnpm test  # all tests. Those in browsers need `pnpm exec playwright-core install` once.
 ```
 
 [AGENTS.md](./AGENTS.md#setup-and-commands) lists the separate commands.

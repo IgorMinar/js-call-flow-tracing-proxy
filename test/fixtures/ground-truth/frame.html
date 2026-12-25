@@ -1,0 +1,12 @@
+<!doctype html>
+<script src="/truth.js"></script>
+<script>
+	function frameFunction() {
+		hit('frameFunction');
+		return frameInner();
+	}
+	function frameInner() {
+		hit('frameInner');
+		return 1;
+	}
+</script>

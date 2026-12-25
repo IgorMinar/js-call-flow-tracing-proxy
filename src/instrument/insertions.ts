@@ -1,0 +1,115 @@
+/**
+ * Every text that the instrumenter inserts, with `#` in place of a function id. `strip()` is built from the same list,
+ * so the two can't disagree.
+ *
+ * Each text must be recognizable on its own, whatever the original code around it looks like. That's why texts that do
+ * the same thing differ in small ways: `const`, `let` and `var`, extra semicolons, `__ft` comments, and a last
+ * argument that the hooks ignore. A text must not be equal to another text followed by code that an application can
+ * contain. For example, the start of a module can't be `const __ft=__ftE(#);`, because a module that starts with
+ * `try{` would then look like a function body.
+ */
+
+/** Texts at the start of a body. After a directive such as `'use strict'`, they get a semicolon in front. */
+export const PROLOGUES = {
+	functionBody: 'const __ft=__ftE(#);try{',
+	asyncFunctionBody: 'const __ft=__ftA(#);try{',
+	/** For bodies that can't be wrapped in `try`. */
+	disposableBody: 'using __ft=__ftU(#);',
+	disposableAsyncBody: 'using __ft=__ftUA(#);',
+	emptyBody: '__ftN(#);',
+	script: '__ftS(#);',
+	/** Also for the code of an `eval()`. */
+	module: 'const __ft=__ftE(#);/*__ft*/',
+	asyncModule: 'const __ft=__ftA(#);/*__ft*/',
+} as const;
+
+export const TEXTS = {
+	functionBodyEnd: '}finally{__ftX(__ft)}',
+	scriptEnd: ';/*__ft*/__ftZ(#);',
+	moduleEnd: ';/*__ft*/__ftX(__ft);',
+	/** These start a new line, because the code can end with a `//` comment. */
+	handlerBodyEnd: '\n}finally{__ftX(__ft);/*__ft*/}',
+	scriptEndOnNewLine: '\n;__ftZ(#);',
+	moduleEndOnNewLine: '\n;__ftX(__ft);',
+	/** A declaration has no completion value, so `eval()` still returns the value of the application's last statement. */
+	evalEnd: '\n;const __ftz=__ftX(__ft);',
+
+	/** `x => x + 1` */
+	arrowBody: '{let __ft=__ftE(#);try{return ',
+	asyncArrowBody: '{let __ft=__ftA(#);try{return ',
+	arrowBodyEnd: '}finally{__ftX(__ft);}}',
+
+	/** The initial value of a class field, or the default value of a parameter. */
+	initializer: '(()=>{var __ft=__ftE(#);try{return ',
+	initializerEnd: '}finally{__ftX(__ft);;}})()',
+
+	/** Around `await x`, `yield x` and `yield* x`. */
+	resume: '__ftR(__ft,',
+	/** Around their operand. */
+	suspend: '__ftY(__ft,',
+	/** Closes both. */
+	suspendEnd: ',__ft))',
+	/** The missing operand of `yield`. Also closes `resume`. */
+	suspendWithoutOperand: '/*__ft*/__ftY(__ft,void __ft,__ft))',
+	/** Closes `suspend` around the operand of `return` in an async generator, which waits for it like `await`. */
+	suspendForReturnEnd: ',__ftY)',
+
+	/** Around a whole `for await` loop, with its labels. */
+	forAwait: '{/*__ft*/',
+	forAwaitEnd: '__ftC(__ft);/*__ft*/}',
+	forAwaitIterable: '__ftW(__ft,',
+	forAwaitIterableEnd: ',__ftW)',
+	forAwaitBody: '{/*__ft*/__ftC(__ft);',
+	forAwaitBodyEnd: '/*__ft*/}',
+
+	/** At the start of a `finally` block, where control arrives after frames were left without their exit. */
+	restore: '__ftC(__ft);',
+	/** At the start of a `catch` block. */
+	caught: '__ftK(__ft);',
+	/** After a statement, which can end without a semicolon. */
+	restoreAfterStatement: ';__ftC(__ft);',
+
+	/** Around the first argument of `eval()`. */
+	evalCode: '__ftV(eval,',
+	evalCodeEnd: ',__ftV)',
+	/** Around `eval` where its value is read, as in `const run = eval`. */
+	evalName: '__ftQ(0,',
+	evalNameEnd: ',__ftQ)',
+	/** Around the object that `eval` is read from, as in `window.eval(code)`. */
+	evalOwner: '__ftG(0,',
+	evalOwnerEnd: ',__ftG)',
+
+	/** Around the URL in `import(url)`. */
+	importUrl: '__ftI(0,',
+	importUrlEnd: ',__ftI)',
+
+	/** Around returned expressions, with the `values` option. */
+	returnValue: '__ftP(__ft,',
+	returnValueEnd: ',__ftP)',
+	/** Around `a, b`, which would otherwise become two arguments of the hook around it. */
+	sequence: '(/*__ft*/',
+	sequenceEnd: '/*__ft*/)',
+
+	/** Replaces a semicolon that the engine would have added itself. */
+	semicolon: '/*__ft*/;',
+
+	/** Between a keyword and a hook, where the original had none: `yield/re/`. */
+	separator: '/*__ft*/',
+} as const;
+
+export function withId(text: string, id: number): string {
+	return text.replace('#', String(id));
+}
+
+/** Finds everything that `instrument()` inserted. */
+export const INSERTIONS: RegExp = new RegExp(
+	[
+		...Object.values(PROLOGUES).map((text) => ({ text, prefix: ';?' })),
+		...Object.values(TEXTS).map((text) => ({ text, prefix: '' })),
+	]
+		// Longest first, because some texts start with a shorter one.
+		.sort((a, b) => b.text.length - a.text.length)
+		.map(({ text, prefix }) => prefix + text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&').replace('#', '\\d+'))
+		.join('|'),
+	'g',
+);

@@ -1,0 +1,313 @@
+/** Runs the built command line, like a user does. */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { text } from 'node:stream/consumers';
+import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium, type Page } from 'playwright-core';
+import { afterEach, describe, expect, it } from 'vitest';
+import { startOrigin } from '../../src/proxy/testing/origin.ts';
+import { startBrowser, type BrowserName } from '../../src/record/browsers.ts';
+import { record } from '../../src/record/record.ts';
+import { readRecording } from '../../src/trace/recording.ts';
+import { serveFiles, startApp, type AppServer } from './app-server.ts';
+import { useTemporaryFolder } from './temporary-folder.ts';
+
+const CLI = fileURLToPath(new URL('../../dist/cli.js', import.meta.url));
+const TIMEOUT = 60_000;
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+	for (const cleanUp of cleanups.splice(0).reverse()) await cleanUp();
+});
+
+interface Result {
+	exitCode: number | null;
+	stdout: string;
+	stderr: string;
+}
+
+interface RunningCommand {
+	process: ChildProcess;
+	/** Resolves with the output that matches. */
+	waitForStderr: (pattern: RegExp) => Promise<RegExpExecArray>;
+	result: Promise<Result>;
+}
+
+function start(...args: string[]): RunningCommand;
+function start(options: { cwd: string }, ...args: string[]): RunningCommand;
+function start(first: string | { cwd: string }, ...rest: string[]): RunningCommand {
+	const [options, args] = typeof first === 'string' ? [{}, [first, ...rest]] : [first, rest];
+	const process = spawn(globalThis.process.execPath, [CLI, ...args], {
+		...options,
+		stdio: ['ignore', 'pipe', 'pipe'],
+	});
+	cleanups.push(() => process.kill('SIGKILL'));
+	let written = '';
+	process.stderr.setEncoding('utf8').on('data', (chunk: string) => (written += chunk));
+	const result = Promise.all([text(process.stdout), once(process, 'close')]).then(([stdout]) => ({
+		exitCode: process.exitCode,
+		stdout,
+		stderr: written,
+	}));
+	return {
+		process,
+		result,
+		async waitForStderr(pattern) {
+			for (;;) {
+				const match = pattern.exec(written);
+				if (match) return match;
+				if (process.exitCode !== null) throw new Error(`The command ended: ${written}`);
+				await Promise.race([once(process.stderr, 'data'), once(process, 'close')]);
+			}
+		},
+	};
+}
+
+const run = async (command: string, ...args: string[]): Promise<Result> => start(command, ...args).result;
+
+async function startWidgets(...args: Parameters<typeof startApp> extends [unknown, ...infer Rest] ? Rest : never) {
+	const app: AppServer = await startApp('widgets', ...args);
+	cleanups.push(() => app.close());
+	return app;
+}
+
+describe('The command line in chromium', () => {
+	const inFolder = useTemporaryFolder();
+
+	it('compares two versions, and writes a report that works offline', { timeout: TIMEOUT }, async () => {
+		const scenario = inFolder('scenario.ts');
+		await writeFile(
+			scenario,
+			`import type { Page } from 'playwright-core';
+			export default async (page: Page): Promise<void> => page.click('#open');`,
+		);
+		const a = await startWidgets();
+		const b = await startWidgets({ edit: { file: 'app.js', from: '\t\tthis.draw();\n', to: '' } });
+		const [html, out] = [inFolder('report.html'), inFolder('compared')];
+		const options = ['--runs', '3', '--scenario', scenario, '--html', html, '--out', out];
+		const { exitCode, stdout, stderr } = await run('compare', a.url, b.url, ...options);
+
+		expect(stderr).toContain(`Recording 1 of 3: ${a.url}\n`);
+		expect(stdout).toContain('\nverdict: diverged\n');
+		expect(stdout).toContain('\n  what: Only A calls `draw`\n');
+		expect(stdout).toContain('> 185 | \t\tthis.draw();');
+		expect(exitCode).toBe(1);
+		expect(await readdir(out)).toEqual(['a', 'b']);
+		expect(await readdir(inFolder('compared', 'b'))).toEqual(['1', '2', '3']);
+
+		const { context, close } = await startBrowser({ name: 'chromium' });
+		cleanups.push(close);
+		const page = await context.newPage();
+		await page.goto(pathToFileURL(html).href);
+		await expect.poll(() => page.locator('body').innerText()).toContain('only A calls draw');
+	});
+
+	it('records, compares and shows in separate steps', { timeout: TIMEOUT }, async () => {
+		const app = await startWidgets();
+		const [before, after] = [inFolder('before'), inFolder('after')];
+		const recorded = await run('record', app.url, '--runs', '3', '--out', before, '--exclude', '/labels.js');
+		expect(recorded.exitCode).toBe(0);
+		expect(recorded.stdout.trim().split('\n')).toEqual(['1', '2', '3'].map((name) => `${before}/${name}`));
+		await run('record', app.url, '--runs', '3', '--out', after, '--exclude', '/labels.js', '--label', 'after');
+		// More recordings can be added later.
+		expect((await run('record', app.url, '--out', after)).stdout).toBe(`${after}/4\n`);
+
+		const { exitCode, stdout } = await run('diff', before, after, '--json');
+		expect(JSON.parse(stdout)).toMatchObject({ verdict: 'equivalent', a: { label: new URL(app.url).host } });
+		expect(exitCode).toBe(0);
+
+		const shown = await run('show', `${before}/1`, '--tree', 'causal');
+		expect(shown.stdout).toContain(' animate (app.js)\n');
+		expect(shown.stdout).not.toContain('labels.js');
+	});
+
+	it('records HTTPS applications with a strict policy, and keeps their source maps', { timeout: TIMEOUT }, async () => {
+		const map = JSON.stringify({ version: 3, sources: ['app.ts'], names: [], mappings: 'AAAA' });
+		const origin = await startOrigin({
+			'/': {
+				headers: {
+					'content-security-policy': "default-src 'none'; script-src 'self'; require-trusted-types-for 'script'",
+				},
+				body: '<!doctype html><script src="/app.js"></script>',
+			},
+			'/app.js': { headers: { sourcemap: '/app.js.map' }, body: 'function start() {} start();' },
+			'/app.js.map': { type: 'application/json', body: map },
+		});
+		cleanups.push(() => origin.close());
+		const out = inFolder('https');
+		const { exitCode, stderr } = await run('record', `https://localhost:${origin.securePort}/`, '--out', out);
+		expect(exitCode).toBe(0);
+		expect(stderr).not.toContain('Error');
+		const recording = readRecording(`${out}/1`);
+		const { info, scripts } = recording;
+		expect(info.incomplete).toBe(false);
+		expect(scripts).toMatchObject([{ url: `https://localhost:${origin.securePort}/app.js`, functions: [{}, {}] }]);
+		expect(recording.readSourceMap(scripts[0]!.hash)).toBe(map);
+	});
+
+	it('explains why an application cannot be recorded', { timeout: TIMEOUT }, async () => {
+		const app = await startApp('widgets');
+		await app.close();
+		const out = inFolder('failed');
+		const { exitCode, stdout, stderr } = await run('record', app.url, '--out', out);
+		expect(exitCode).toBe(2);
+		expect(stdout).toBe('');
+		expect(stderr).toContain(`Error: The tracing proxy can't load ${app.url}.`);
+		expect(await readdir(out)).toEqual([]);
+	});
+
+	it('stops on Ctrl+C, and leaves nothing unfinished', { timeout: TIMEOUT }, async () => {
+		const app = await startWidgets();
+		const out = inFolder('canceled');
+		const command = start('record', app.url, '--runs', '9', '--out', out);
+		await command.waitForStderr(/2 of 9/);
+		command.process.kill('SIGINT');
+		const { exitCode, stderr } = await command.result;
+		expect(stderr).toContain('Canceled.\n');
+		expect(exitCode).toBe(130);
+		expect(await readdir(out)).toEqual(['1']);
+	});
+
+	it('compares what an application did until the scenario failed', { timeout: TIMEOUT }, async () => {
+		const scenario = inFolder('failing.ts');
+		await writeFile(
+			scenario,
+			`import type { Page } from 'playwright-core';
+			export default async (page: Page): Promise<void> => {
+				await page.waitForSelector('.panel, #open', { timeout: 500 });
+				await page.click('#open', { timeout: 500 });
+			};`,
+		);
+		const a = await startWidgets();
+		const b = await startWidgets({ edit: { file: 'index.html', from: 'id="open"', to: 'id="opened" class="panel"' } });
+		const options = ['--runs', '3', '--scenario', scenario];
+		const compared = await run('compare', a.url, b.url, ...options, '--out', inFolder('half'));
+		expect(compared.stdout).toMatch(
+			/The scenario failed in none of A, and in 3 of 3 recordings of B: page\.click: Timeout 500ms exceeded: waiting for locator\('#open'\) \(failing\.ts:4:16\)/,
+		);
+		expect(compared.exitCode).not.toBe(0);
+
+		const both = await run('compare', b.url, b.url, ...options, '--out', inFolder('none'));
+		expect(both).toMatchObject({ exitCode: 2, stdout: '' });
+		expect(both.stderr).toContain('Error: The scenario fails in both versions. page.click: Timeout');
+
+		const recorded = await run('record', b.url, '--scenario', scenario, '--out', inFolder('only'));
+		expect(recorded).toMatchObject({ exitCode: 2, stdout: `${inFolder('only', '1')}\n` });
+		expect(recorded.stderr).toContain('Error: The scenario failed in 1 of 1 recordings. page.click: Timeout');
+	});
+
+	it('says which version cannot be recorded', { timeout: TIMEOUT }, async () => {
+		const [a, b] = [await startWidgets(), await startApp('widgets')];
+		await b.close();
+		const { exitCode, stderr } = await run('compare', a.url, b.url, '--out', inFolder('broken'));
+		expect(exitCode).toBe(2);
+		expect(stderr).toContain(`Error: Can't record B, ${b.url}\nCause: The tracing proxy can't load ${b.url}.`);
+	});
+
+	it('keeps passwords and tokens out of names and addresses', { timeout: TIMEOUT }, async () => {
+		const app = await startWidgets();
+		const url = `${app.url.replace('//', '//user:secret@')}?token=secret`;
+		const process = start({ cwd: inFolder() }, 'record', url);
+		const { exitCode, stdout, stderr } = await process.result;
+		expect(exitCode).toBe(0);
+		expect(stdout).toMatch(/^recordings\/localhost-\d+-query-[\da-f]{4}\/1\n$/);
+		expect(stdout + stderr).not.toContain('user:secret');
+		const { info } = readRecording(inFolder(stdout.trim()));
+		expect(info).toMatchObject({
+			url: `${app.url}?token=secret`,
+			label: expect.stringMatching(/^localhost:\d+ \(query [\da-f]{4}\)$/),
+		});
+		// A default folder is usually in a repository.
+		expect(await readFile(inFolder('recordings', '.gitignore'), 'utf8')).toBe('*\n');
+	});
+
+	it('records a browser that uses it as a proxy', { timeout: TIMEOUT }, async () => {
+		const app = await startWidgets();
+		const command = start('proxy', '--out', inFolder('forward'));
+		const [flags] = await command.waitForStderr(/--proxy-server=.*(?=\n)/);
+		const browser = await chromium.launch({ args: flags.replaceAll('"', '').split(' ') });
+		cleanups.push(() => browser.close());
+		const page = await browser.newPage();
+		await page.goto(app.url);
+		await page.locator('section[data-done]').first().waitFor({ state: 'attached' });
+		command.process.kill('SIGINT');
+		const { exitCode, stdout } = await command.result;
+		expect(exitCode).toBe(0);
+		const { info, scripts } = readRecording(stdout.trim());
+		expect(info).toMatchObject({ label: 'proxy', url: app.url, incomplete: false });
+		expect(scripts.map(({ url }) => url)).toContain(`${app.url}app.js`);
+	});
+});
+
+describe.each<BrowserName>(['chromium', 'firefox', 'webkit'])('The proxy command in %s', (browser) => {
+	const inFolder = useTemporaryFolder();
+
+	it('records an application at its own address', { timeout: TIMEOUT }, async () => {
+		const app = await startWidgets();
+		const command = start('proxy', app.url, '--out', inFolder('reverse'));
+		const [address] = await command.waitForStderr(/http:\/\/localhost:\d+\/(?=\n)/);
+		// It doesn't know anything about the proxy.
+		const { context, close } = await startBrowser({ name: browser });
+		cleanups.push(close);
+		const page = await context.newPage();
+		await page.goto(address);
+		await page.locator('section[data-done]').first().waitFor({ state: 'attached' });
+		command.process.kill('SIGINT');
+		const { exitCode, stdout } = await command.result;
+		expect(exitCode).toBe(0);
+		const { info, scripts } = readRecording(stdout.trim());
+		expect(info).toMatchObject({ url: app.url, incomplete: false });
+		expect(scripts.map(({ url }) => url)).toContain(`${app.url}app.js`);
+	});
+});
+
+describe.each<BrowserName>(['chromium', 'firefox', 'webkit'])('Recording in %s', (browser) => {
+	const inFolder = useTemporaryFolder();
+
+	// An animation, so that the recording waits for as long as it can.
+	const busyPage = '<!doctype html><script>function animate() { requestAnimationFrame(animate); } animate();</script>';
+
+	it.each([
+		['SIGINT', 130],
+		['SIGTERM', 143],
+	] as const)('leaves nothing after %s while it waits', { timeout: TIMEOUT }, async (signal, expected) => {
+		const { promise: isLoaded, resolve: onLoad } = Promise.withResolvers<void>();
+		const app = await serveFiles({ '/': busyPage }, onLoad);
+		cleanups.push(() => app.close());
+		const out = inFolder(signal);
+		const command = start('record', app.url, '--browser', browser, '--out', out);
+		await isLoaded;
+		await setTimeout(1000);
+		command.process.kill(signal);
+		const { exitCode, stdout } = await command.result;
+		expect({ exitCode, stdout }).toEqual({ exitCode: expected, stdout: '' });
+		expect(await readdir(out)).toEqual([]);
+	});
+
+	it('fails when the browser closes too early', { timeout: TIMEOUT }, async () => {
+		const app = await serveFiles({ '/': busyPage });
+		cleanups.push(() => app.close());
+		const out = inFolder('closed');
+		const scenario = async (page: Page): Promise<void> => {
+			void page.context().browser()?.close();
+			await new Promise(() => {});
+		};
+		await expect(record({ url: app.url, browser, scenario, out })).rejects.toThrow('The browser closed before');
+		expect(await readdir(out)).toEqual([]);
+	});
+
+	it('does not wait for a response that the application never reads', { timeout: TIMEOUT }, async () => {
+		const app = await serveFiles({
+			'/': "<!doctype html><script>const start = () => fetch('/data.txt'); start();</script>",
+			'/data.txt': 'x'.repeat(1000),
+		});
+		cleanups.push(() => app.close());
+		const [folder] = await record({ url: app.url, browser, out: inFolder('unread') });
+		const { info } = readRecording(folder!);
+		expect(info).toMatchObject({ incomplete: false, warnings: expect.not.arrayContaining(['busy']) });
+		expect(info.durationMs).toBeLessThan(4500);
+	});
+});
