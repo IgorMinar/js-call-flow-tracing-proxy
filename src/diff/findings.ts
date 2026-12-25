@@ -58,7 +58,10 @@ export function groupDifferences(
 	return [...groups.values()];
 }
 
-/** Creates one finding for each group. `countsOf` says how often a call happened in the recordings of each mode. */
+/**
+ * Creates one finding for each group. The ones that are probably a result of another one come last. `countsOf` says how
+ * often a call happened in the recordings of each mode.
+ */
 export function createFindings(
 	a: ComparedMode,
 	b: ComparedMode,
@@ -71,7 +74,14 @@ export function createFindings(
 		b,
 		representatives.filter((difference) => !isInA(difference)),
 	);
-	return groups.map((group, index) => {
+	const causes = findCauses(a.tree, b.tree, representatives);
+	const indexes = [...groups.keys()];
+	const order = [
+		...indexes.filter((index) => causes[index] === -1),
+		...indexes.filter((index) => causes[index] !== -1),
+	];
+	return order.map((index) => {
+		const group = groups[index]!;
 		const difference = representatives[index]!;
 		const finding: Finding = {
 			...describeDifference(a, b, difference),
@@ -88,8 +98,8 @@ export function createFindings(
 			const fn = finding.a ?? finding.b;
 			if (fn) Object.assign(finding, { kind: 'count', a: finding.a ?? fn, b: finding.b ?? fn });
 		}
-		const cause = findCause(a.tree, b.tree, representatives, index);
-		if (cause !== -1) finding.consequenceOf = cause;
+		const cause = causes[index]!;
+		if (cause !== -1) finding.consequenceOf = order.indexOf(cause);
 		return finding;
 	});
 }
@@ -194,9 +204,27 @@ function causeOf({ tree, describer }: ComparedMode, node: number): string | unde
 }
 
 /**
- * Finds the earliest finding that probably caused another one, or returns -1. After a divergence in a function,
+ * Finds the difference that probably caused each one, or -1. If that one has a cause itself, it's the cause of both, so
+ * that a reader gets to the place to start in one step.
+ */
+function findCauses(a: CausalTree, b: CausalTree, differences: PlacedDifference[]): number[] {
+	const causes: number[] = [];
+	for (const index of differences.keys()) {
+		const cause = findCause(a, b, differences, index);
+		causes.push(cause === -1 || causes[cause] === -1 ? cause : causes[cause]!);
+	}
+	return causes;
+}
+
+/**
+ * Finds the earliest difference that probably caused another one, or returns -1. After a divergence in a function,
  * everything that ran later in its callers can differ because of it, and so can everything that the function started
- * after that point. For unrelated callbacks there is no way to tell.
+ * after that point. For unrelated callbacks there is usually no way to tell.
+ *
+ * But if one mode makes a call that the other one never makes, for example to find out the priority of an update, a
+ * framework can do the same work as before in other runs of its callbacks. This can be a difference in every function
+ * that takes part. The number of calls doesn't show any of them, so they are taken for results of the last difference
+ * before them that it does show.
  *
  * A script that only one mode loads explains why its functions are called, if the callers didn't change. When a caller
  * did change, that finding comes before the script.
@@ -216,7 +244,13 @@ function findCause(a: CausalTree, b: CausalTree, differences: PlacedDifference[]
 		const inA = isConsequence(a, placeInA(earlier), placeInA(later));
 		if (inA && isConsequence(b, placeInB(earlier), placeInB(later))) return candidate;
 	}
-	return -1;
+	if (!later.isUncounted) return -1;
+	return differences
+		.slice(0, index)
+		.findLastIndex(
+			({ isUncounted, positionA, positionB }) =>
+				!isUncounted && positionA <= later.positionA && positionB <= later.positionB,
+		);
 }
 
 /**

@@ -89,7 +89,7 @@ The exit code tells scripts and AI agents what happened:
 
 ## Read the report
 
-The first finding is the place to start. Findings in your own code come before those in libraries, and the ones that follow from another finding say so. If the application has source maps, the report shows names and positions in your source files.
+The first finding is the place to start. Findings in your own code come before those in libraries, and the ones that are probably a result of another one come last. If the application has source maps, the report shows names and positions in your source files.
 
 These make two versions diverge, if they show up in every recording:
 

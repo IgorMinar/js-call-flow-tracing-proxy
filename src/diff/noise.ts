@@ -15,6 +15,11 @@ export interface PlacedDifference extends Difference {
 	sites: number[];
 	/** Set if the difference is real because of the number of calls in all recordings, and not because of its place. */
 	isCounted?: boolean;
+	/**
+	 * Set for a difference in code that ran several times if the number of calls doesn't show it. Both modes make the same
+	 * calls then, but in other runs of this code.
+	 */
+	isUncounted?: boolean;
 	/** The same for the same difference in another pair of recordings. */
 	signature: string;
 }

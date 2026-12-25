@@ -189,6 +189,17 @@ describe('formatText', () => {
 		}
 	});
 
+	it('says how many findings are probably results of others', () => {
+		const [first] = divergedReport().findings;
+		const details = (...causes: (number | undefined)[]): string => {
+			const findings = causes.map((consequenceOf) => ({ ...first!, consequenceOf }));
+			return /^details: (.*)$/m.exec(formatText({ ...equivalentReport(), verdict: 'diverged', findings }))![1]!;
+		};
+		expect(details(undefined, undefined)).toBe('Found 2 differences in 5 recordings of A and 5 of B.');
+		expect(details(undefined, 0)).toContain('of B. 1 of them is probably a result of another one.');
+		expect(details(undefined, 0, 0)).toContain('of B. 2 of them are probably results of others.');
+	});
+
 	describe('about a script that only one version loads', () => {
 		const url = 'https://shop.example/shell/index.js?v=2';
 		const map = JSON.stringify({ version: 3, sources: ['/src/shell/index.js'], names: [], mappings: 'AAAA' });

@@ -81,7 +81,7 @@ export interface Finding {
 	error?: string;
 	/** How many places in the tree show the same difference. */
 	contexts: number;
-	/** Index of an earlier finding that probably caused this one. */
+	/** Index of an earlier finding that probably caused this one. That one has no such cause itself. */
 	consequenceOf?: number;
 }
 
@@ -122,7 +122,7 @@ export interface DiffReport {
 	b: ModeSummary;
 	/**
 	 * Real differences. The first one is the best place to start: the earliest one in the application's own code, or
-	 * else in a library.
+	 * else in a library. The ones that are probably a result of another one come last.
 	 */
 	findings: Finding[];
 	reorderings: Reordering[];

@@ -183,9 +183,11 @@ export function compareTrees(
 			return isRepeated || siteCounts.differ(difference) ? difference : undefined;
 		}
 		const hasCounts = difference.operation !== 'order' && difference.operation !== 'await';
-		if (isRepeated && (!hasCounts || noise.isEmpty)) return difference;
+		if (!hasCounts) return isRepeated ? difference : undefined;
 		const checks = { isCertain: isRepeated ? isCertainAtPlace : isCertain, isPossible };
-		return hasCounts ? withCertainSides(difference, treeA, treeB, checks) : undefined;
+		const certain = withCertainSides(difference, treeA, treeB, checks);
+		if (!isRepeated || !noise.isEmpty) return certain;
+		return certain ? difference : { ...difference, isUncounted: true };
 	};
 
 	const extraScripts = new ExtraScripts(catalog);

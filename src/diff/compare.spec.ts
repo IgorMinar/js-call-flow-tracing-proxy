@@ -477,6 +477,61 @@ describe('compareRecordings', () => {
 			});
 		});
 
+		describe('and makes the same calls in other runs', () => {
+			/** Two clicks. Each one calls `onClick`, and `flush` in a microtask. */
+			const run = (onClick: string[], flush: string[], ...others: string[]): string[] => [
+				'+1 on:click',
+				'+9 on:scroll',
+				...[2, 3].flatMap((id) => [
+					'T on:click 1 0 2 9',
+					...call('onClick', `+${id} then`, ...onClick),
+					'.',
+					`T then ${id} 0 2 9`,
+					...call('flush', ...flush),
+					'.',
+				]),
+				...others,
+			];
+			const [update, updateAndRender] = [call('update'), call('update', ...render)];
+			const scroll = (...calls: string[]): string[] => ['T on:scroll 9 0 3 9', ...call('onScroll', ...calls), '.'];
+
+			it('names the call first that only one version makes, and then what is probably a result of it', () => {
+				const a = run([...check, ...updateAndRender], update, ...scroll(...draw));
+				const { findings } = compareMain(a, run(update, updateAndRender, ...scroll()));
+				expect(findings.map(findingText)).toEqual([
+					'missing in onClick after flush, a: check, in a loop',
+					'missing in onScroll, a: draw',
+					'missing in update, a: render, in a loop',
+					'extra in update, b: render, in a loop',
+				]);
+				expect(findings.map(({ consequenceOf }) => consequenceOf)).toEqual([undefined, undefined, 0, 0]);
+			});
+
+			it('leads to the first cause in one step', () => {
+				const a = run([...check, ...updateAndRender], [...update, ...save]);
+				const { findings } = compareMain(a, run(update, updateAndRender));
+				// `save` is missing after `render` ran.
+				expect(findings.map(findingText).slice(2)).toEqual([
+					'extra in update, b: render, in a loop',
+					'missing in flush after update, a: save, in a loop',
+				]);
+				expect(findings.map(({ consequenceOf }) => consequenceOf)).toEqual([undefined, 0, 0, 0]);
+			});
+
+			it("doesn't blame anything if there is no other difference before it", () => {
+				const { findings } = compareMain(
+					run(updateAndRender, update, ...scroll(...draw)),
+					run(update, updateAndRender, ...scroll()),
+				);
+				expect(findings.map(findingText)).toEqual([
+					'missing in update, a: render, in a loop',
+					'extra in update, b: render, in a loop',
+					'missing in onScroll, a: draw',
+				]);
+				expect(findings.map(({ consequenceOf }) => consequenceOf)).toEqual([undefined, undefined, undefined]);
+			});
+		});
+
 		it('needs many recordings for a small difference in the number of calls', () => {
 			const record = (renders: number, saves: number): Recording => {
 				const scripts = [{ functions: ['main', 'onClick', 'save', 'render'] }];

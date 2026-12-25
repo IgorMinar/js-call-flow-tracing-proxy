@@ -45,6 +45,14 @@ export function verdictDetails(report: DiffReport): string {
 	const sentences = [
 		findings.length > 0 ? `Found ${count(findings.length, 'difference')} in ${recordings}.` : `Compared ${recordings}.`,
 	];
+	const results = findings.filter(({ consequenceOf }) => consequenceOf !== undefined).length;
+	if (results > 0) {
+		sentences.push(
+			results === 1
+				? '1 of them is probably a result of another one.'
+				: `${results} of them are probably results of others.`,
+		);
+	}
 	if (reorderings.length > 0) {
 		sentences.push(`${count(reorderings.length, 'part')} of the code ran in a different order.`);
 	}

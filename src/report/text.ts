@@ -16,7 +16,8 @@
  * warning in a: something that makes a recording less faithful    (any number of lines, also `in b`)
  * about: how to read the names in this report
  *
- * #1 KIND, start here                                             (one block for each finding, most important first)
+ * #1 KIND, start here                                             (one block for each finding, most important first, and
+ *                                                                  the probable results of others last)
  *   what: the difference in one sentence
  *   in: the function in which the versions diverge
  *   after: the last call that both versions made there            (only when there's one)
