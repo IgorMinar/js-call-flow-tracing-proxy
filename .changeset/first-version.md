@@ -4,7 +4,7 @@
 
 feat: record how a web application executes, and find where two versions of it diverge
 
-The first version. It records every function call of an application in two versions, for example with and without a framework, and points to the first call that differs. Differences that only come from network latency or timing are left out. The application needs no changes, because a proxy instruments its JavaScript on the way to the browser.
+The first version. It records every function call of an application in two versions, for example with and without a framework, and points to the first call that differs. What also changes between two recordings of the same version, such as the order of two responses, is left out. The application needs no changes, because a proxy instruments its JavaScript on the way to the browser.
 
 ```sh
 js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --html report.html
