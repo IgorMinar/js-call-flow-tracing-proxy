@@ -181,6 +181,7 @@ describeInBrowsers('the virtual clock', (open) => {
 			const first = performance.now();
 			block();
 			readings.sameTask = isBit(performance.now() - first);
+			readings.json = performance.toJSON().timeOrigin === performance.timeOrigin;
 			readings.date = Math.abs(Date.now() - (performance.timeOrigin + performance.now())) < 2;
 			readings.newDate = new Date() - Date.now() <= 1;
 			const start = performance.now();
@@ -202,6 +203,7 @@ describeInBrowsers('the virtual clock', (open) => {
 		}`);
 		expect(readings).toEqual({
 			sameTask: true,
+			json: true,
 			date: true,
 			newDate: true,
 			timer: true,

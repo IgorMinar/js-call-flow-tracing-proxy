@@ -14,6 +14,7 @@ export function installTime(agent: Agent, realm: Realm): void {
 		return clock.read();
 	};
 	const today = (): number => agent.timeOrigin + floor(read());
+	const timeOrigin = (): number => agent.timeOrigin + realm.clockOffset;
 
 	replaceMethod(originals, global.Performance.prototype, 'now', (native) => ({
 		now(this: unknown) {
@@ -25,7 +26,14 @@ export function installTime(agent: Agent, realm: Realm): void {
 	replaceGetter(originals, global.Performance.prototype, 'timeOrigin', (native) => ({
 		timeOrigin(this: unknown) {
 			apply(native, this, []);
-			return agent.timeOrigin + realm.clockOffset;
+			return timeOrigin();
+		},
+	}));
+	replaceMethod(originals, global.Performance.prototype, 'toJSON', (native) => ({
+		toJSON(this: unknown) {
+			const json: { timeOrigin: number } = apply(native, this, []);
+			json.timeOrigin = timeOrigin();
+			return json;
 		},
 	}));
 

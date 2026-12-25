@@ -129,8 +129,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				describe(Document.prototype, 'startViewTransition');
 				describe(HTMLElement.prototype, 'onclick');
 				describe(Promise.prototype, 'then');
-				describe(Performance.prototype, 'now');
-				describe(Performance.prototype, 'timeOrigin');
+				for (const name of ['now', 'timeOrigin', 'toJSON']) describe(Performance.prototype, name);
 				describe(AbortSignal, 'timeout');
 				if (window.requestIdleCallback) describe(IdleDeadline.prototype, 'timeRemaining');
 				if (window.Temporal) for (const name of Object.keys(Object.getOwnPropertyDescriptors(Temporal.Now))) describe(Temporal.Now, name);
@@ -169,6 +168,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				attempt(() => Worker('x'));
 				attempt(() => Performance.prototype.now.call({}));
 				attempt(() => Performance.prototype.timeOrigin);
+				attempt(() => Performance.prototype.toJSON());
 				attempt(() => AbortSignal.timeout());
 				attempt(() => AbortSignal.timeout(-1));
 				if (window.Temporal) attempt(() => Temporal.Now.plainDateISO('nowhere'));
