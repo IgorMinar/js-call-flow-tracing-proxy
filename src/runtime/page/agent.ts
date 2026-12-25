@@ -63,6 +63,13 @@ export interface RunOptions {
 	prepare?: (() => void) | undefined;
 }
 
+export interface LastCallback {
+	/** What the function returned. */
+	id: unknown;
+	/** How many such callbacks there were so far. */
+	count: number;
+}
+
 /**
  * Everything that the realms of one event loop share. It belongs to the first window of an origin, and the iframes in
  * it use it, too.
@@ -96,6 +103,8 @@ export interface Agent {
 	readonly blobUrls: Map<string, Blob>;
 	/** Script elements that the browser has already read. */
 	readonly startedScripts: WeakMap<object, true>;
+	/** The callback that was scheduled last with a function that returns a number for it, such as `setTimeout()`. */
+	readonly lastCallback: LastCallback;
 	nextActivation(): number;
 	/** Trusted Types policies, by the realm's `trustedTypes`. A realm can't create the same policy twice. */
 	readonly policies: WeakMap<object, unknown>;
@@ -246,6 +255,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 		blobTexts: new WeakMap(),
 		blobUrls: new Map(),
 		startedScripts: new WeakMap(),
+		lastCallback: { id: undefined, count: 0 },
 		nextActivation: () => ++lastActivation,
 		addRealm(realmGlobal, kind) {
 			const id = realmMessages.length;

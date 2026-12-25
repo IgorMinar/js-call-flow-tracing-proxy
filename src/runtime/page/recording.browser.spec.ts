@@ -420,6 +420,28 @@ describeInBrowsers('recording', (open) => {
 		expect(JSON.stringify(agent.messages)).not.toContain('my secret');
 	});
 
+	it('does not record the numbers that browsers give to callbacks as return values', async () => {
+		const { finish } = await open({
+			values: true,
+			files: pageWith(`
+				const wait = () => setTimeout(() => {}, 1);
+				const repeat = () => { const id = setInterval(() => {}, 1000); return id; };
+				const draw = async () => requestAnimationFrame(() => {});
+				let id;
+				const count = () => id;
+				const countLater = async () => { await null; id = setTimeout(() => {}, 1); await null; return id; };
+				wait(); repeat(); draw();
+				id = setTimeout(() => {}, 1);
+				count(); countLater().then(() => { ${DONE} });
+			`),
+		});
+		const agent = await finish();
+		const values = agent.events.flatMap((event) => (event.type === 'exit' && event.value ? [event.value] : []));
+		// Another function could have scheduled the callback while this one waits, so then it's a number like any other.
+		const number = expect.stringMatching(/^number#\d+$/);
+		expect(values.slice(0, 5)).toEqual(['callback-id', 'callback-id', 'callback-id', number, number]);
+	});
+
 	it('repairs the stack after a script ended with an error', async () => {
 		const { finish } = await open({
 			files: {

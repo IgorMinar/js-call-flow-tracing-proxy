@@ -43,7 +43,7 @@ export function installHooks(agent: Agent, realm: Realm): void {
 	const { global } = realm;
 	// The realm only gets the real function later.
 	const findExternalCause = (): ExternalCause | undefined => realm.findExternalCause();
-	const { stack, log, config } = agent;
+	const { stack, log, config, lastCallback } = agent;
 	const { cells, events, frames, reserve } = log;
 	const { openTurns, openTurnsToResume, endImplicitRoot, unwindTo } = stack;
 	const hasValues = config.values;
@@ -60,6 +60,8 @@ export function installHooks(agent: Agent, realm: Realm): void {
 
 	/** String ids of the return values of synchronous calls, by depth. */
 	const values = new Int32Array(hasValues ? frames.length : 0);
+	/** How many callbacks had been scheduled when each frame got on the stack. */
+	const callbackCounts = new Int32Array(hasValues ? frames.length : 0);
 
 	function enter(fn: number): number {
 		if (cells[DEPTH] === cells[EDGE]) openTurns(realm.id, findExternalCause);
@@ -166,6 +168,16 @@ export function installHooks(agent: Agent, realm: Realm): void {
 		frames[depth] = activation.number;
 		cells[DEPTH] = depth + 1;
 		activation.depth = depth;
+		if (hasValues) callbackCounts[depth] = lastCallback.count;
+	}
+
+	/**
+	 * Browsers count these, so the number also depends on the callbacks that other code scheduled. The same number can
+	 * also mean something else, so the running function must have scheduled the callback, or something that it called.
+	 */
+	function isCallbackId(token: Token, value: unknown): boolean {
+		if (value !== lastCallback.id) return false;
+		return lastCallback.count > callbackCounts[typeof token === 'number' ? token : token.depth]!;
 	}
 
 	function isOnStack({ depth, number }: Activation): boolean {
@@ -295,6 +307,7 @@ export function installHooks(agent: Agent, realm: Realm): void {
 			? (fn: number) => {
 					const depth = enter(fn);
 					values[depth] = 0;
+					callbackCounts[depth] = lastCallback.count;
 					return depth;
 				}
 			: enter,
@@ -334,7 +347,7 @@ export function installHooks(agent: Agent, realm: Realm): void {
 		__ftG: evalOwner,
 		__ftI: (_: 0, url: unknown) => (typeof url === 'string' && isCodeUrl(url) ? realm.codeUrls!.importUrl(url) : url),
 		__ftP<T>(token: Token, value: T): T {
-			const id = log.stringId(describeValue(value));
+			const id = log.stringId(isCallbackId(token, value) ? 'callback-id' : describeValue(value));
 			if (typeof token === 'number') values[token] = id;
 			else token.value = id;
 			return value;

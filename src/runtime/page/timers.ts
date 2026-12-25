@@ -21,7 +21,7 @@ const MAX_DELAY = 2 ** 31 - 1;
 
 /** Wraps the functions that schedule a callback directly, and the ones that cancel it. */
 export function installTimers(agent: Agent, realm: Realm): void {
-	const { originals, stack, log, clock, tasks, dynamicCode } = agent;
+	const { originals, stack, log, clock, tasks, dynamicCode, lastCallback } = agent;
 	const { global, trust } = realm;
 
 	/** Registrations by the number that the browser returned for them. */
@@ -36,6 +36,12 @@ export function installTimers(agent: Agent, realm: Realm): void {
 
 	function register(kind: number, phase: Phase): TurnSource {
 		return { kind, reg: stack.register(kind), realm: realm.id, phase };
+	}
+
+	function remember(pending: Pending, id: unknown, reg: number): void {
+		mapSet(pending, id, reg);
+		lastCallback.id = id;
+		lastCallback.count++;
 	}
 
 	/**
@@ -70,7 +76,7 @@ export function installTimers(agent: Agent, realm: Realm): void {
 					});
 				}
 				const id: unknown = apply(native, this, args);
-				mapSet(timers, id, source.reg);
+				remember(timers, id, source.reg);
 				return id;
 			},
 		}));
@@ -113,7 +119,7 @@ export function installTimers(agent: Agent, realm: Realm): void {
 					return agent.run(source, callback, self, callbackArgs, optionsFor?.(callbackArgs));
 				});
 				const id: unknown = apply(native, this, args);
-				if (pending) mapSet(pending, id, source.reg);
+				if (pending) remember(pending, id, source.reg);
 				return id;
 			},
 		}));

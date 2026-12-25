@@ -133,7 +133,10 @@ export type CauseKind =
  */
 export type TraceEvent =
 	| { type: 'enter'; fn: number; activation?: number }
-	/** `value` is only recorded with the `values` option. It's a type name, or a hash of a primitive value. */
+	/**
+	 * `value` is only recorded with the `values` option. It's a type name, or a hash of a primitive value. It's
+	 * `callback-id` for the number of a callback that the function has just scheduled, for example with `setTimeout()`.
+	 */
 	| { type: 'exit'; activation?: number; value?: string }
 	/**
 	 * Control reached a catch block of the frame on top of the stack. The frames above it were left by a throw. `error` is
