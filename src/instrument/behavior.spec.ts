@@ -269,7 +269,7 @@ describe('instrumented code', () => {
 				const sync = () => { return 1, 2; };
 				const concise = () => (3, 4);
 				const nested = (x) => { return x = [5, 6], x.push((7, 8)), x.length, x; };
-				function shadowed(f) { function f() {} return 9, 10; }
+				function shadowed(f) { ${supportsUsing ? 'function f() {}' : ''} return 9, 10; }
 				async function waits() { return await 11, await 12; }
 				function* generator() { return yield 13, 14; }
 				async function* asyncGenerator() { try { return 15, Promise.resolve(16); } finally { await null; } }
