@@ -45,9 +45,15 @@ export interface DecodedText {
 	encoding: string;
 }
 
+/** A byte order mark is a character like any other. */
+function decoderFor(encoding: string): TextDecoder {
+	// With this option, Node.js 22 loses the first `ÿ` of a text in windows-1252, which has no byte order mark.
+	return new TextDecoder(encoding, { ignoreBOM: encoding.startsWith('utf-') });
+}
+
 /** Decodes a part of a file. If it starts with a byte order mark, that's a character like any other. */
 export function decodeText(bytes: Buffer, encoding: string | undefined): DecodedText {
-	if (encoding) return { text: new TextDecoder(encoding, { ignoreBOM: true }).decode(bytes), bytes, encoding };
+	if (encoding) return { text: decoderFor(encoding).decode(bytes), bytes, encoding };
 	return decodeText(bytes, isUtf8(bytes) ? 'utf-8' : FALLBACK_ENCODING);
 }
 
@@ -62,7 +68,7 @@ export function encodeChanged(code: string, { text, bytes, encoding }: DecodedTe
 	if (!isAsciiCompatible(encoding)) return undefined;
 	if (encoding === 'utf-8' && isUtf8(bytes)) return Buffer.from(code);
 
-	const decoder = new TextDecoder(encoding, { ignoreBOM: true });
+	const decoder = decoderFor(encoding);
 	const chunks: Buffer[] = [];
 	let position = 0; // in the text
 	let copied = 0; // in the code

@@ -10,6 +10,7 @@ import {
 
 test.each([
 	['windows-1252', Array.from({ length: 256 }, (_, byte) => byte)],
+	['windows-1252', [0xff, 0x41]],
 	['windows-1251', [0x22, 0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0x22]],
 	['koi8-r', [0xf0, 0xd2, 0xc9, 0xd7, 0xc5, 0xd4]],
 	['shift_jis', [0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea, 0xb1, 0x41]],
@@ -33,7 +34,7 @@ test.each([
 	const code = decoded.text.replace(/[^]/gu, '($&)');
 	const changed = encodeChanged(code, decoded)!.toString('latin1');
 	expect([...Buffer.from(changed.replace(/\(([^]+?)\)/g, '$1'), 'latin1')]).toEqual(bytes);
-	expect(new TextDecoder(encoding, { ignoreBOM: true }).decode(Buffer.from(changed, 'latin1'))).toBe(code);
+	expect(new TextDecoder(encoding).decode(Buffer.from(changed, 'latin1'))).toBe(code);
 });
 
 test('refuses changes that it cannot make', () => {
