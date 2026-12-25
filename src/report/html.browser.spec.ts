@@ -132,8 +132,12 @@ describe.each([
 			'B with-web-fragments',
 		]);
 		await page.close();
-		page = await open(inconclusiveReport(), {});
-		expect(await page.locator('header').innerText()).toContain('There is only one recording of A.');
+		const unclear = inconclusiveReport();
+		page = await open({ ...unclear, notes: [...unclear.notes, 'Something else.'] }, {});
+		// The first reason is in the headline, and isn't repeated below it.
+		expect(await page.locator('h1').innerText()).toContain('There is only one recording of A.');
+		expect((await page.locator('body').innerText()).match(/only one recording of A/g)).toHaveLength(1);
+		expect(await page.locator('header').innerText()).toContain('Something else.');
 		expect(problems).toEqual([]);
 	});
 

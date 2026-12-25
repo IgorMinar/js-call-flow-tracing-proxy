@@ -8,11 +8,11 @@
  * ```
  * execution comparison, text format 1
  * verdict: equivalent | diverged | inconclusive
- * summary: the verdict in one sentence
+ * summary: the verdict in one sentence, and the first reason if it's inconclusive
  * details: what the verdict is based on
  * a: label, recordings, calls, functions, browser, URL
  * b: the same for the other version
- * note: something that weakens the verdict                        (any number of lines)
+ * note: something that weakens the verdict                        (any number of lines, first the reasons for `inconclusive`)
  * warning in a: something that makes a recording less faithful    (any number of lines, also `in b`)
  * about: how to read the names in this report
  *

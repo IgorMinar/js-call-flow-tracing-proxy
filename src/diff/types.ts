@@ -116,7 +116,7 @@ export interface ModeSummary {
 export interface DiffReport {
 	version: 1;
 	verdict: Verdict;
-	/** Why the verdict is `inconclusive`, or what weakens it. */
+	/** What weakens the verdict. If it's `inconclusive`, the reasons come first. */
 	notes: string[];
 	a: ModeSummary;
 	b: ModeSummary;

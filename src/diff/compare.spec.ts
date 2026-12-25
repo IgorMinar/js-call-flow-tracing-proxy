@@ -1055,6 +1055,29 @@ describe('compareRecordings', () => {
 			expect(compareRecordings([a], [a])).toMatchObject({ verdict: 'equivalent', notes: [expect.any(String)] });
 		});
 
+		it('names the reasons for no clear answer before other notes', () => {
+			const inFirefox = (recording: Recording): Recording => ({
+				...recording,
+				info: { ...recording.info, browser: 'firefox' },
+			});
+			const { verdict, notes } = compareRecordings([a], repeat(inFirefox(b)));
+			expect(verdict).toBe('inconclusive');
+			expect(notes).toEqual([
+				expect.stringContaining('There is only 1 recording of A.'),
+				expect.stringContaining('different browsers'),
+			]);
+
+			const fails = (recording: Recording): Recording => ({
+				...recording,
+				info: { ...recording.info, scenarioError: 'no button' },
+			});
+			const failing = compareRecordings(repeat(a), repeat(fails(inFirefox(a))));
+			expect(failing.verdict).toBe('inconclusive');
+			expect(failing.notes[0]).toContain('The scenario failed');
+			// The calls differ too, so there's a clear answer.
+			expect(compareRecordings(repeat(a), repeat(fails(b))).verdict).toBe('diverged');
+		});
+
 		it('leaves out incomplete recordings, or says that they are a problem', () => {
 			const incomplete = { ...b, info: { ...b.info, incomplete: true } };
 			const enough = compareRecordings([...repeat(a), incomplete], repeat(a));

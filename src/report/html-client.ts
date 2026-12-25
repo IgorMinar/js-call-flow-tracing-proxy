@@ -660,9 +660,10 @@ export function renderReport(data: ReportData): void {
 	].filter((item) => item !== false);
 	if (oneSided.length > 0) section('unmatched', "Code that wasn't compared", oneSided);
 
-	const notesInHeader = data.verdict === 'inconclusive' ? data.notes : [];
+	// The headline has the first reason already.
+	const notesInHeader = data.verdict === 'inconclusive' ? data.notes.slice(1) : [];
 	const notes = [
-		...(notesInHeader.length > 0 ? [] : data.notes).map((note) => el('li', {}, note)),
+		...(data.verdict === 'inconclusive' ? [] : data.notes).map((note) => el('li', {}, note)),
 		...(['a', 'b'] as const).flatMap((name) =>
 			data.modes[name].warnings.map((warning) => el('li', {}, badge(name), ' ', warning)),
 		),

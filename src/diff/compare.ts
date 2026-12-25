@@ -80,10 +80,11 @@ export interface Comparison {
 export function compareWithTrees(a: Recording[], b: Recording[], options: CompareOptions = {}): Comparison {
 	if (a.length === 0 || b.length === 0) throw new Error('A comparison needs at least one recording of each version');
 	const notes: string[] = [];
-	let isWeak = false;
+	/** The notes that say why there is no clear answer. */
+	const reasons = new Set<string>();
 	const weaken = (note: string): void => {
 		notes.push(note);
-		isWeak = true;
+		reasons.add(note);
 	};
 
 	const usedA = selectRecordings('A', a, notes, weaken).toSorted(byStart);
@@ -95,8 +96,7 @@ export function compareWithTrees(a: Recording[], b: Recording[], options: Compar
 	const values = all.every(({ info }) => info.options.values);
 	noteDifferentSettings(usedA, usedB, notes);
 	noteSkippedScripts(usedA, usedB, notes, weaken);
-	const isScenarioDifferent = noteFailedScenarios(usedA, usedB, notes);
-	const hasOtherErrors = noteErrors(usedA, usedB, notes);
+	const otherOutcomes = [...noteFailedScenarios(usedA, usedB, notes), ...noteErrors(usedA, usedB, notes)];
 
 	const comparison = compareTrees(usedA, usedB, catalog, {
 		values,
@@ -161,13 +161,13 @@ export function compareWithTrees(a: Recording[], b: Recording[], options: Compar
 				`Record each version at least ${MANY_RECORDINGS} times to find out.`,
 		);
 	}
-	let verdict: Verdict = findings.length > 0 ? 'diverged' : 'equivalent';
-	if (isWeak || (verdict === 'equivalent' && (isScenarioDifferent || hasOtherErrors))) verdict = 'inconclusive';
+	if (findings.length === 0) for (const note of otherOutcomes) reasons.add(note);
+	const verdict: Verdict = reasons.size > 0 ? 'inconclusive' : findings.length > 0 ? 'diverged' : 'equivalent';
 
 	const report: DiffReport = {
 		version: 1,
 		verdict,
-		notes,
+		notes: [...reasons, ...notes.filter((note) => !reasons.has(note))],
 		a: summarize(usedA, modes.a),
 		b: summarize(usedB, modes.b),
 		findings,
@@ -311,29 +311,34 @@ function noteSkippedScripts(a: Recording[], b: Recording[], notes: string[], wea
 	}
 }
 
-/** Returns true if the scenario fails in one mode only. That's a difference, even if it doesn't show in the calls. */
-function noteFailedScenarios(a: Recording[], b: Recording[], notes: string[]): boolean {
+/**
+ * Returns the note again if the scenario fails in one mode only. That's a difference, even if it doesn't show in the calls.
+ */
+function noteFailedScenarios(a: Recording[], b: Recording[], notes: string[]): string[] {
 	const errorsOf = (recordings: Recording[]): string[] => recordings.flatMap(({ info }) => info.scenarioError ?? []);
 	const [errorsA, errorsB] = [errorsOf(a), errorsOf(b)];
 	const count = (errors: string[], recordings: Recording[]): string =>
 		errors.length === 0 ? 'none' : `${errors.length} of ${recordings.length} recordings`;
 	const [error = errorsA[0]] = errorsB;
-	if (error === undefined) return false;
-	notes.push(`The scenario failed in ${count(errorsA, a)} of A, and in ${count(errorsB, b)} of B: ${error}.`);
-	return errorsA.length === 0 || errorsB.length === 0;
+	if (error === undefined) return [];
+	const note = `The scenario failed in ${count(errorsA, a)} of A, and in ${count(errorsB, b)} of B: ${error}.`;
+	notes.push(note);
+	return errorsA.length === 0 || errorsB.length === 0 ? [note] : [];
 }
 
-/** Returns true if one mode always has an error that the other one doesn't have. */
-function noteErrors(a: Recording[], b: Recording[], notes: string[]): boolean {
+/** Adds and returns a note for each mode that always has an error that the other one doesn't have. */
+function noteErrors(a: Recording[], b: Recording[], notes: string[]): string[] {
 	const errorsOf = { A: errorsOnlyIn(a, b), B: errorsOnlyIn(b, a) };
+	const added: string[] = [];
 	for (const [name, errors] of Object.entries(errorsOf)) {
 		if (errors.length === 0) continue;
 		const listed = errors.slice(0, MAX_ERRORS).map(describeError).join('; ');
 		const count = errors.length === 1 ? 'An error' : `${errors.length} errors`;
 		const others = errors.length > MAX_ERRORS ? `; and ${errors.length - MAX_ERRORS} more` : '';
-		notes.push(`${count} that the application didn't catch only happened in ${name}: ${listed}${others}.`);
+		added.push(`${count} that the application didn't catch only happened in ${name}: ${listed}${others}.`);
 	}
-	return errorsOf.A.length > 0 || errorsOf.B.length > 0;
+	notes.push(...added);
+	return added;
 }
 
 function summarize(recordings: Recording[], { calls, functions }: ModeStatistics): ModeSummary {

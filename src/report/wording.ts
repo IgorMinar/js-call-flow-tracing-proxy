@@ -28,7 +28,8 @@ export function headline(report: DiffReport): Phrase {
 			return [['A and B made the same calls', exceptions.join(', and ')].filter(Boolean).join(', but ') + '.'];
 		}
 		case 'inconclusive':
-			return ["These recordings don't give a clear answer yet."];
+			// The first note is the most important reason.
+			return [["These recordings don't give a clear answer yet.", ...report.notes.slice(0, 1)].join(' ')];
 		case 'diverged':
 			if (!first) return ['A and B ran differently.'];
 			// This one already says where it is.
