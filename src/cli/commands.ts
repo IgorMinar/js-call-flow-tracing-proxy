@@ -8,6 +8,7 @@ import { printableLines } from '../trace/names.ts';
 import { findRecordings, readRecording } from '../trace/recording.ts';
 import { UsageError, type CommandDefinition, type ParsedArguments } from './arguments.ts';
 import { connectionInstructions } from './connection-instructions.ts';
+import { formatLocalTime } from './local-time.ts';
 import { BROWSER_OPTIONS, CONTENT_OPTIONS, readBrowserOptions, readContentOptions } from './recording-options.ts';
 import { readReportOptions, report, REPORT_OPTIONS } from './report-options.ts';
 import { writeLines, type Terminal } from './terminal.ts';
@@ -40,8 +41,7 @@ const compareCommand: Command = {
 		const [a = '', b = ''] = args.positionals;
 		const reportOptions = readReportOptions(args);
 		const runs = args.getNumber('runs', { min: 1 });
-		const time = new Date().toISOString().replace(/\..*/, '').replaceAll(':', '-');
-		const out = args.get('out') ?? defaultFolder(`compare-${time}`);
+		const out = args.get('out') ?? defaultFolder(`compare-${formatLocalTime(new Date())}`);
 		const options = await readBrowserOptions(args, terminal);
 		const folders = await recordBoth({ ...options, a, b, out, ...(runs !== undefined && { runs }) });
 		terminal.stderr.write(`The recordings are in ${path.join(out, 'a')} and ${path.join(out, 'b')}\n`);

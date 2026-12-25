@@ -67,8 +67,16 @@ describe('The package in chromium', () => {
 		const [a, b] = [await startApp('widgets'), await startApp('widgets')];
 		try {
 			const args = [inPackage('dist', 'cli.js'), 'compare', a.url, b.url, '--runs', '1'];
-			const { stdout } = await run(process.execPath, args, { cwd: inProject() });
+			const env = { ...process.env, TZ: 'Asia/Tokyo' };
+			const start = Math.floor(Date.now() / 1000) * 1000;
+			const { stdout } = await run(process.execPath, args, { cwd: inProject(), env });
 			expect(stdout).toContain('\nverdict: equivalent\n');
+			// People look for the time that their clock shows.
+			const names = (await readdir(inProject('recordings'))).join(' ');
+			const [, hour, minutes, seconds] = /\bcompare-(.*T\d+)-(\d+)-(\d+)\b/.exec(names)!;
+			const time = Date.parse(`${hour}:${minutes}:${seconds}+09:00`);
+			expect(time).toBeGreaterThanOrEqual(start);
+			expect(time).toBeLessThanOrEqual(Date.now());
 		} finally {
 			await Promise.all([a.close(), b.close()]);
 		}
