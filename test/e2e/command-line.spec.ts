@@ -357,14 +357,19 @@ describe.each<BrowserName>(['chromium', 'firefox', 'webkit'])('Recording in %s',
 	});
 
 	it('does not wait for a response that the application never reads', { timeout: TIMEOUT }, async () => {
-		const app = await serveFiles({
+		let lastRequest = 0;
+		const files = {
 			'/': "<!doctype html><script>const start = () => fetch('/data.txt'); start();</script>",
 			'/data.txt': 'x'.repeat(1000),
-		});
+		};
+		const app = await serveFiles(files, () => (lastRequest = performance.now()));
 		cleanups.push(() => app.close());
-		const [folder] = await record({ url: app.url, browser, out: inFolder('unread') });
+		let waited = Infinity;
+		const scenario = async (): Promise<void> => void (waited = performance.now() - lastRequest);
+		const [folder] = await record({ url: app.url, browser, scenario, out: inFolder('unread') });
 		const { info } = readRecording(folder!);
 		expect(info).toMatchObject({ incomplete: false, warnings: expect.not.arrayContaining(['busy']) });
-		expect(info.durationMs).toBeLessThan(4500);
+		// After 5 seconds, it would stop waiting for any request.
+		expect(waited).toBeLessThan(4500);
 	});
 });
