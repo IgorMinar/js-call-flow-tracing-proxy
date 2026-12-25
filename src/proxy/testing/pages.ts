@@ -1,6 +1,6 @@
 /** Pages that use the features of browsers that a proxy can break. */
 import { createHash } from 'node:crypto';
-import type { Resource, Website } from './origin.ts';
+import type { Handler, Resource, Website } from './origin.ts';
 
 export interface TestPage {
 	name: string;
@@ -173,6 +173,61 @@ export function createPages({ app, cdn }: { app: string; cdn: string }): TestPag
 					headers: { 'content-security-policy': `default-src 'none'; script-src ${app}/imported.js` },
 					body: 'importScripts("/imported.js?strict"); postMessage("strict worker: " + imported())',
 				},
+			},
+		},
+		{
+			// Once the website has a service worker, the proxy can't tell anymore what `fetch()` asks for.
+			name: 'cached files with several uses',
+			path: '/uses',
+			expected: ['fresh', 'tagged'].flatMap((name) => [
+				`${name}: true`,
+				`${name}: as script`,
+				`${name}: true`,
+				`${name}: in worker`,
+				`${name}: in frame`,
+			]),
+			instrumented: ['fresh', 'tagged'].flatMap((name) => [
+				`window script /${name}.js`,
+				`worker script /${name}.js`,
+				`window script /${name}.html`,
+			]),
+			website: {
+				'/uses': {
+					body: html(
+						`<script>${REPORT}</script>`,
+						`<script>
+							const add = (element) => new Promise((resolve) => (document.body.append(element), (element.onload = resolve)));
+							const load = async (name, code) => {
+								const url = '/' + name + '.js';
+								const isOriginal = async (path) => !(await (await fetch(path)).text()).includes('_' + '_ft');
+								report(name + ': ' + (await isOriginal(url) && await isOriginal('/' + name + '.html')));
+								await add(Object.assign(document.createElement('script'), { src: url }));
+								report(name + ': ' + (await isOriginal(url)));
+								await new Promise((resolve) => (new Worker(url).onmessage = ({ data }) => resolve(report(data))));
+								await add(Object.assign(document.createElement('iframe'), { src: '/' + name + '.html' }));
+							};
+							load('fresh');
+							load('tagged');
+						</script>`,
+					),
+				},
+				...Object.fromEntries(
+					['fresh', 'tagged'].flatMap((name) =>
+						Object.entries({
+							[`/${name}.js`]: `self.report ? report('${name}: as script') : postMessage('${name}: in worker')`,
+							[`/${name}.html`]: `<!doctype html><script>parent.report('${name}: in frame')</script>`,
+						}).map(([path, body]): [string, Handler] => [
+							path,
+							(request, response) => {
+								if (name === 'fresh') response.setHeader('cache-control', 'max-age=600');
+								else response.setHeader('etag', '"v1"');
+								if (request.headers['if-none-match'] === '"v1"') return response.writeHead(304).end();
+								response.setHeader('content-type', path.endsWith('.js') ? JAVASCRIPT : 'text/html');
+								return response.end(body);
+							},
+						]),
+					),
+				),
 			},
 		},
 		{

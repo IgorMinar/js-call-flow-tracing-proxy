@@ -9,6 +9,7 @@ import { encodingFromContentType } from './charset.ts';
 import {
 	chooseTreatment,
 	describeRequest,
+	hasOtherUses,
 	mayBeInstrumented,
 	mimeType,
 	type RequestContext,
@@ -22,6 +23,7 @@ import {
 	removeLinkIntegrity,
 	requestHeaders,
 	responseHeaders,
+	varyByUse,
 	type EntityTags,
 	type Headers,
 } from './headers.ts';
@@ -101,10 +103,12 @@ export class Exchange {
 
 	async #forward(): Promise<void> {
 		const { entityTags, target } = this.#context;
+		const { destination, mode, isDocument } = this.#requestContext;
+		const use = [destination, mode].join('-');
 		const headers = requestHeaders(this.#request.headers, this.#route.origin.host);
 		if (target) mapRequestToTarget(headers, this.#route.url, target);
 		const onlyMarked = mayBeInstrumented(this.#requestContext);
-		const hasChangedBody = entityTags.restore(headers, { onlyMarked });
+		const hasChangedBody = entityTags.restore(headers, { use, onlyMarked });
 		if (onlyMarked) {
 			delete headers.range;
 			delete headers['if-range'];
@@ -126,11 +130,13 @@ export class Exchange {
 
 		const status = upstreamResponse.statusCode ?? 502;
 		const treatment = this.#chooseTreatment(status, responseHeadersToSend);
+		const contentType = headerText(responseHeadersToSend, 'content-type');
+		if (hasOtherUses(this.#requestContext, { status, contentType })) varyByUse(responseHeadersToSend);
 		const isUnchanged = status === 304 && hasChangedBody;
 		if (isUnchanged) {
-			entityTags.mark(responseHeadersToSend);
+			entityTags.mark(responseHeadersToSend, use);
 			// The browser replaces the headers of its cached document with these.
-			if (this.#requestContext.isDocument) this.#relaxPolicies(responseHeadersToSend);
+			if (isDocument) this.#relaxPolicies(responseHeadersToSend);
 		}
 		if (treatment === 'none') {
 			this.#rememberRedirect(status, responseHeadersToSend);
@@ -145,7 +151,7 @@ export class Exchange {
 		const body = decodeBody(upstreamResponse, codings);
 		const sourceMapUrl =
 			headerText(responseHeadersToSend, 'sourcemap') ?? headerText(responseHeadersToSend, 'x-sourcemap');
-		this.#describeChangedBody(responseHeadersToSend);
+		this.#describeChangedBody(responseHeadersToSend, use);
 		if (treatment === 'document' || treatment === 'fragment') {
 			this.#sendHtml(upstreamResponse, responseHeadersToSend, body, treatment);
 		} else {
@@ -196,9 +202,9 @@ export class Exchange {
 	}
 
 	/** Changes the headers that would be wrong for any changed body. */
-	#describeChangedBody(headers: Headers): void {
+	#describeChangedBody(headers: Headers, use: string): void {
 		removeBodyHeaders(headers);
-		this.#context.entityTags.mark(headers);
+		this.#context.entityTags.mark(headers, use);
 		// In reverse mode, the browser can be the user's own, which keeps its cache. It must ask again after this run.
 		const isCacheable = !/no-store/i.test(headerText(headers, 'cache-control') ?? '');
 		if (this.#context.target && isCacheable) headers['cache-control'] = 'no-cache';

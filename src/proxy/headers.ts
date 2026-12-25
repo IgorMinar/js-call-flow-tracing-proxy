@@ -88,35 +88,50 @@ export function headerText(headers: Headers | OutgoingHttpHeaders, name: string)
 }
 
 /**
+ * Tells the browser's cache that this response is only for one use of its URL. The proxy sends the original to `fetch()`,
+ * and different code to workers than to pages.
+ */
+export function varyByUse(headers: Headers): void {
+	const vary = headerText(headers, 'vary');
+	headers.vary = `${vary ? `${vary}, ` : ''}Sec-Fetch-Dest, Sec-Fetch-Mode`;
+}
+
+/**
  * Entity tags of changed bodies. They get a suffix that is different in each run, so that a browser never keeps using a
- * script that another run instrumented.
+ * script that another run instrumented. It also says what the browser uses the body for, because a browser can offer a
+ * body that it got for something else.
  */
 export class EntityTags {
-	readonly #suffix: string;
+	readonly #runId: string;
 
 	constructor(runId: string) {
-		this.#suffix = `-ft${runId}`;
+		this.#runId = runId;
 	}
 
 	/** Marks the tag of a response that the proxy changed. */
-	mark(headers: Headers): void {
-		if (typeof headers.etag === 'string') headers.etag = headers.etag.replace(/"$/, `${this.#suffix}"`);
+	mark(headers: Headers, use: string): void {
+		if (typeof headers.etag === 'string') headers.etag = headers.etag.replace(/"$/, this.#end(use));
 	}
 
 	/**
 	 * Turns the browser's validators back into the server's. Returns true when the browser has a changed body.
 	 * `onlyMarked` drops the validators of bodies that weren't changed, to get a body that can be instrumented.
 	 */
-	restore(headers: Headers, { onlyMarked }: { onlyMarked: boolean }): boolean {
+	restore(headers: Headers, { use, onlyMarked }: { use: string; onlyMarked: boolean }): boolean {
+		const end = this.#end(use);
 		const tags = headerText(headers, 'if-none-match')?.match(/(?:W\/)?"[^"]*"|\*/g) ?? [];
-		const marked = tags.filter((tag) => tag.endsWith(`${this.#suffix}"`));
+		const marked = tags.filter((tag) => tag.endsWith(end));
 		if (marked.length > 0) {
-			headers['if-none-match'] = marked.map((tag) => tag.replace(`${this.#suffix}"`, '"')).join(', ');
+			headers['if-none-match'] = marked.map((tag) => tag.replace(end, '"')).join(', ');
 		} else if (onlyMarked) {
 			delete headers['if-none-match'];
 		}
 		if (onlyMarked) delete headers['if-modified-since'];
 		return marked.length > 0;
+	}
+
+	#end(use: string): string {
+		return `-ft${this.#runId}-${use}"`;
 	}
 }
 

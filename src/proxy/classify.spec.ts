@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { chooseTreatment, describeRequest, type ResponseContext, type Treatment } from './classify.ts';
+import { chooseTreatment, describeRequest, hasOtherUses, type ResponseContext, type Treatment } from './classify.ts';
 
 const JS = 'text/javascript; charset=utf-8';
 const HTML = 'text/html; charset=utf-8';
@@ -53,6 +53,20 @@ describe('data that the application reads', () => {
 		['a prefetched script', treatment('empty', JS, { ...isData, headers: { 'sec-purpose': 'prefetch' } }), 'script'],
 		['what a service worker fetches', treatment('empty', JS, { ...isData, fromServiceWorker: true }), 'script'],
 	])('%s', (_name, actual, expected) => expect(actual).toBe(expected));
+});
+
+test('only a response that loads in advance is for another use', () => {
+	const otherUses = (headers: Record<string, string>, contentType: string | undefined, status = 200): boolean =>
+		hasOtherUses(describeRequest(headers, { fromServiceWorker: false, mayBeForwarded: false }), {
+			status,
+			contentType,
+		});
+	const [script, data] = [{ 'sec-fetch-dest': 'script' }, { 'sec-fetch-dest': 'empty' }];
+	expect([otherUses(script, JS), otherUses(data, JS), otherUses(data, HTML)]).toEqual([true, true, true]);
+	expect(otherUses(data, undefined, 304)).toBe(true);
+	expect(otherUses(data, 'application/json')).toBe(false);
+	expect(otherUses({ 'sec-fetch-dest': 'image' }, undefined, 304)).toBe(false);
+	expect(otherUses({ ...data, 'sec-purpose': 'prefetch' }, JS)).toBe(false);
 });
 
 describe('workers', () => {

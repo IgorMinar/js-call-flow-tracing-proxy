@@ -70,6 +70,23 @@ export function mayBeInstrumented({ destination, isDocument }: RequestContext): 
 	return isDocument || destination === 'script' || WORKER_DESTINATIONS.has(destination ?? '');
 }
 
+/**
+ * Whether the browser could take the response from its cache for another use of the same URL, for which the proxy would
+ * have sent another body.
+ */
+export function hasOtherUses(
+	request: RequestContext,
+	{ status, contentType }: Pick<ResponseContext, 'status' | 'contentType'>,
+): boolean {
+	// A response that is loaded in advance is there for another use. Without one, the browser would load it again.
+	const isInAdvance = request.isDocument && !request.isNavigation;
+	if (isInAdvance) return false;
+	if (mayBeInstrumented(request)) return true;
+	const isUnspecified = request.destination === undefined || request.destination === 'empty';
+	const type = mimeType(contentType);
+	return isUnspecified && (status === 304 || type === 'text/html' || JAVASCRIPT_TYPE.test(type));
+}
+
 export function chooseTreatment(request: RequestContext, response: ResponseContext): Treatment {
 	const type = mimeType(response.contentType);
 	const { destination, mode } = request;

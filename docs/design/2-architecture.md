@@ -75,7 +75,7 @@ Function ids are numbers. The recorder gives each script a block of ids, startin
 
 - **Policies.** It adds what the runtime needs to a Content Security Policy, and nothing else. A script that the policy would block stays blocked, except those that an `Integrity-Policy` blocks, with a warning.
 - **Integrity.** Browsers can't check an instrumented script. So the proxy removes `integrity` and compares the original script itself. If a script gets its `integrity` in the page, the runtime tells the proxy about it first.
-- **What the application fetches stays as it is.** Only what the browser runs is instrumented, according to `Sec-Fetch-Dest`. The exception is a response that a service worker passes on to a page.
+- **What the application fetches stays as it is.** Only what the browser runs is instrumented, according to `Sec-Fetch-Dest`. The header `Vary` and the entity tags keep the two apart in the browser's cache. The exception is a response that a service worker passes on to a page.
 - **Access.** `record` and `compare` create a random password for each run, which only their own browser knows. The `proxy` command can't do that, because Chrome has no option for it. In reverse mode, the proxy only answers requests for its own address, so that other websites can't reach it by DNS rebinding.
 
 ## Recordings

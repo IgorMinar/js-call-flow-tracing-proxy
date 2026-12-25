@@ -49,26 +49,27 @@ describe('EntityTags', () => {
 
 	test.each(['"abc"', 'W/"abc"'])('%s survives a round trip', (etag) => {
 		const response = { etag };
-		tags.mark(response);
+		tags.mark(response, 'script');
 		expect(response.etag).not.toBe(etag);
 		const request = { 'if-none-match': response.etag, 'if-modified-since': 'yesterday' };
-		expect(tags.restore(request, { onlyMarked: true })).toBe(true);
+		expect(tags.restore(request, { use: 'script', onlyMarked: true })).toBe(true);
 		expect(request).toEqual({ 'if-none-match': etag });
 	});
 
-	test('asks for a new body when the cached one is from another run, or original', () => {
-		const other = { etag: '"abc"' };
-		new EntityTags('9999').mark(other);
-		for (const etag of [other.etag, '"abc"']) {
+	test('asks for a new body when the cached one is from another run, for another use, or original', () => {
+		const [otherRun, otherUse] = [{ etag: '"abc"' }, { etag: '"abc"' }];
+		new EntityTags('9999').mark(otherRun, 'script');
+		tags.mark(otherUse, 'worker');
+		for (const etag of [otherRun.etag, otherUse.etag, '"abc"']) {
 			const request = { 'if-none-match': etag };
-			expect(tags.restore(request, { onlyMarked: true })).toBe(false);
+			expect(tags.restore(request, { use: 'script', onlyMarked: true })).toBe(false);
 			expect(request).toEqual({});
 		}
 	});
 
 	test('leaves other requests alone', () => {
 		const request = { 'if-none-match': '"abc"', 'if-modified-since': 'yesterday' };
-		tags.restore(request, { onlyMarked: false });
+		tags.restore(request, { use: 'empty', onlyMarked: false });
 		expect(request).toEqual({ 'if-none-match': '"abc"', 'if-modified-since': 'yesterday' });
 	});
 });

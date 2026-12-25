@@ -2,7 +2,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import http, { type IncomingMessage } from 'node:http';
+import http, { type IncomingMessage, type OutgoingHttpHeaders } from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
@@ -366,7 +366,7 @@ describe('caching', () => {
 		});
 		const first = await send(proxy, `${app}/a.js`, { headers: SCRIPT });
 		const { etag } = first.headers;
-		expect(etag).toMatch(/^"v1-ft\w+"$/);
+		expect(etag).toMatch(/^"v1-ft\w+-script-no-cors"$/);
 		expect(await first.text()).toContain('__ftE(');
 
 		const second = await send(proxy, `${app}/a.js`, { headers: { ...SCRIPT, 'if-none-match': etag } });
@@ -378,6 +378,22 @@ describe('caching', () => {
 		});
 		expect(await third.text()).toContain('__ftE(');
 		expect(origin.requests.at(-1)?.headers).not.toHaveProperty('if-modified-since');
+
+		// It can also be from an element, and now the application wants to read the file.
+		const fetched = await send(proxy, `${app}/a.js`, { headers: { ...FETCH, 'if-none-match': etag } });
+		expect([fetched.status, await fetched.text()]).toEqual([200, 'a()']);
+	});
+
+	test('keeps bodies apart that are for different uses', async () => {
+		const { proxy, app } = await setUp({
+			'/a.js': { headers: { vary: 'Origin' }, body: 'a()' },
+			'/a.json': { type: 'application/json', body: '{}' },
+		});
+		const varyOf = async (path: string, headers: OutgoingHttpHeaders): Promise<string | undefined> =>
+			(await send(proxy, app + path, { headers })).headers.vary;
+		expect(await varyOf('/a.js', SCRIPT)).toBe('Origin, Sec-Fetch-Dest, Sec-Fetch-Mode');
+		expect(await varyOf('/a.js', FETCH)).toBe('Origin, Sec-Fetch-Dest, Sec-Fetch-Mode');
+		expect(await varyOf('/a.json', FETCH)).toBeUndefined();
 	});
 
 	test('keeps the policy of a cached document in line with its nonces', async () => {
