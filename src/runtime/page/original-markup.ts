@@ -39,9 +39,11 @@ export function createOriginalMarkup(
 	}
 
 	function restore(element: Element): void {
-		const integrity = dom.getAttribute(element, MARKER_ATTRIBUTE);
-		if (integrity) dom.setAttribute(element, 'integrity', integrity);
-		dom.removeAttribute(element, MARKER_ATTRIBUTE);
+		dom.ownChanges.hideAttributes(element, () => {
+			const integrity = dom.getAttribute(element, MARKER_ATTRIBUTE);
+			if (integrity) dom.setAttribute(element, 'integrity', integrity);
+			dom.removeAttribute(element, MARKER_ATTRIBUTE);
+		});
 		if (dom.localName(element) === 'script') scripts.restoreText(element);
 		handlers.adopt(element);
 	}

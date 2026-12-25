@@ -1,6 +1,15 @@
 import type { Agent, Realm } from './agent.ts';
-import { replaceConstructor } from './patching.ts';
-import { construct, defineProperty, getOwnPropertyDescriptor, isCallable, type Constructor } from './intrinsics.ts';
+import { readOptions, type OwnChanges } from './own-changes.ts';
+import { replaceConstructor, replaceMethod } from './patching.ts';
+import {
+	apply,
+	construct,
+	defineProperty,
+	getOwnPropertyDescriptor,
+	isCallable,
+	isObject,
+	type Constructor,
+} from './intrinsics.ts';
 import type { TurnSource } from './stack.ts';
 import type { Phase } from './tasks.ts';
 
@@ -29,9 +38,30 @@ export function installObservers(agent: Agent, realm: Realm): void {
 			},
 		});
 	}
+	if (agent.dom) installObservation(agent, realm, agent.dom.ownChanges);
 	// Some browsers still have the old name of the same constructor.
 	const oldName = getOwnPropertyDescriptor(realm.global, 'WebKitMutationObserver');
 	if (oldName) {
 		defineProperty(realm.global, 'WebKitMutationObserver', { ...oldName, value: realm.global.MutationObserver });
 	}
+}
+
+/** Notes what mutation observers watch, so that they don't notice the runtime's own changes. */
+function installObservation({ originals }: Agent, { global }: Realm, ownChanges: OwnChanges): void {
+	const { prototype } = global.MutationObserver;
+	replaceMethod(originals, prototype, 'observe', (native) => ({
+		observe(this: MutationObserver, ...args: unknown[]) {
+			const options = args[1];
+			if (isObject(options)) args[1] = readOptions(options);
+			apply(native, this, args);
+			// Without options, the browser throws an error.
+			ownChanges.noteObserve(this, args[0] as Node, args[1] as MutationObserverInit);
+		},
+	}));
+	replaceMethod(originals, prototype, 'disconnect', (native) => ({
+		disconnect(this: MutationObserver) {
+			apply(native, this, []);
+			ownChanges.noteDisconnect(this);
+		},
+	}));
 }

@@ -1,6 +1,7 @@
 import type { RealmGlobal } from './agent.ts';
+import { createOwnChanges, type OwnChanges } from './own-changes.ts';
 import { getterOf, setterOf } from './patching.ts';
-import { apply, asFunction, type Callable } from './intrinsics.ts';
+import { append, apply, asFunction, type Callable } from './intrinsics.ts';
 
 /**
  * The browser's own functions for reading and changing a document. They work with the nodes of all realms, and nothing
@@ -26,7 +27,8 @@ export interface Dom {
 	/** The text of a script. */
 	textOf(script: unknown): string;
 	/** Replaces the text of a script. Returns a function that brings back the nodes that it had before. */
-	replaceText(script: unknown, text: string): () => void;
+	replaceText(script: Element, text: string): () => void;
+	readonly ownChanges: OwnChanges;
 }
 
 const ELEMENT = 1;
@@ -47,6 +49,7 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 	const setTextContent = setterOf(Node.prototype, 'textContent')!;
 	const setText = setterOf(global.HTMLScriptElement.prototype, 'text')!;
 	const { replaceChildren } = Element.prototype as Record<string, any>;
+	const ownChanges = createOwnChanges(global);
 	const findIn: Record<number, (root: unknown, selector: string) => ArrayLike<Element>> = {
 		[ELEMENT]: method(Element.prototype, 'querySelectorAll'),
 		[DOCUMENT]: method(Document.prototype, 'querySelectorAll'),
@@ -70,15 +73,22 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 		textOf: getterOf(Node.prototype, 'textContent')!,
 		replaceText(script, text) {
 			// A copy, because the list changes with the element.
-			const nodes = { ...childNodes(script), length: childNodes(script).length };
-			try {
-				// This property also takes trusted text.
-				setText(script, text);
-			} catch {
-				// SVG has script elements of its own.
-				setTextContent(script, text);
-			}
-			return () => apply(replaceChildren, script, nodes);
+			const nodes: Node[] = [];
+			const list: NodeList = childNodes(script);
+			for (let i = 0; i < list.length; i++) append(nodes, list[i]!);
+			ownChanges.hideChildren(script, () => {
+				// Otherwise, Firefox would change a text node that the application created.
+				apply(replaceChildren, script, []);
+				try {
+					// This property also takes trusted text.
+					setText(script, text);
+				} catch {
+					// SVG has script elements of its own.
+					setTextContent(script, text);
+				}
+			});
+			return () => ownChanges.hideChildren(script, () => apply(replaceChildren, script, nodes));
 		},
+		ownChanges,
 	};
 }

@@ -135,4 +135,7 @@ Development only: TypeScript, Vitest, tsdown, cspell and changesets, as in Web F
 - Code that depends on very deep recursion can run out of stack sooner. In one test, 5,000 nested calls still worked and 7,000 didn't. Generators that call themselves with `yield*` reach about half of the depth.
 - An application that inspects itself can notice the instrumentation, for example through extra lines in `Error.stack`.
 - A few calls are shown below the caller of a function, or without a parent, instead of in the function itself. `await using` makes them to dispose of something, and the browser makes them to close an iterator if a function ends while it waits in some array patterns, such as `const { a: [b = await c] } = d` or `a = [b = await c] = d`. It's the same in every recording, so it doesn't cause false differences.
+- A custom element that observes an attribute such as `onclick` gets two more calls of `attributeChangedCallback()`, with instrumented code as one of the values.
+- A mutation observer also gets what happens in an element that was removed earlier in the same task. It misses that if the application adds a script or an event handler attribute in between, because the runtime then changes for a moment what the observer watches.
+- The virtual clock doesn't change performance entries, such as those of `performance.mark()`, and the time of animations. They show the real time, so they can be ahead of `performance.now()`.
 - We haven't tested a production site that uses Web Fragments, Safari itself, or a regular Firefox release yet.

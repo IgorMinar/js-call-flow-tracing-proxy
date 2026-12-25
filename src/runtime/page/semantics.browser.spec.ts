@@ -56,6 +56,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				]) describe(window, name);
 				for (const name of ['addEventListener', 'removeEventListener']) describe(EventTarget.prototype, name);
 				for (const name of ['setAttribute', 'getAttribute']) describe(Element.prototype, name);
+				for (const name of ['observe', 'disconnect']) describe(MutationObserver.prototype, name);
 				describe(HTMLIFrameElement.prototype, 'contentWindow');
 				describe(HTMLElement.prototype, 'onclick');
 				describe(Promise.prototype, 'then');
@@ -192,6 +193,126 @@ describeInBrowsers('a traced application', (open, browserName) => {
 			`,
 		);
 		expect(plain).toEqual(['replaced true', expect.any(String), 'get', 'function null', 'own property', 'own']);
+		expect(traced).toEqual(plain);
+	});
+
+	it('sees only its own changes in mutation observers', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const describe = ({ type, target, attributeName, oldValue, addedNodes, removedNodes }) =>
+					[type, target.nodeName, attributeName, oldValue, addedNodes.length, removedNodes.length];
+				const options = { subtree: true, attributes: true, attributeOldValue: true, childList: true, characterData: true };
+				const observer = new MutationObserver((records) => { for (const record of records) log(...describe(record)); });
+				observer.observe(document, options);
+				const onlyAttributes = new MutationObserver((records) => { log('attributes', records.length); });
+				onlyAttributes.observe(document, { attributes: true, subtree: true });
+
+				document.body.setAttribute('onclick', 'log("clicked")');
+				document.body.title = 'x';
+				document.body.click();
+				const text = document.createTextNode('log("script")');
+				const script = document.createElement('script');
+				script.append(text);
+				document.body.append(script);
+				log(script.firstChild === text, text.data, script.childNodes.length);
+				const wrapper = document.createElement('div');
+				document.body.append(wrapper);
+				wrapper.innerHTML = '<b onclick="log(1)"></b>';
+				log(observer.takeRecords().map(describe).join('; '));
+				setTimeout(() => {
+					// Nothing but a change of the runtime isn't worth a call.
+					observer.observe(script, options);
+					script.remove();
+					observer.disconnect();
+					observer.observe(script, { childList: true, characterData: true, subtree: true });
+					document.body.append(script);
+					script.firstChild.remove();
+					setTimeout(finish);
+				});
+			`,
+			'<p onclick="log(2)">x</p><script id="last">log("in the page")</script>',
+		);
+		expect(plain.length).toBeGreaterThan(5);
+		expect(traced).toEqual(plain);
+	});
+
+	it('calls mutation observers in the same order', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const watch = (name, options) => {
+					const observer = new MutationObserver((records) => log(name, records.map(({ type, target }) => type + ' ' + target.id)));
+					observer.observe(document, { subtree: true, ...options });
+					return observer;
+				};
+				const change = (step, run) => {
+					Promise.resolve().then(() => log(step, 'before'));
+					run();
+					Promise.resolve().then(() => log(step, 'after'));
+				};
+				addEventListener('load', async () => {
+					watch('all', { attributes: true, childList: true });
+					watch('filter', { attributeFilter: new Set(['onclick']), attributeOldValue: true });
+					// The runtime changes this attribute of an element that isn't loaded yet.
+					watch('src', { attributeFilter: ['src'] });
+					watch('replaced', { childList: true }).observe(document, { subtree: true, attributes: true });
+					const stopped = watch('stopped', { attributes: true });
+					const external = document.createElement('script');
+					external.src = URL.createObjectURL(new Blob(['log("external")'], { type: 'text/javascript' }));
+					const isLoaded = new Promise((resolve) => { external.onload = resolve; });
+					change('external', () => document.body.append(external));
+					await isLoaded;
+
+					const button = document.createElement('button');
+					button.id = 'button';
+					const script = document.createElement('script');
+					script.id = 'script';
+					script.text = 'queueMicrotask(() => log("in the script"))';
+					change('insert', () => document.body.append(button, script));
+					change('handler', () => button.setAttribute('onclick', 'log("clicked")'));
+					stopped.disconnect();
+					await new Promise((resolve) => setTimeout(resolve));
+					change('another handler', () => button.setAttribute('onclick', 'log("clicked again")'));
+					button.click();
+					setTimeout(finish);
+				});
+			`,
+		);
+		expect(plain).toContain('filter attributes button');
+		expect(traced).toEqual(plain);
+	});
+
+	it('can pass anything to a mutation observer', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const observer = new MutationObserver((records) => log(records.map(({ attributeName }) => attributeName)));
+				const names = function* () { yield 'title'; yield { toString() { log('name'); return 'onclick'; } }; };
+				const options = new Proxy({ attributeFilter: names(), childList: 1, other: 2 }, {
+					get(target, name) { log('get', String(name)); return target[name]; },
+				});
+				log(observer.observe(document.body, options));
+				Array.prototype[Symbol.iterator] = () => { throw new Error('not for the runtime'); };
+				document.body.setAttribute('onclick', 'x()');
+				document.body.title = 'x';
+				document.body.id = 'x';
+				const calls = [
+					[], [document.body], [{}, { childList: true }], [document.body, null], [document.body, 1], [document.body, {}],
+					[document.body, { attributeFilter: 1 }], [document.body, { attributeFilter: {} }],
+					[document.body, { attributeFilter: names(), attributes: false }], [document.body, { attributeOldValue: false }],
+				];
+				for (let i = 0; i < calls.length; i++) {
+					try { log(Reflect.apply(observer.observe, new MutationObserver(() => {}), calls[i])); } catch (error) { log(error.name); }
+				}
+				try { observer.observe.call({}, document.body, { childList: true }); } catch (error) { log(error.name); }
+				try { observer.disconnect.call({}); } catch (error) { log(error.name); }
+				log(observer.disconnect());
+				setTimeout(finish);
+			`,
+		);
+		expect(plain).toContain('get attributeFilter');
+		expect(plain).toContain('TypeError');
 		expect(traced).toEqual(plain);
 	});
 

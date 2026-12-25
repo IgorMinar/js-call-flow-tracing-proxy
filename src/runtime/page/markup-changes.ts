@@ -111,7 +111,9 @@ export function installMarkupChanges(
 			return set(url === original ? value : trust.scriptUrl(url));
 		} finally {
 			undo();
-			if (url !== original) dom.setAttribute(script, 'src', trust.scriptUrl(original));
+			if (url !== original) {
+				dom.ownChanges.hideAttributes(script, () => dom.setAttribute(script, 'src', trust.scriptUrl(original)));
+			}
 		}
 	}
 

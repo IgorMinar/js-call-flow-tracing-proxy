@@ -46,12 +46,15 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 		// Without a function, a policy forbids the code, or the element is in a document without a window.
 		let handler: unknown = apply(get, element, []);
 		const isFromAttribute = isCallable(handler) && !weakMapGet(eventRegistry.handlers, handler);
-		if (isFromAttribute && !isInstrumented) {
-			dom.setAttribute(element, name, trust.script(code));
-			handler = apply(get, element, []);
-			if (!handler) connection.sendMessage({ type: 'warning', message: BLOCKED_HANDLER });
-		}
-		if (isFromAttribute || isInstrumented) dom.setAttribute(element, name, trust.script(original));
+		if (!isFromAttribute && !isInstrumented) return;
+		dom.ownChanges.hideAttributes(element, () => {
+			if (!isInstrumented) {
+				dom.setAttribute(element, name, trust.script(code));
+				handler = apply(get, element, []);
+				if (!handler) connection.sendMessage({ type: 'warning', message: BLOCKED_HANDLER });
+			}
+			dom.setAttribute(element, name, trust.script(original));
+		});
 		if (isFromAttribute && handler) apply(set, element, [handler]);
 	}
 

@@ -49,9 +49,13 @@ export function createScriptElements(
 	function change(element: Element, name: string, value: string | undefined, steps: Undo[]): void {
 		const original = dom.getAttribute(element, name)!;
 		const trusted = (text: string): string => (name === 'integrity' ? text : trust.scriptUrl(text));
-		if (value === undefined) dom.removeAttribute(element, name);
-		else dom.setAttribute(element, name, trusted(value));
-		append(steps, () => dom.setAttribute(element, name, trusted(original)));
+		dom.ownChanges.hideAttributes(element, () => {
+			if (value === undefined) dom.removeAttribute(element, name);
+			else dom.setAttribute(element, name, trusted(value));
+		});
+		append(steps, () =>
+			dom.ownChanges.hideAttributes(element, () => dom.setAttribute(element, name, trusted(original))),
+		);
 	}
 
 	/** The browser would refuse the instrumented code. The proxy compares the original with the hashes instead. */
