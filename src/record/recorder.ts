@@ -329,7 +329,7 @@ class DynamicScripts {
 	}
 
 	/** Describes the functions of a script in the same way as the page did. */
-	add({ kind, source, skipped }: ControlMessage & { type: 'dynamic' }, url: string): ScriptRecord {
+	add({ kind, source, isInline, skipped }: ControlMessage & { type: 'dynamic' }, url: string): ScriptRecord {
 		const key = `${kind} ${source}`;
 		const known = this.#scripts.get(key);
 		if (known) return known;
@@ -345,6 +345,8 @@ class DynamicScripts {
 			hash: hashText(source),
 			kind,
 			url,
+			// It's in no file, so its lines count from its own start.
+			...(isInline && { inline: { line: 1, column: 1 } }),
 			functions,
 			source,
 			...(skipped !== undefined && { skipped }),

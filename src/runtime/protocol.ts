@@ -79,6 +79,8 @@ export type ControlMessage =
 			baseId: number;
 			kind: 'eval' | 'function' | 'handler' | 'script' | 'module';
 			source: string;
+			/** Whether it's the text of a `<script>` element. */
+			isInline?: boolean;
 			skipped?: string;
 	  }
 	| { type: 'warning'; message: string }

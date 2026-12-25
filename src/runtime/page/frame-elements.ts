@@ -44,7 +44,7 @@ export function createFrameElements(agent: Agent, { nonce }: Realm, codeUrls: Co
 			const { script: _, ...config } = agent.config;
 			const settings = serialize({ ...config, hasHandlers: mayHaveHandlers(html) });
 			const runtime = `globalThis.__ftConfig=${settings};${agent.runtimeSource};document.currentScript.remove()`;
-			const { html: instrumented } = instrumentMarkup(html, (code, kind) => dynamicCode.instrument(code, kind));
+			const { html: instrumented } = instrumentMarkup(html, dynamicCode.instrumentInline);
 			return prependScript(instrumented, runtime, nonce);
 		});
 	}

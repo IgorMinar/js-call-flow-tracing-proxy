@@ -27,6 +27,8 @@ export interface InstrumentedWorker {
 export interface DynamicCode {
 	/** Returns the instrumented code. If the code can't be instrumented, returns it unchanged and tells the recorder. */
 	instrument(source: string, kind: ScriptKind): string;
+	/** The same for the text of a `<script>` element. */
+	readonly instrumentInline: (source: string, kind: 'script' | 'module') => string;
 	/** The same for a string that a timer runs. The browser runs it as a script, without calling back. */
 	instrumentTimer(source: string, cause: TurnSource): string;
 	/** What scheduled a script, if it's the code of a timer. */
@@ -66,12 +68,12 @@ export function createDynamicCode(
 		nextId += config.script.functionCount;
 	}
 
-	function createEntry(source: string, kind: ScriptKind, baseId: number): Entry {
+	function createEntry(source: string, kind: ScriptKind, baseId: number, isInline = false): Entry {
 		// The parser uses built-in functions, which the application can have replaced with its own.
 		return log.quietly(() => {
 			// The proxy also instruments code that the application loads as text, for example with `fetch()`.
 			if (isInstrumented(source)) return { code: source, baseId, functionCount: 0 };
-			const message = { type: 'dynamic', baseId, kind, source } as const;
+			const message = { type: 'dynamic', baseId, kind, source, ...(isInline && { isInline }) } as const;
 			try {
 				const options = { kind, baseId, values: config.values };
 				const program = parseWithMeriyah(source, kind);
@@ -84,12 +86,12 @@ export function createDynamicCode(
 		});
 	}
 
-	function find(source: string, kind: ScriptKind): Entry {
+	function find(source: string, kind: ScriptKind, isInline = false): Entry {
 		const entries = mapGet(cache, kind)!;
 		const known = mapGet(entries, source);
 		if (known) return known;
 
-		const entry = createEntry(source, kind, nextId);
+		const entry = createEntry(source, kind, nextId, isInline);
 		nextId += entry.functionCount;
 		if (entry.message) log.announce(entry.message);
 		for (let i = 0; i < (entry.warnings?.length ?? 0); i++) {
@@ -106,6 +108,7 @@ export function createDynamicCode(
 
 	return {
 		instrument: (source, kind) => find(source, kind).code,
+		instrumentInline: (source, kind) => find(source, kind, true).code,
 		instrumentTimer(source, cause) {
 			const { code, baseId, functionCount } = find(source, 'script');
 			if (functionCount > 0) mapSet(timerCauses, baseId, cause);

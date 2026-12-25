@@ -94,6 +94,33 @@ describeInBrowsers('code that the application inserts', (open) => {
 		expect(agent.all('warning')).toEqual([]);
 	});
 
+	it('is an inline script if it is the text of an element', async () => {
+		const { finish } = await open({
+			files: pageWith(`
+				document.write('<script>"written"<' + '/script>');
+				const add = (name, properties) => document.body.append(Object.assign(document.createElement(name), properties));
+				add('script', { text: '"script"' });
+				add('script', { text: '"module"', type: 'module' });
+				add('iframe', { srcdoc: '<script>"srcdoc"<' + '/script>' });
+				add('script', { src: 'data:text/javascript,"script from a URL"' });
+				eval('"eval"');
+				setTimeout('"timer"');
+				import('data:text/javascript,"module from a URL"').then(() => { ${DONE} });
+			`),
+		});
+		const sources = (await finish()).all('dynamic').map(({ source, isInline }) => [source, isInline]);
+		expect(Object.fromEntries(sources)).toEqual({
+			'"written"': true,
+			'"script"': true,
+			'"module"': true,
+			'"srcdoc"': true,
+			'"script from a URL"': undefined,
+			'"eval"': undefined,
+			'"timer"': undefined,
+			'"module from a URL"': undefined,
+		});
+	});
+
 	it('looks like the original to the application', async () => {
 		const script = `
 			const result = {};

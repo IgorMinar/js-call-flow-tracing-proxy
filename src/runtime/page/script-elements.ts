@@ -94,7 +94,7 @@ export function createScriptElements(
 		weakMapSet(startedScripts, script, true);
 		// The proxy already instrumented it if the application moves a script from HTML to another document.
 		if (includes(text, HOOK_PREFIX)) return append(steps, () => restoreText(script));
-		const code = dynamicCode.instrument(text, kind);
+		const code = dynamicCode.instrumentInline(text, kind);
 		if (code !== text) append(steps, dom.replaceText(script, trust.script(code)));
 	}
 

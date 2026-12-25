@@ -137,6 +137,14 @@ describe('Recorder', () => {
 		expect(recording.scripts).toHaveLength(2);
 	});
 
+	it('marks the inline scripts that a page inserts', async () => {
+		const agent = connectAgent('https://app.test/');
+		agent.say({ type: 'dynamic', kind: 'module', baseId: DYNAMIC_BASE, source: 'inserted()', isInline: true });
+		agent.say({ type: 'dynamic', kind: 'module', baseId: DYNAMIC_BASE + 1, source: 'imported()' });
+		const { scripts } = await save();
+		expect(scripts.map(({ inline }) => inline)).toEqual([{ line: 1, column: 1 }, undefined]);
+	});
+
 	it('says which code ran without instrumentation', async () => {
 		const agent = connectAgent('https://app.test/');
 		const skipped = 'Unexpected token';

@@ -1,4 +1,3 @@
-import type { ScriptKind } from '../../trace/types.ts';
 import type { Agent, Realm } from './agent.ts';
 import type { Dom } from './dom.ts';
 import { warnAboutJavaScriptUrl, type FrameElements } from './frame-elements.ts';
@@ -249,7 +248,6 @@ export function installMarkupChanges(
 				return result;
 			},
 		}));
-		const instrument = (code: string, kind: ScriptKind): string => agent.dynamicCode.instrument(code, kind);
 		for (const name of ['write', 'writeln']) {
 			replaceMethod(originals, Document.prototype, name, (native) => ({
 				write(this: Document, ...args: unknown[]) {
@@ -257,7 +255,9 @@ export function installMarkupChanges(
 					if (!prepareDocument(agent, realm, this)) return apply(native, this, args);
 					let html = '';
 					for (let i = 0; i < args.length; i++) html += toDomString(args[i]);
-					const { html: instrumented, isCut } = log.quietly(() => instrumentMarkup(html, instrument));
+					const { html: instrumented, isCut } = log.quietly(() =>
+						instrumentMarkup(html, agent.dynamicCode.instrumentInline),
+					);
 					if (isCut) {
 						const message = `A script isn't recorded, because the application wrote it in parts with document.${name}().`;
 						agent.connection.sendMessage({ type: 'warning', message });

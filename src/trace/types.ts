@@ -67,7 +67,7 @@ export interface ScriptRecord {
 	kind: ScriptKind;
 	/** The URL the script was loaded from, or the document's URL for inline scripts and dynamic code. */
 	url: string;
-	/** Where an inline script starts in its document, for display only. */
+	/** Where an inline script starts in its document, for display only. It's 1:1 if a script inserted it. */
 	inline?: { line: number; column: number };
 	functions: FunctionRecord[];
 	/** Set when the script ran without instrumentation, with the reason. `functions` is then empty. */
