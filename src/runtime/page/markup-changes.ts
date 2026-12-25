@@ -61,14 +61,35 @@ export function installMarkupChanges(
 
 	/** @param target A node of the document that the nodes are going to be in. */
 	function insert(native: Callable, self: unknown, args: unknown[], target: unknown): unknown {
+		const late = handlers.areUsed() && isFinalTarget(target) ? adoptHandlers(keepNodes(args)) : [];
+		try {
+			return insertScripts(native, self, args, target);
+		} finally {
+			for (let i = 0; i < late.length; i++) handlers.adopt(late[i]!);
+		}
+	}
+
+	/**
+	 * Instruments the handlers in nodes, because they can run during the insertion. Returns the elements that only get
+	 * handlers afterwards, because they come from a template or another document without a window.
+	 */
+	function adoptHandlers(nodes: unknown[]): Element[] {
+		const late: Element[] = [];
+		for (let i = 0; i < nodes.length; i++) {
+			const node = nodes[i];
+			const hasWindow = !!dom.windowOf(dom.ownerDocument(node) ?? node);
+			const adopt = (element: Element): void => (hasWindow ? handlers.adopt(element) : append(late, element));
+			if (dom.nodeType(node) === 1) adopt(node as Element);
+			if (!dom.hasChildNodes(node)) continue;
+			const elements = dom.findAll(node, '*');
+			for (let j = 0; j < elements.length; j++) adopt(elements[j]!);
+		}
+		return late;
+	}
+
+	function insertScripts(native: Callable, self: unknown, args: unknown[], target: unknown): unknown {
 		if (!isInDocument(target)) return apply(native, self, args);
 		const nodes = args.length > 0 ? keepNodes(args) : args;
-		if (handlers.areUsed()) {
-			for (let i = 0; i < nodes.length; i++) {
-				if (dom.nodeType(nodes[i]) === 1) handlers.adopt(nodes[i] as Element);
-				if (dom.hasChildNodes(nodes[i])) handlers.adoptAll(nodes[i]);
-			}
-		}
 		const found = parts.scripts.find(nodes);
 		const isEmpty = found.scripts.length === 0 && found.iframes.length === 0;
 		if (isEmpty || !prepareDocument(agent, realm, target)) return apply(native, self, args);
@@ -78,6 +99,16 @@ export function installMarkupChanges(
 		} finally {
 			undo();
 			prepareEmptyFrames(agent, realm, found.iframes);
+		}
+	}
+
+	/** Whether this is the last chance to find the handlers in new children of a node. */
+	function isFinalTarget(node: unknown): boolean {
+		try {
+			// When an element gets into a document, nothing looks into its shadow root.
+			return dom.isConnected(node) || dom.isInShadowRoot(node);
+		} catch {
+			return false;
 		}
 	}
 
@@ -233,6 +264,20 @@ export function installMarkupChanges(
 				return fragment;
 			},
 		}));
+		// The browser calls the handlers of these documents once the application moves the elements to its own.
+		const parsers: [object, string][] = [
+			[global.DOMParser.prototype, 'parseFromString'],
+			[Document, 'parseHTMLUnsafe'],
+		];
+		for (const [owner, name] of parsers) {
+			replaceMethod(originals, owner, name, (native) => ({
+				parse(this: unknown, ...args: unknown[]) {
+					const parsed: unknown = apply(native, this, args);
+					afterParsing(args[0], parsed);
+					return parsed;
+				},
+			}));
+		}
 	}
 
 	function restoreListeners(document: Document): void {

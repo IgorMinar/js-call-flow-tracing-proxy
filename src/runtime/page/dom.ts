@@ -22,6 +22,8 @@ export interface Dom {
 	removeAttribute(element: unknown, name: string): void;
 	/** Finds elements in an element, a document or a fragment. */
 	findAll(root: unknown, selector: string): ArrayLike<Element>;
+	/** Whether a node is in a shadow root, or is one. */
+	isInShadowRoot(node: unknown): boolean;
 	/** The absolute URL of an HTML script or a link. */
 	urlOf(element: unknown): string;
 	/** The text of a script. */
@@ -43,6 +45,7 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 
 	const nodeType = getterOf(Node.prototype, 'nodeType')!;
 	const childNodes = getterOf(Node.prototype, 'childNodes')!;
+	const rootOf = method(Node.prototype, 'getRootNode');
 	const localName = getterOf(Element.prototype, 'localName')!;
 	const sourceOf = getterOf(global.HTMLScriptElement.prototype, 'src')!;
 	const linkOf = getterOf(global.HTMLLinkElement.prototype, 'href')!;
@@ -69,6 +72,10 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 		setAttribute: method(Element.prototype, 'setAttribute'),
 		removeAttribute: method(Element.prototype, 'removeAttribute'),
 		findAll: (root, selector) => findIn[nodeType(root)]?.(root, selector) ?? [],
+		isInShadowRoot(node) {
+			const root = rootOf(node);
+			return nodeType(root) === 11 && 'host' in root;
+		},
 		urlOf: (element) => (localName(element) === 'script' ? sourceOf(element) : linkOf(element)),
 		textOf: getterOf(Node.prototype, 'textContent')!,
 		replaceText(script, text) {

@@ -48,6 +48,31 @@ const INSERTIONS: Record<string, string> = {
 		attribute.value = CODE;
 		document.body.setAttributeNode(attribute);
 		document.body.click();`,
+	'an event handler in a cloned template': `
+		const template = document.createElement('template');
+		template.innerHTML = '<div><button onclick="' + CODE + '"></div>';
+		document.body.append(template.content.cloneNode(true));
+		document.querySelector('button').click();`,
+	'an event handler in a cloned template in a shadow root': `
+		const template = document.createElement('template');
+		template.innerHTML = '<div><button onclick="' + CODE + '"></div>';
+		const host = document.createElement('div');
+		const root = host.attachShadow({ mode: 'open' });
+		root.append(template.content.cloneNode(true));
+		document.body.append(host);
+		root.querySelector('button').click();`,
+	'an event handler in an imported template in a shadow root': `
+		const template = document.createElement('template');
+		template.innerHTML = '<button onclick="' + CODE + '">';
+		const host = document.createElement('div');
+		const root = host.attachShadow({ mode: 'closed' });
+		root.append(document.importNode(template.content, true));
+		document.body.append(host);
+		root.querySelector('button').click();`,
+	'an event handler in another document': `
+		const other = new DOMParser().parseFromString('<button onclick="' + CODE + '">', 'text/html');
+		document.body.append(other.querySelector('button'));
+		document.querySelector('button').click();`,
 	'an iframe with srcdoc': `
 		const frame = document.createElement('iframe');
 		frame.srcdoc = '<!doctype html><script>' + CODE.replace('run', 'parent.run') + '<' + '/script>';
