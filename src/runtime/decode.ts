@@ -64,7 +64,7 @@ export class TraceDecoder {
 			case Op.ExitAsyncValue:
 				return { type: 'exit', activation: first, value: this.#string(second) };
 			case Op.Caught:
-				return { type: 'caught' };
+				return { type: 'caught', ...(first !== 0 && { error: this.#string(first) }) };
 			case Op.Suspend:
 				return { type: 'suspend', activation: first };
 			case Op.Resume:

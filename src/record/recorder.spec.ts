@@ -161,6 +161,18 @@ describe('Recorder', () => {
 		});
 	});
 
+	it('keeps the errors that the application caught, with the original addresses', async () => {
+		rmSync(folder, { recursive: true });
+		recorder = createRecorder((text) => text.replaceAll('http://localhost:1234/', 'https://app.test/'));
+		const agent = connectAgent('http://localhost:1234/');
+		agent.say({ type: 'strings', first: 1, values: ["Error: Can't load http://localhost:1234/cart"] });
+		agent.sendEvents(Op.Caught, 1, Op.Caught, 0);
+		expect(eventsOf(await save(), 0)).toEqual([
+			{ type: 'caught', error: "Error: Can't load https://app.test/cart" },
+			{ type: 'caught' },
+		]);
+	});
+
 	it('says when there are too many different errors', async () => {
 		const agent = connectAgent('https://app.test/');
 		for (let id = 0; id < 150; id++) agent.say({ type: 'error', message: `No. ${id}`, url: '', line: 0 });

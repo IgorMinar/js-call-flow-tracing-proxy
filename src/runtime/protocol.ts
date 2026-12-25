@@ -44,6 +44,7 @@ export const Op = {
 	ExitAsync: 5,
 	/** activation, value string id */
 	ExitAsyncValue: 6,
+	/** error string id, or 0 when the error isn't known */
 	Caught: 7,
 	/** activation */
 	Suspend: 8,
@@ -61,7 +62,7 @@ export const Op = {
 } as const;
 
 /** Number of operands after each code. Indexed by code. */
-export const OP_LENGTH: readonly number[] = [0, 1, 2, 0, 1, 1, 2, 0, 1, 1, 2, 1, 6, 0, 1];
+export const OP_LENGTH: readonly number[] = [0, 1, 2, 0, 1, 1, 2, 1, 1, 1, 2, 1, 6, 0, 1];
 
 export type ControlMessage =
 	/** First message on a connection. */

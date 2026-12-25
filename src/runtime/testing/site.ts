@@ -315,7 +315,7 @@ function drawEvents(events: TraceEvent[], functionOf: (id: number) => FunctionRe
 				depth++;
 				break;
 			case 'caught':
-				write('caught');
+				write(`caught ${event.error ?? 'something'}`);
 				break;
 			case 'register':
 				registrations.set(event.reg, registrations.size + 1);

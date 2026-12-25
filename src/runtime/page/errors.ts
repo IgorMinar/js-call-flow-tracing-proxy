@@ -1,9 +1,11 @@
 import type { Agent, Realm, RealmGlobal } from './agent.ts';
-import { getOwnPropertyDescriptor, getPrototypeOf, isObject, slice, toText } from './intrinsics.ts';
+import { getOwnPropertyDescriptor, getPrototypeOf, isObject, mapGet, mapSet, slice, toText } from './intrinsics.ts';
 import { getterOf } from './patching.ts';
 
 /** An application can fail again and again. The first errors say enough. */
 const MAX_REPORTS = 1000;
+/** The same for the errors that it catches, except that equal ones don't count. */
+const MAX_CAUGHT_ERRORS = 1000;
 const MAX_MESSAGE_LENGTH = 1000;
 
 /**
@@ -38,6 +40,28 @@ export function installErrorReports({ connection, ownListeners }: Agent, { globa
 			report(`Unhandled rejection: ${describe(reasonOf!(event))}`);
 		} catch {}
 	});
+}
+
+/** Returns a function that describes a caught error with the id of a string, or 0 after too many different errors. */
+export function createErrorIds({ log }: Agent, { global }: Realm): (error: unknown) => number {
+	const describe = createErrorDescription(global);
+	const ids = new Map<string, number>();
+	let count = 0;
+	return (error) => {
+		try {
+			const text = log.quietly(() => describe(error));
+			const known = mapGet(ids, text);
+			if (known !== undefined) return known;
+			if (count === MAX_CAUGHT_ERRORS) return 0;
+			count++;
+			const id = log.stringId(text);
+			mapSet(ids, text, id);
+			return id;
+		} catch {
+			// The error can be that the stack is full, and then there's no space for this, either.
+			return 0;
+		}
+	};
 }
 
 /**

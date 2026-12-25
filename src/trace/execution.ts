@@ -27,7 +27,7 @@ export type ExecutionNode =
 	| { type: 'register'; reg: number; kind: CauseKind }
 	| { type: 'cancel'; reg: number }
 	/** Control reached a catch block of the call that has this node. */
-	| { type: 'caught' };
+	| { type: 'caught'; error?: string };
 
 export interface TurnNode extends NodeWithChildren {
 	type: 'turn';
@@ -104,7 +104,7 @@ class ExecutionTreeBuilder {
 				break;
 			}
 			case 'caught':
-				this.#children().push({ type: 'caught' });
+				this.#children().push(event);
 				break;
 			case 'register':
 				this.#children().push({ type: 'register', reg: event.reg, kind: event.kind });

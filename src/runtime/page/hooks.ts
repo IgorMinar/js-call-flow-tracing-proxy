@@ -1,6 +1,7 @@
 import { Op } from '../protocol.ts';
 import { isCodeUrl } from './code-urls.ts';
 import { createEvalHooks } from './eval.ts';
+import { createErrorIds } from './errors.ts';
 import { DEPTH, EDGE, IMPLICIT, LENGTH } from './event-log.ts';
 import {
 	apply,
@@ -55,6 +56,7 @@ export function installHooks(agent: Agent, realm: Realm): void {
 	const { resolve } = Promise;
 	// oxlint-disable-next-line typescript/unbound-method -- apply() sets `this`
 	const { then } = Promise.prototype;
+	const idOfError = createErrorIds(agent, realm);
 
 	/** String ids of the return values of synchronous calls, by depth. */
 	const values = new Int32Array(hasValues ? frames.length : 0);
@@ -148,12 +150,15 @@ export function installHooks(agent: Agent, realm: Realm): void {
 		}
 	}
 
-	/** Called at the start of a `catch` block. */
-	function noteCaught(token: Token): void {
+	/** Called at the start of a `catch` block, with the error if the code has a variable for it. */
+	function noteCaught(token: Token, error?: unknown): void {
 		if (typeof token === 'number' && cells[DEPTH]! <= token) return;
 		restore(token);
-		events[reserve()] = Op.Caught;
-		cells[LENGTH]!++;
+		const id = arguments.length > 1 ? idOfError(error) : 0;
+		const position = reserve();
+		events[position] = Op.Caught;
+		events[position + 1] = id;
+		cells[LENGTH] = position + 2;
 	}
 
 	function push(activation: Activation): void {

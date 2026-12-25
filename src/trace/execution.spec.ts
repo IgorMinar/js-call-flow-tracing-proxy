@@ -31,7 +31,7 @@ describe('execution tree', () => {
 			'^7',
 			'>done',
 			'<',
-			'!',
+			'!TypeError: x is null',
 			'<~7',
 			'T on:click 0 0 1 14 button#buy',
 			'>onClick',
@@ -57,7 +57,7 @@ describe('execution tree', () => {
 			      turn await
 			        load (app.js:2:1) ~7, continued
 			          done (app.js:4:1)
-			          caught an exception
+			          caught TypeError: x is null
 			    turn on:click button#buy
 			      onClick (app.js:5:1)
 			        - #2

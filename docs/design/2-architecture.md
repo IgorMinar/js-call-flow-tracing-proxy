@@ -44,7 +44,7 @@ function total(items) {
 | `__ftU(id)`, `__ftUA(id)`   | bodies that can't be wrapped in `try`. Used with `using`.                       |
 | `__ftY(token, value)`       | before `await` or `yield`: the activation leaves the stack                      |
 | `__ftR(token, value)`       | after `await` or `yield`: the activation returns to the stack                   |
-| `__ftK(token)`              | start of a `catch` block: repairs the stack, and records the exception          |
+| `__ftK(token, error)`       | start of a `catch` block: repairs the stack, and records the exception          |
 | `__ftC(token)`              | start of a `finally` block, and after loops that wait: repairs the stack        |
 | `__ftW(token, iterable)`    | the iterable of `for await`: the activation is back before the loop goes on     |
 | `__ftD(token, iterable)`    | the iterable of `yield*`: the activation is back while its iterator runs        |

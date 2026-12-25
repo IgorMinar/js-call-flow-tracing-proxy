@@ -229,7 +229,7 @@ class AgentRecorder implements TraceConnection {
 		try {
 			if (typeof data === 'string') return this.#control(JSON.parse(data) as ControlMessage);
 			this.#callbacks.reportActivity();
-			for (const event of this.#decoder.decode(data)) this.#callbacks.write(this.#withGlobalId(event));
+			for (const event of this.#decoder.decode(data)) this.#callbacks.write(this.#adapt(event));
 		} catch (error) {
 			// Any code in the page can send something here.
 			this.#callbacks.reportIncomplete(`a message can't be read: ${(error as Error).message}`);
@@ -301,8 +301,11 @@ class AgentRecorder implements TraceConnection {
 		}
 	}
 
-	/** Every agent counts the functions of its own code from the same number, but a recording has all of them. */
-	#withGlobalId(event: TraceEvent): TraceEvent {
+	#adapt(event: TraceEvent): TraceEvent {
+		if (event.type === 'caught' && event.error) {
+			return { type: 'caught', error: this.#callbacks.toOriginalUrl(event.error) };
+		}
+		// Every agent counts the functions of its own code from the same number, but a recording has all of them.
 		if (event.type !== 'enter' || event.fn < DYNAMIC_BASE) return event;
 		const { fn } = event;
 		// The latest code is usually the one that runs.

@@ -32,7 +32,7 @@ describeInBrowsers('recording', (open) => {
 						recover
 							fail
 								inner
-							caught
+							caught Error: x
 							inner
 						load
 							inner
@@ -116,6 +116,61 @@ describeInBrowsers('recording', (open) => {
 			),
 		});
 		expect((await finish()).draw()).not.toContain('wrapper');
+	});
+
+	it('describes caught errors without calling the application', async () => {
+		const { finish, problems } = await open({
+			files: pageWith(`
+				class OwnError extends Error { get name() { return own(); } }
+				class NamedError extends Error { name = 'NamedError'; }
+				function own() { return 'own'; }
+				function attempt(error) { try { throw error; } catch (caught) { return caught === error; } }
+				function decompose(error) { try { throw error; } catch ({ message }) { return message; } }
+				const errors = [
+					new RangeError('range'), new TypeError(), new NamedError('named'), new OwnError('hidden'), Error,
+					new DOMException('aborted', 'AbortError'), 'text', 1, null, undefined, Symbol('s'), {}, { message: 'plain' },
+				];
+				if (!errors.every(attempt)) throw new Error('The runtime changed an error');
+				decompose(new Error('not known'));
+				${DONE}
+			`),
+		});
+		const agent = await finish();
+		expect(problems).toEqual([]);
+		const caught = agent.draw().match(/(?<=caught ).*/g);
+		expect(caught).toEqual([
+			'RangeError: range',
+			'TypeError',
+			'NamedError: named',
+			'hidden',
+			'Error',
+			'AbortError: aborted',
+			'text',
+			'1',
+			'null',
+			'undefined',
+			'a symbol',
+			'an object without a message',
+			'plain',
+			'something',
+		]);
+		expect(agent.draw()).not.toContain('own');
+	});
+
+	it('only describes a limited number of different errors', async () => {
+		const { finish } = await open({
+			files: pageWith(`
+				const attempt = (text) => { try { throw text; } catch (error) {} };
+				for (let i = 0; i < 1100; i++) attempt('No. ' + i);
+				attempt('No. 0');
+				${DONE}
+			`),
+		});
+		const caught = (await finish()).draw().match(/(?<=caught ).*/g)!;
+		expect(caught).toHaveLength(1101);
+		expect(caught.filter((error) => error === 'something')).toHaveLength(100);
+		expect(caught[999]).toBe('No. 999');
+		expect(caught[1100]).toBe('No. 0');
 	});
 
 	it('connects callbacks with the calls that registered them', async () => {

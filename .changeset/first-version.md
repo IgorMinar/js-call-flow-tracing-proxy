@@ -15,7 +15,7 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
 - `record` and `diff` do the same in separate steps, `show` prints a recording as a tree, and `proxy` records a browser that you use yourself.
 - It works in Chromium, Firefox, WebKit and the installed Google Chrome. It never installs a certificate.
 - Reports are available as text, JSON and HTML.
-- A recording contains the application's source code and URLs, so only you can read its files.
+- A recording contains the application's source code, URLs and error messages, so only you can read its files.
 
 The same is available from code:
 

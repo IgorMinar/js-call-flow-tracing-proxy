@@ -220,16 +220,22 @@ describe('instrument', () => {
 
 		it("doesn't put a block into a `catch` block, where it could declare the parameter again", () => {
 			expect(inAsync('try {} catch (e) { await using x = y }')).toBe(
-				'{/*__ft*/try{try {} catch (e) {__ftK(__ft); await using x = y;using __ftd=__ftUY(__ft); }}finally{__ftC(__ft);/*__ft*/}}',
+				'{/*__ft*/try{try {} catch (e) {__ftK(__ft,e); await using x = y;using __ftd=__ftUY(__ft); }}finally{__ftC(__ft);/*__ft*/}}',
 			);
 		});
 	});
 
 	describe('try', () => {
 		it('repairs the stack in `catch`, and notes it, also when the block is empty', () => {
-			expect(code('() => { try { f() } catch {} }')).toBe(
-				'() => {const __ft=__ftE(1);try{ try { f() } catch {__ftK(__ft);} }finally{__ftX(__ft)}}',
+			expect(code('() => { try { f() } catch (e) {} }')).toBe(
+				'() => {const __ft=__ftE(1);try{ try { f() } catch (e) {__ftK(__ft,e);} }finally{__ftX(__ft)}}',
 			);
+		});
+
+		it('gives the error a name if the code has none', () => {
+			expect(code('() => { try { f() } catch { g() } }')).toContain('catch (__fte){__ftK(__ft,__fte); g() }');
+			expect(code('() => { try { f() } catch ({ message }) {} }')).toContain('catch ({ message }) {__ftK(__ft);}');
+			expect(code('() => { try { f() } catch (\\u0065) {} }')).toContain('{__ftK(__ft);}');
 		});
 
 		it('repairs the stack in `finally` only where the function can be suspended', () => {

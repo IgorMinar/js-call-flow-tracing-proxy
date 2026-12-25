@@ -241,7 +241,7 @@ function describeExecutionNode(node: ExecutionNode, functions: FunctionIndex): s
 		case 'cancel':
 			return `- #${node.reg}`;
 		case 'caught':
-			return 'caught an exception';
+			return `caught ${node.error === undefined ? 'an exception' : printable(node.error)}`;
 	}
 }
 

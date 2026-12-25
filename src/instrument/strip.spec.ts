@@ -3,14 +3,14 @@ import { runInNewContext, Script } from 'node:vm';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { ScriptKind } from '../trace/types.ts';
-import { PROLOGUES, TEXTS, withId } from './insertions.ts';
+import { PROLOGUES, TEXTS, withId, withName } from './insertions.ts';
 import { isInstrumented, strip } from './strip.ts';
 import { instrumentSource } from './test-helpers.ts';
 
 describe('strip', () => {
 	it('removes each text that the instrumenter can insert', () => {
 		for (const text of [...Object.values(PROLOGUES), ...Object.values(TEXTS)]) {
-			expect(strip(`a${withId(text, 123)}b`)).toBe('ab');
+			expect(strip(`a${withName(withId(text, 123), '$error1')}b`)).toBe('ab');
 		}
 	});
 

@@ -29,7 +29,8 @@ const event: fc.Arbitrary<TraceEvent> = fc.oneof(
 	fc.record({ type: fc.constantFrom('suspend', 'resume'), activation: number }),
 	fc.record({ type: fc.constant('register'), reg: number, kind }),
 	fc.record({ type: fc.constant('cancel'), reg: number }),
-	fc.record({ type: fc.constantFrom('caught', 'turn-end') }),
+	fc.record({ type: fc.constant('caught'), error: text.filter(Boolean) }, { requiredKeys: ['type'] }),
+	fc.record({ type: fc.constant('turn-end') }),
 	fc.record({ type: fc.constant('repeat'), count: number }),
 	fc.record(
 		{
@@ -56,6 +57,7 @@ describe('trace format', () => {
 			{ type: 'exit', value: 'string' },
 			{ type: 'repeat', count: 11 },
 			{ type: 'caught' },
+			{ type: 'caught', error: 'TypeError: x is null' },
 			{ type: 'suspend', activation: 4 },
 			{ type: 'turn-end' },
 			{ type: 'resume', activation: 4 },
@@ -75,6 +77,7 @@ describe('trace format', () => {
 				<=string
 				*11
 				!
+				!TypeError: x is null
 				|4
 				.
 				^4

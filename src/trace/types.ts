@@ -134,8 +134,12 @@ export type TraceEvent =
 	| { type: 'enter'; fn: number; activation?: number }
 	/** `value` is only recorded with the `values` option. It's a type name, or a hash of a primitive value. */
 	| { type: 'exit'; activation?: number; value?: string }
-	/** Control reached a catch block of the frame on top of the stack. The frames above it were left by a throw. */
-	| { type: 'caught' }
+	/**
+	 * Control reached a catch block of the frame on top of the stack. The frames above it were left by a throw. `error` is
+	 * the name and the message of what was thrown. It's missing if the code doesn't have it, as in `catch ({ code }) {`,
+	 * and after 1,000 different errors in one window.
+	 */
+	| { type: 'caught'; error?: string }
 	| { type: 'suspend'; activation: number }
 	| { type: 'resume'; activation: number }
 	/** The running frame asked for a callback. `reg` is unique in the agent. */

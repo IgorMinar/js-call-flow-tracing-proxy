@@ -14,7 +14,7 @@ function createDecoder(...strings: string[]): TraceDecoder {
 
 describe('TraceDecoder', () => {
 	it('decodes every kind of event', () => {
-		const decoder = createDecoder('timeout', 'button#save', 'number#5');
+		const decoder = createDecoder('timeout', 'button#save', 'number#5', 'TypeError: x');
 		const events = decoder.decode(
 			frame(
 				Op.Enter,
@@ -32,6 +32,9 @@ describe('TraceDecoder', () => {
 				1,
 				3,
 				Op.Caught,
+				4,
+				Op.Caught,
+				0,
 				Op.Register,
 				4,
 				1,
@@ -66,6 +69,7 @@ describe('TraceDecoder', () => {
 			{ type: 'resume', activation: 1 },
 			{ type: 'exit', activation: 1 },
 			{ type: 'exit', activation: 1, value: 'number#5' },
+			{ type: 'caught', error: 'TypeError: x' },
 			{ type: 'caught' },
 			{ type: 'register', reg: 4, kind: 'timeout' },
 			{ type: 'cancel', reg: 4 },

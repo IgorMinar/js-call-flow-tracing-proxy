@@ -4,7 +4,7 @@ import { INSERTIONS } from './insertions.ts';
 
 /**
  * What happened (`enter`, `exit`, `suspend`, `resume`, `caught`, `value` or `error`), the function id, and the number of
- * the activation, the value or the error.
+ * the activation, the value or the error. For `caught` it's a list with the error, which is empty if it isn't known.
  */
 export type TestEvent = [type: string, id: number, detail?: unknown];
 
@@ -216,9 +216,9 @@ function defineHooks(
 			return value;
 		},
 		__ftC: restore,
-		__ftK: (token: Token) => {
+		__ftK: (token: Token, ...error: unknown[]) => {
 			restore(token);
-			emit('caught', stack[depth - 1]!);
+			emit('caught', stack[depth - 1]!, error);
 		},
 		__ftW: (token: Activation, iterable: unknown) => wrapIterable(token, iterable, true, resumeInLoop(token)),
 		__ftD: (token: Activation, iterable: unknown) => wrapIterable(token, iterable, true),

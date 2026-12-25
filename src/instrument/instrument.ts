@@ -1,6 +1,6 @@
 import type { FunctionKind, FunctionRecord, ScriptKind } from '../trace/types.ts';
 import { findEvalUses, type EvalUses } from './eval-uses.ts';
-import { PROLOGUES, TEXTS, withId } from './insertions.ts';
+import { PROLOGUES, TEXTS, withId, withName } from './insertions.ts';
 import type { OffsetTable } from './offsets.ts';
 import { setPositions, setShapeHashes, setTextHashes } from './records.ts';
 import { isInstrumented } from './strip.ts';
@@ -589,7 +589,7 @@ class Instrumenter {
 		this.#visit(block, scope);
 		if (handler) {
 			this.#visit(handler.param, scope);
-			if (scope.hasToken) scope.optionalInsertions.push(this.#open(handler.body.start + 1, TEXTS.caught));
+			if (scope.hasToken) this.#noteCaught(handler, scope);
 			// Another block around this one would allow it to redeclare the parameter.
 			this.#visitNode(handler.body, scope, undefined);
 		}
@@ -598,6 +598,13 @@ class Instrumenter {
 			if (scope.hasToken && scope.canSuspend) this.#open(finalizer.start + 1, TEXTS.restore);
 			this.#visit(finalizer, scope);
 		}
+	}
+
+	#noteCaught({ param, body }: Node, scope: Scope): void {
+		if (!param) scope.optionalInsertions.push(this.#open(body.start, TEXTS.caughtVariable));
+		const name = param ? this.#source.slice(param.start, param.end) : '__fte';
+		const text = /^[\w$]+$/.test(name) ? withName(TEXTS.caught, name) : TEXTS.caughtPattern;
+		scope.optionalInsertions.push(this.#open(body.start + 1, text));
 	}
 
 	/**

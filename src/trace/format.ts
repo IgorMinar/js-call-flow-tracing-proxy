@@ -9,7 +9,7 @@
  *     <                       exit
  *     <~4                     exit of activation 4
  *     <=string                exit with a value, also `<~4=string`
- *     !                       control reached a catch block
+ *     !                       control reached a catch block, with the error if it's known: `!TypeError: x is null`
  *     |4                      activation 4 is suspended
  *     ^4                      activation 4 is resumed
  *     +31 timeout             registration 31, of kind `timeout`
@@ -66,7 +66,7 @@ function formatEvent(event: TraceEvent): string {
 			return `<${activation}${value}`;
 		}
 		case 'caught':
-			return '!';
+			return `!${escapeText(event.error ?? '')}`;
 		case 'suspend':
 			return `|${event.activation}`;
 		case 'resume':
@@ -171,7 +171,7 @@ function parseEvent(
 			return event;
 		}
 		case CAUGHT:
-			return { type: 'caught' };
+			return { type: 'caught', ...(end > operand && { error: unescapeText(bytes.toString('utf8', operand, end)) }) };
 		case SUSPEND:
 			return { type: 'suspend', activation: parseNumber(bytes, operand, end, line) };
 		case RESUME:

@@ -82,6 +82,22 @@ describe('the recorded call tree', () => {
 		);
 	});
 
+	it('knows which errors were caught', async () => {
+		const source = `
+			const attempt = (action) => { try { action(); } catch (error) { return error; } };
+			function run() {
+				attempt(() => { throw 1; });
+				try { throw 2; } catch {}
+				try { throw { message: 3 }; } catch ({ message }) {}
+				attempt(() => { throw undefined; });
+			}
+		`;
+		const { context, runtime } = runInstrumented(source);
+		vm.runInContext('run()', context);
+		const caught = runtime.events.filter(([type]) => type === 'caught').map(([, , error]) => error);
+		expect(caught).toEqual([[1], [2], [], [undefined]]);
+	});
+
 	it('follows generators', async () => {
 		const source = `
 			function g() {}

@@ -1,6 +1,6 @@
 /**
- * Every text that the instrumenter inserts, with `#` in place of a function id. `strip()` is built from the same list,
- * so the two can't disagree.
+ * Every text that the instrumenter inserts, with `#` in place of a function id, and `@` in place of the name of a
+ * variable. `strip()` is built from the same list, so the two can't disagree.
  *
  * Each text must be recognizable on its own, whatever the original code around it looks like. That's why texts that do
  * the same thing differ in small ways: `const`, `let` and `var`, extra semicolons, `__ft` comments, and a last
@@ -75,7 +75,11 @@ export const TEXTS = {
 	/** At the start of a `finally` block, where control arrives after frames were left without their exit. */
 	restore: '__ftC(__ft);',
 	/** At the start of a `catch` block. */
-	caught: '__ftK(__ft);',
+	caught: '__ftK(__ft,@);',
+	/** For `catch {`, which has no variable. */
+	caughtVariable: '(__fte)',
+	/** For `catch ({ message }) {`, which has no variable for the error itself. */
+	caughtPattern: '__ftK(__ft);',
 
 	/** Around the first argument of `eval()`. */
 	evalCode: '__ftV(eval,',
@@ -118,6 +122,10 @@ export function withId(text: string, id: number): string {
 	return text.replace('#', String(id));
 }
 
+export function withName(text: string, name: string): string {
+	return text.replace('@', () => name);
+}
+
 /** Finds everything that `instrument()` inserted. */
 export const INSERTIONS: RegExp = new RegExp(
 	[
@@ -126,7 +134,8 @@ export const INSERTIONS: RegExp = new RegExp(
 	]
 		// Longest first, because some texts start with a shorter one.
 		.sort((a, b) => b.text.length - a.text.length)
-		.map(({ text, prefix }) => prefix + text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&').replace('#', '\\d+'))
+		.map(({ text, prefix }) => prefix + text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'))
+		.map((pattern) => pattern.replace('#', '\\d+').replace('@', '[\\w$]+'))
 		.join('|'),
 	'g',
 );
