@@ -78,7 +78,7 @@ export interface Comparison {
 
 /** The same as `compareRecordings()`, together with what a detailed report needs to show the surroundings. */
 export function compareWithTrees(a: Recording[], b: Recording[], options: CompareOptions = {}): Comparison {
-	if (a.length === 0 || b.length === 0) throw new Error('A comparison needs at least one recording of each mode');
+	if (a.length === 0 || b.length === 0) throw new Error('A comparison needs at least one recording of each version');
 	const notes: string[] = [];
 	let isWeak = false;
 	const weaken = (note: string): void => {
@@ -141,23 +141,24 @@ export function compareWithTrees(a: Recording[], b: Recording[], options: Compar
 	}
 	if (noise.length > MAX_NOISE_PLACES) {
 		notes.push(
-			`Only ${MAX_NOISE_PLACES} of ${noise.length} places that differ between recordings of the same mode are listed.`,
+			`Only ${MAX_NOISE_PLACES} of ${noise.length} places that differ between recordings of the same version are listed.`,
 		);
 	}
 
 	const hasDifferences = findings.length > 0 || noise.length > 0;
 	const fewest = Math.min(usedA.length, usedB.length);
 	if (fewest < MIN_RECORDINGS) {
-		const count = `There ${fewest === 1 ? 'is only 1 recording' : `are only ${fewest} recordings`} of a mode.`;
-		const advice = `Record at least ${MIN_RECORDINGS} of each to tell real differences from noise.`;
+		const name = usedA.length === usedB.length ? 'each version' : usedA.length === fewest ? 'A' : 'B';
+		const count = `There ${fewest === 1 ? 'is only 1 recording' : `are only ${fewest} recordings`} of ${name}.`;
+		const advice = `Record at least ${MIN_RECORDINGS} of each version to tell real differences from noise.`;
 		if (hasDifferences) weaken(`${count} ${advice}`);
 		else notes.push(`${count} Code that depends on timing can still behave differently in the next one.`);
 	}
 	if (findings.length === 0 && uncertain > 0 && fewest >= MIN_RECORDINGS) {
 		weaken(
 			`${uncertain === 1 ? '1 call happens' : `${uncertain} calls happen`} a bit more often in all recordings of one ` +
-				`mode, in code that also varies between recordings of the same mode. That can be a coincidence. ` +
-				`Record each mode at least ${MANY_RECORDINGS} times to find out.`,
+				`version, in code that also varies between recordings of the same version. That can be a coincidence. ` +
+				`Record each version at least ${MANY_RECORDINGS} times to find out.`,
 		);
 	}
 	let verdict: Verdict = findings.length > 0 ? 'diverged' : 'equivalent';
@@ -300,7 +301,7 @@ function noteSkippedScripts(a: Recording[], b: Recording[], notes: string[], wea
 	const skippedInB = skippedIn(b);
 	const describe = ({ url, skipped }: ScriptRecord): string => `${url} (${skipped})`;
 	const both = [...skippedInA].filter(([hash]) => skippedInB.has(hash)).map(([, script]) => describe(script));
-	if (both.length > 0) notes.push(`These scripts ran without being recorded in both modes: ${both.join(', ')}.`);
+	if (both.length > 0) notes.push(`These scripts ran without being recorded in both versions: ${both.join(', ')}.`);
 	for (const [name, skipped, others] of [
 		['A', skippedInA, skippedInB],
 		['B', skippedInB, skippedInA],

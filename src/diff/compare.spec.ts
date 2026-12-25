@@ -487,7 +487,7 @@ describe('compareRecordings', () => {
 			const b = [3, 2, 6, 4, 5].map((renders) => record(renders, 6));
 			const few = compareRecordings(a.slice(0, 3), b.slice(0, 3));
 			expect(few).toMatchObject({ verdict: 'inconclusive', findings: [] });
-			expect(few.notes).toEqual([expect.stringContaining('Record each mode at least 5 times to find out.')]);
+			expect(few.notes).toEqual([expect.stringContaining('Record each version at least 5 times to find out.')]);
 			const { verdict, findings } = compareRecordings(a, b);
 			expect(verdict).toBe('diverged');
 			expect(findings.map(findingText)).toEqual(['count in onClick after render, a: save, b: save, in a loop']);
@@ -1043,8 +1043,9 @@ describe('compareRecordings', () => {
 
 		it('is inconclusive when something differs in fewer than three recordings', () => {
 			for (const [countA, countB, text] of [
-				[1, 5, 'There is only 1 recording of a mode.'],
-				[2, 2, 'There are only 2 recordings of a mode.'],
+				[1, 5, 'There is only 1 recording of A.'],
+				[5, 2, 'There are only 2 recordings of B.'],
+				[2, 2, 'There are only 2 recordings of each version.'],
 			] as const) {
 				const report = compareRecordings(repeat(a, countA), repeat(b, countB));
 				expect(report.verdict).toBe('inconclusive');
@@ -1075,7 +1076,7 @@ describe('compareRecordings', () => {
 			]);
 			const both = compareRecordings(repeat(withSkipped), repeat(withSkipped));
 			expect(both.verdict).toBe('equivalent');
-			expect(both.notes[0]).toContain('in both modes');
+			expect(both.notes[0]).toContain('in both versions');
 		});
 
 		it('is inconclusive when nothing was recorded', () => {
