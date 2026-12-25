@@ -422,8 +422,26 @@ function hasBody(request: IncomingMessage): boolean {
 	return request.headers['transfer-encoding'] !== undefined || Number(request.headers['content-length'] ?? 0) > 0;
 }
 
-function describeFailure(error: NodeJS.ErrnoException, { host }: URL): string {
-	const isCertificateError = /CERT|SELF_SIGNED|UNABLE_TO_(VERIFY|GET_ISSUER)/.test(error.code ?? '');
-	if (!isCertificateError) return error.message || String(error.code);
-	return `The certificate of ${host} isn't valid: ${error.message}. If you trust it, add the host to the insecure upstreams.`;
+function describeFailure({ code = '', message }: NodeJS.ErrnoException, { host }: URL): string {
+	if (code === 'ECONNREFUSED') return `Nothing answers at ${host} (${code}). Is the server running?`;
+	if (/wrong version number|packet length too long/.test(message)) {
+		return `${host} doesn't answer with HTTPS (${code}). Does its address start with http://?`;
+	}
+	if (/CERT|SELF_SIGNED|UNABLE_TO_(VERIFY|GET_ISSUER)/.test(code)) {
+		// After a semicolon, some versions of Node.js explain an option of `node`, which nobody starts here.
+		const [reason] = message.split(';', 1);
+		return [`The certificate of ${host} isn't valid: ${reason}.`, certificateAdvice(code)].filter(Boolean).join(' ');
+	}
+	return message || code;
+}
+
+/** Nothing can be done here about a certificate that has expired, or that is for another host. */
+function certificateAdvice(code: string): string | undefined {
+	if (code === 'DEPTH_ZERO_SELF_SIGNED_CERT') {
+		return 'If you trust it, set the environment variable NODE_EXTRA_CA_CERTS to the path of its file.';
+	}
+	if (/^(SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT(_LOCALLY)?)$/.test(code)) {
+		return "If you trust its issuer, set the environment variable NODE_EXTRA_CA_CERTS to the path of the issuer's certificate.";
+	}
+	return undefined;
 }

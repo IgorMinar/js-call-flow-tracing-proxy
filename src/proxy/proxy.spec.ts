@@ -189,7 +189,7 @@ test('tells which requests are open, and why a document failed', async () => {
 	const url = 'http://localhost:1/';
 	expect(proxy.loadFailure(url)).toBeUndefined();
 	expect((await send(proxy, url, { headers: DOCUMENT })).status).toBe(502);
-	expect(proxy.loadFailure(url)).toContain('ECONNREFUSED');
+	expect(proxy.loadFailure(url)).toBe('Nothing answers at localhost:1 (ECONNREFUSED). Is the server running?');
 	expect(proxy.loadFailure(`${plain}/slow`)).toBeUndefined();
 });
 
@@ -200,9 +200,33 @@ describe('certificates of servers', () => {
 		const { proxy, app, warnings } = await setUp(website, { insecureUpstreams: [] });
 		const document = await send(proxy, `${app}/`, { headers: DOCUMENT });
 		expect(document.status).toBe(502);
-		expect(await document.text()).toMatch(/The certificate of app\.test:\d+ isn't valid/);
+		expect(await document.text()).toMatch(
+			/The certificate of app\.test:\d+ isn't valid: [^;]+\. If you trust its issuer, set the environment variable NODE_EXTRA_CA_CERTS/,
+		);
 		await expect(send(proxy, `${app}/data`, { headers: FETCH })).rejects.toThrow();
 		expect(warnings).toHaveLength(2);
+	});
+
+	test.each([
+		['DEPTH_ZERO_SELF_SIGNED_CERT', true],
+		['UNABLE_TO_VERIFY_LEAF_SIGNATURE', true],
+		['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', true],
+		['CERT_HAS_EXPIRED', false],
+		['ERR_TLS_CERT_ALTNAME_INVALID', false],
+	])('have advice for %s only if it helps: %s', async (code, helps) => {
+		const error = Object.assign(new Error('the reason; if the root CA is installed locally, try …'), { code });
+		const { proxy } = await setUp({}, {}, { lookup: (_host, _options, callback) => callback(error, '') });
+		const message = await (await send(proxy, 'https://app.test/', { headers: DOCUMENT })).text();
+		expect(message).toContain("The certificate of app.test isn't valid: the reason.");
+		expect(message.includes('NODE_EXTRA_CA_CERTS')).toBe(helps);
+	});
+
+	test('are only there with HTTPS', async () => {
+		const { proxy, origin } = await setUp(website);
+		const response = await send(proxy, `https://app.test:${origin.port}/`, { headers: DOCUMENT });
+		expect(await response.text()).toContain(
+			`app.test:${origin.port} doesn't answer with HTTPS (EPROTO). Does its address start with http://?`,
+		);
 	});
 
 	test('can be anything on this machine', async () => {
