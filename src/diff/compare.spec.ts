@@ -911,6 +911,47 @@ describe('compareRecordings', () => {
 		});
 	});
 
+	describe('a call that happens only once in a library, in a listener that runs several times', () => {
+		const url = 'https://example.test/node_modules/react/index.js';
+		const functions = ['onClick', 'onMove', 'priority', 'priorityOf', 'leave'];
+		/** The mouse enters another element in some recordings, so there's always noise somewhere else. */
+		const record = (moves: number, ...inPriority: string[]): Recording =>
+			writeTraceWith(
+				{ scripts: [{ url, functions }, { functions: [] }] },
+				'T script 0 0 1 0',
+				'>app.js',
+				'+1 on:click',
+				'+2 on:move',
+				'<',
+				'.',
+				'T on:click 1 0 2 9',
+				...call('onClick', ...call('priority', ...inPriority)),
+				'.',
+				'T on:click 1 0 3 9',
+				...call('onClick'),
+				'.',
+				'T on:move 2 0 4 9',
+				...call('onMove', ...(moves > 0 ? call('leave') : [])),
+				'.',
+			);
+		const moves = [0, 1, 1, 0, 1];
+		const a = moves.map((count) => record(count, ...call('priorityOf')));
+		const b = moves.map((count) => record(count));
+
+		it('is a difference if it is always at the same place', () => {
+			const { verdict, findings, noise } = compareRecordings(a, b);
+			expect(verdict).toBe('diverged');
+			expect(findings.map(findingText)).toEqual(['missing in priority, a: priorityOf, in a loop']);
+			expect(noise).toHaveLength(1);
+		});
+
+		it('can be a coincidence with fewer recordings, or if not all recordings have it', () => {
+			expect(compareRecordings(a.slice(1), b.slice(1)).findings).toEqual([]);
+			expect(compareRecordings([record(1), ...a.slice(1)], b).findings).toEqual([]);
+			expect(compareRecordings(a, [...b.slice(1), a[0]!]).findings).toEqual([]);
+		});
+	});
+
 	it('names the function of the application whose error a library catches', () => {
 		const url = 'https://example.test/node_modules/react/index.js';
 		const scripts = [{ url, functions: ['renderRoot', 'renderWithHooks'] }, { functions: ['App', 'load'] }];

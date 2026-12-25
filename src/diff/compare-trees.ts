@@ -6,7 +6,7 @@
  *   recordings of the same mode are always equal.
  * - The number of calls from one function to another, in all recordings. If a function always does something in one mode
  *   and never in the other, that's real, however much noise there is around it. Small differences are only real if they
- *   are the same in many recordings.
+ *   are the same in many recordings, and rare calls in a library only if they are also at the same place in all of them.
  */
 
 import { buildCausalTree, NodeType, type CausalTree } from '../trace/causal.ts';
@@ -152,14 +152,19 @@ export function compareTrees(
 	});
 	const isInLibrary = ({ caller, called }: CallPair): boolean =>
 		isLibraryLabel(caller) && isLibraryLabel(functionOf(called));
-	const clearPairs = graph
-		.clearDifferences()
-		.filter(({ counts: { a, b }, ...pair }) => !isInLibrary(pair) || Math.max(a[0], b[0]) >= MIN_LIBRARY_CALLS);
+	const isRare = ({ counts: { a, b }, ...pair }: PairDifference): boolean =>
+		isInLibrary(pair) && Math.max(a[0], b[0]) < MIN_LIBRARY_CALLS;
+	const allClearPairs = graph.clearDifferences();
+	const clearPairs = allClearPairs.filter((pair) => !isRare(pair));
 	const smallPairs = graph.smallDifferences().filter((pair) => !isInLibrary(pair));
 	const hasMany = Math.min(a.length, b.length) >= MANY_RECORDINGS;
 	const certainPairs = hasMany ? [...clearPairs, ...smallPairs] : clearPairs;
 	const certainKeys = new Set(certainPairs.map(keyOf));
 	const isCertain = (tree: CausalTree, node: number): boolean => certainKeys.has(keyOf(pairOf(tree, node)));
+	const rareKeys = new Set(hasMany ? allClearPairs.filter(isRare).map(keyOf) : []);
+	/** For a difference that is at the same place in all recordings, so a rare call is no coincidence. */
+	const isCertainAtPlace = (tree: CausalTree, node: number): boolean =>
+		isCertain(tree, node) || rareKeys.has(keyOf(pairOf(tree, node)));
 	const countDifferences = graph.countDifferences();
 	const possibleKeys = new Set(countDifferences.map(keyOf));
 	const isPossible = (tree: CausalTree, node: number): boolean =>
@@ -171,7 +176,8 @@ export function compareTrees(
 		}
 		const hasCounts = difference.operation !== 'order' && difference.operation !== 'await';
 		if (isRepeated && (!hasCounts || noise.isEmpty)) return difference;
-		return hasCounts ? withCertainSides(difference, treeA, treeB, { isCertain, isPossible }) : undefined;
+		const checks = { isCertain: isRepeated ? isCertainAtPlace : isCertain, isPossible };
+		return hasCounts ? withCertainSides(difference, treeA, treeB, checks) : undefined;
 	};
 
 	const extraScripts = new ExtraScripts(catalog);
