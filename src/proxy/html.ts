@@ -5,6 +5,7 @@
  * exactly as it came in, also when it's malformed or in an unknown encoding.
  */
 import { RewritingStream } from 'parse5-html-rewriting-stream';
+import { scriptKindOf } from '../runtime/page/markup.ts';
 import { MARKER_ATTRIBUTE } from '../runtime/protocol.ts';
 import type { ScriptKind } from '../trace/types.ts';
 import {
@@ -553,14 +554,8 @@ function scriptElementKind(attributes: Attributes): PendingScript['kind'] | unde
 	const isInert = attributes.type === 'inert';
 	// The Web Fragments gateway makes the scripts of a fragment inert, and runs them later in the fragment's own realm.
 	const type = isInert ? attributes['data-script-type'] : attributes.type;
-	const language = attributes.language ? `text/${attributes.language}` : '';
-	const value = (type ?? language).trim().toLowerCase();
-	if (value === '' || CLASSIC_SCRIPT_TYPE.test(value)) return 'script';
-	return value === 'module' || value === 'importmap' ? value : undefined;
+	return /^importmap$/i.test(type ?? '') ? 'importmap' : scriptKindOf(type, attributes.language);
 }
-
-const CLASSIC_SCRIPT_TYPE =
-	/^(text\/(javascript(1\.[0-5])?|ecmascript|jscript|livescript|x-javascript|x-ecmascript)|application\/(x-)?(javascript|ecmascript))$/;
 
 type Location = NonNullable<StartTag['sourceCodeLocation']>;
 

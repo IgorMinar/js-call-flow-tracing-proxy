@@ -45,6 +45,8 @@ export function createScriptElements(
 	const disconnect = methodOf(MutationObserver.prototype, 'disconnect');
 
 	const originalOf = (text: string): string => log.quietly(() => strip(text));
+	const kindOf = (script: Element): 'script' | 'module' | undefined =>
+		log.quietly(() => scriptKindOf(dom.getAttribute(script, 'type'), dom.getAttribute(script, 'language')));
 
 	function change(element: Element, name: string, value: string | undefined, steps: Undo[]): void {
 		const original = dom.getAttribute(element, name)!;
@@ -76,7 +78,7 @@ export function createScriptElements(
 	}
 
 	function prepareScript(script: Element, steps: Undo[]): void {
-		const kind = log.quietly(() => scriptKindOf(dom.getAttribute(script, 'type')));
+		const kind = kindOf(script);
 		if (!kind || weakMapGet(startedScripts, script)) return;
 		for (let i = 0; i < URL_ATTRIBUTES.length; i++) {
 			const name = URL_ATTRIBUTES[i]!;
@@ -158,7 +160,7 @@ export function createScriptElements(
 		},
 		prepareUrl(script, url) {
 			const steps: Undo[] = [];
-			const kind = log.quietly(() => scriptKindOf(dom.getAttribute(script, 'type')));
+			const kind = kindOf(script);
 			if (!kind || weakMapGet(startedScripts, script)) return { url, undo: undoAll(steps) };
 			weakMapSet(startedScripts, script, true);
 			if (isCodeUrl(url)) return { url: instrumentUrl(url, kind), undo: undoAll(steps) };

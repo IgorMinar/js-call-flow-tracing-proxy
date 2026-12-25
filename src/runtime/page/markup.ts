@@ -14,24 +14,34 @@ const TEXT_ELEMENTS = new RegExp(
 function attribute(name: string): RegExp {
 	return new RegExp(`(?:^|[\\s"'/])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i');
 }
+function valueOf(pattern: RegExp, attributes: string): string | undefined {
+	const match = pattern.exec(attributes);
+	return match?.[1] ?? match?.[2] ?? match?.[3];
+}
 const TYPE = attribute('type');
+const LANGUAGE = attribute('language');
 const SOURCE = attribute('(?:src|(?:xlink:)?href)');
 
 /** Something that looks like `onclick="..."`. It can also be text, so this only says where it's worth to look closer. */
 const HANDLER = /[\s"'/]on[a-z]+\s*=/i;
 
 const CLASSIC_SCRIPT_TYPE =
-	/^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i;
+	/^[\t\n\f\r ]*(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))[\t\n\f\r ]*$/i;
+const MODULE_TYPE = /^[\t\n\f\r ]*module[\t\n\f\r ]*$/i;
 
 /**
  * The kind of script in a `<script>` element, or undefined when the browser doesn't run it.
  *
- * @param type The attribute, or null without one.
+ * @param type The attribute. One that only has white space isn't the same as an empty one.
+ * @param language An old attribute that only counts without a type.
  */
-export function scriptKindOf(type: string | null | undefined): 'script' | 'module' | undefined {
-	const value = (type ?? '').trim();
+export function scriptKindOf(
+	type: string | null | undefined,
+	language: string | null | undefined,
+): 'script' | 'module' | undefined {
+	const value = type ?? (language ? `text/${language}` : '');
 	if (value === '' || CLASSIC_SCRIPT_TYPE.test(value)) return 'script';
-	return /^module$/i.test(value) ? 'module' : undefined;
+	return MODULE_TYPE.test(value) ? 'module' : undefined;
 }
 
 export function mayHaveHandlers(html: string): boolean {
@@ -62,8 +72,7 @@ export function instrumentMarkup(
 		TEXT_ELEMENTS,
 		(all: string, tag: string | undefined, attributes = '', code = '', end = '') => {
 			if (tag === undefined) return all;
-			const type = TYPE.exec(attributes);
-			const kind = scriptKindOf(type && (type[1] ?? type[2] ?? type[3]));
+			const kind = scriptKindOf(valueOf(TYPE, attributes), valueOf(LANGUAGE, attributes));
 			if (!kind || SOURCE.test(attributes)) return all;
 			if (end === '') isCut = true;
 			if (end === '' || code.trim() === '') return all;

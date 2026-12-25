@@ -211,6 +211,17 @@ describe('inline scripts', () => {
 		expect(html).toContain('<script type="application/json">{}</script><script type="text/x-template">d()</script>');
 	});
 
+	test('have types with the white space of HTML', async () => {
+		const { scripts } = await rewrite(
+			`<script type=" ">a()</script><script type="&nbsp;text/javascript">b()</script>` +
+				`<script type="\ntext/javascript ">c()</script><script type="" language="vbscript">d()</script>`,
+		);
+		expect(scripts.map(({ source, kind }) => [source, kind])).toEqual([
+			['c()', 'script'],
+			['d()', 'script'],
+		]);
+	});
+
 	test('of Web Fragments are inert, and keep their real type in another attribute', async () => {
 		const { scripts, html } = await rewrite(
 			`<script type="inert">a()</script><script type="inert" data-script-type="module">b()</script>` +

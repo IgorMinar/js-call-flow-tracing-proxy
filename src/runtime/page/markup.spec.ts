@@ -40,13 +40,22 @@ describe('instrumentMarkup', () => {
 
 describe('scriptKindOf', () => {
 	it('knows what browsers run', () => {
-		expect([null, '', ' text/JavaScript ', 'application/x-ecmascript'].map(scriptKindOf)).toEqual(
+		const kindsOf = (...types: (string | null)[]): unknown[] => types.map((type) => scriptKindOf(type, null));
+		expect(kindsOf(null, '', ' text/JavaScript\n', 'application/x-ecmascript')).toEqual(
 			Array.from({ length: 4 }, () => 'script'),
 		);
-		expect(scriptKindOf('Module')).toBe('module');
-		expect(['importmap', 'text/plain', 'inert', 'application/json'].map(scriptKindOf)).toEqual(
-			Array.from({ length: 4 }, () => undefined),
+		expect(kindsOf('Module', 'module ')).toEqual(['module', 'module']);
+		expect(kindsOf('importmap', 'text/plain', 'inert', 'application/json', ' ', '\xa0text/javascript')).toEqual(
+			Array.from({ length: 6 }, () => undefined),
 		);
+	});
+
+	it('only looks at the language without a type', () => {
+		expect(scriptKindOf(null, 'JavaScript')).toBe('script');
+		expect(scriptKindOf(null, '')).toBe('script');
+		expect(scriptKindOf('', 'vbscript')).toBe('script');
+		expect(scriptKindOf(null, 'vbscript')).toBeUndefined();
+		expect(scriptKindOf(null, ' ')).toBeUndefined();
 	});
 });
 
