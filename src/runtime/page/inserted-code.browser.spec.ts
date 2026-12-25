@@ -217,7 +217,7 @@ const INSERTIONS: Record<string, string> = {
 		if (task instanceof Task) task();`,
 };
 
-describeInBrowsers('code that the application inserts', (open) => {
+describeInBrowsers('code that the application inserts', (open, browserName) => {
 	it.each(Object.entries(INSERTIONS))('is recorded in %s', async (_name, insert) => {
 		const { finish, problems } = await open({
 			files: pageWith(
@@ -448,6 +448,47 @@ describeInBrowsers('code that the application inserts', (open) => {
 			['script', 'The script already contains trace calls'],
 			['handler', 'The script already contains trace calls'],
 		]);
+	});
+
+	it('can change the next script of the same fragment', async () => {
+		const { page, finish } = await open({
+			files: pageWith(`
+				const calls = [];
+				const [first, second] = [document.createElement('script'), document.createElement('script')];
+				first.text = 'second.text = "(function changed() { calls.push(2) })()"';
+				second.text = 'calls.push(1)';
+				document.body.append(first, second);
+				document.documentElement.dataset.result = JSON.stringify([calls, second.outerHTML]);
+				${DONE}
+			`),
+		});
+		const agent = await finish();
+		const result = [[2], '<script>(function changed() { calls.push(2) })()</script>'];
+		expect(JSON.parse((await page.locator('html').getAttribute('data-result'))!)).toEqual(result);
+		expect(agent.draw()).toContain('changed');
+	});
+
+	it('can empty the next script of the same fragment, and give it code later', async () => {
+		const { page, finish, problems } = await open({
+			files: pageWith(`
+				const calls = [];
+				const [first, second] = [document.createElement('script'), document.createElement('script')];
+				first.text = 'second.text = ""';
+				second.text = 'calls.push(1)';
+				document.body.append(first, second);
+				calls.push(2);
+				second.text = '(function late() { calls.push(3) })()';
+				document.documentElement.dataset.result = JSON.stringify([calls, second.text]);
+				${DONE}
+			`),
+		});
+		const agent = await finish();
+		// Without the runtime, Firefox doesn't run the second script either.
+		const isRun = browserName !== 'firefox';
+		const result = [isRun ? [2, 3] : [2], '(function late() { calls.push(3) })()'];
+		expect(JSON.parse((await page.locator('html').getAttribute('data-result'))!)).toEqual(result);
+		expect(agent.draw().includes('late')).toBe(isRun);
+		expect(problems).toEqual([]);
 	});
 
 	it('goes through the functions that the application replaced', async () => {

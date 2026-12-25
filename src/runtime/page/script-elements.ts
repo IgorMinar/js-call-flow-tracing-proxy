@@ -109,13 +109,17 @@ export function createScriptElements(
 		}
 		// The browser waits until there is some code.
 		if (dom.textOf(script) === '') return watchEmptyScript(script);
+		const restore = (): void => {
+			// Otherwise, a script before it in the same insertion has emptied it, and the browser still waits for its code.
+			if (weakMapGet(startedScripts, script)) restoreText(script);
+		};
 		if (!dom.isConnected(script)) {
 			dom.replaceText(script, takeCode(script, kind));
-			append(steps, () => restoreText(script));
+			append(steps, restore);
 		} else {
 			// The application moves a script that didn't run before, for example because it had another type.
 			whileInert(script, () => dom.replaceText(script, takeCode(script, kind)));
-			append(steps, () => whileInert(script, () => restoreText(script)));
+			append(steps, () => whileInert(script, restore));
 		}
 	}
 
@@ -143,12 +147,16 @@ export function createScriptElements(
 
 	function changeChildren<T>(script: Element, changeThem: () => T): T {
 		const kind = kindOf(script);
-		if (!kind || weakMapGet(startedScripts, script) || hasUrl(script)) return changeThem();
+		// Is a real one while the script waits for the scripts before it, which are part of the same insertion.
+		const restoreWaiting = weakMapGet(startedScripts, script);
+		if (!kind || restoreWaiting === keep || hasUrl(script)) return changeThem();
 		const watcher = weakMapGet(watchers, script);
 		if (watcher) disconnect(watcher);
 		let code: string | undefined;
 		try {
 			return whileInert(script, () => {
+				restoreWaiting?.();
+				weakMapDelete(startedScripts, script);
 				try {
 					return changeThem();
 				} finally {
@@ -160,7 +168,8 @@ export function createScriptElements(
 				watchEmptyScript(script);
 			} else {
 				dom.replaceText(script, code);
-				restoreText(script);
+				// Firefox keeps waiting. The insertion restores the text in the end.
+				if (!restoreWaiting) restoreText(script);
 			}
 		}
 	}
