@@ -62,6 +62,8 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				describe(Performance.prototype, 'now');
 				describe(Performance.prototype, 'timeOrigin');
 				describe(AbortSignal, 'timeout');
+				if (window.requestIdleCallback) describe(IdleDeadline.prototype, 'timeRemaining');
+				if (window.Temporal) for (const name of Object.keys(Object.getOwnPropertyDescriptors(Temporal.Now))) describe(Temporal.Now, name);
 				describe(Function.prototype, 'toString');
 				log(MutationObserver.prototype.constructor === MutationObserver, Date.prototype.constructor === Date);
 				log((() => {}).constructor === Function, new Date() instanceof Date, Function('') instanceof Function);
@@ -99,6 +101,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				attempt(() => Performance.prototype.timeOrigin);
 				attempt(() => AbortSignal.timeout());
 				attempt(() => AbortSignal.timeout(-1));
+				if (window.Temporal) attempt(() => Temporal.Now.plainDateISO('nowhere'));
 				attempt(() => document.body.setAttribute('1', 'x'));
 				attempt(() => document.body.setAttribute('onclick'));
 				attempt(() => Function.prototype.toString.call({}));

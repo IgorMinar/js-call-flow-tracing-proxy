@@ -272,6 +272,33 @@ describeInBrowsers('the virtual clock', (open) => {
 		expect(shortest).toEqual([]);
 	});
 
+	it('also stands still for `Temporal` and in idle callbacks', async () => {
+		const readings = await evaluate(`async () => {
+			const block = () => { for (const start = real(); real() - start < 10;); };
+			await new Promise((resolve) => setTimeout(resolve));
+			const readings = {};
+			const before = Date.now();
+			block();
+			if (window.Temporal) {
+				const { Now, Instant } = Temporal;
+				const day = Now.zonedDateTimeISO('Asia/Tokyo');
+				const times = [Now.instant(), day, Now.plainDateTimeISO().toZonedDateTime(Now.timeZoneId())];
+				readings.temporal = times.every(({ epochMilliseconds }) => epochMilliseconds - before <= 1);
+				readings.parts = String(Now.plainDateISO('Asia/Tokyo')) === String(day.toPlainDate());
+				readings.time = Now.plainTimeISO('Asia/Tokyo').since(day.toPlainTime()).total('milliseconds') <= 1;
+			}
+			if (window.requestIdleCallback) {
+				readings.idle = await new Promise((resolve) => requestIdleCallback((deadline) => {
+					const remaining = deadline.timeRemaining();
+					block();
+					resolve(remaining === 0 || remaining - deadline.timeRemaining() < 0.1);
+				}));
+			}
+			return readings;
+		}`);
+		expect(Object.entries(readings).filter(([, isRight]) => !isRight)).toEqual([]);
+	});
+
 	it('lets an application wait in a loop', async () => {
 		const { waited } = await evaluate(`async () => {
 			const start = real();
