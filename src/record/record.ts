@@ -113,11 +113,12 @@ export async function recordBoth(options: RecordBothOptions): Promise<{ a: strin
 		const folders = { a: [] as string[], b: [] as string[] };
 		for (let run = 1; run <= runs; run++) {
 			const scenarioErrors: string[] = [];
+			const warnings = new Set<string>();
 			for (const mode of ['a', 'b'] as const) {
 				const url = options[mode];
 				const label = labels[mode];
 				options.onProgress?.({ label, url: withoutCredentials(url), run, runs });
-				const { folder, scenarioError } = await recordOnce(tools, options, {
+				const recording = await recordOnce(tools, options, {
 					url,
 					label,
 					out: path.join(out, mode),
@@ -125,13 +126,15 @@ export async function recordBoth(options: RecordBothOptions): Promise<{ a: strin
 					options.signal?.throwIfAborted();
 					throw new Error(`Can't record ${mode.toUpperCase()}, ${withoutCredentials(url)}`, { cause: error });
 				});
-				folders[mode].push(folder);
-				if (scenarioError !== undefined) scenarioErrors.push(scenarioError);
+				folders[mode].push(recording.folder);
+				if (recording.scenarioError !== undefined) scenarioErrors.push(recording.scenarioError);
+				for (const warning of recording.warnings) warnings.add(warning);
 			}
 			// Then it's probably the scenario that is wrong, and the other recordings would only take time.
 			if (scenarioErrors.length === 2) {
 				const [a, b] = scenarioErrors;
-				throw new Error(`The scenario fails in both versions. ${a === b ? a : `A: ${a}. B: ${b}`}`);
+				const message = `The scenario fails in both versions. ${a === b ? a : `A: ${a}. B: ${b}`}`;
+				throw new Error([message, ...[...warnings].map((warning) => `Warning: ${warning}`)].join('\n'));
 			}
 		}
 		return folders;
@@ -305,6 +308,8 @@ interface FinishedRecording {
 	folder: string;
 	/** Set when the scenario failed. */
 	scenarioError: string | undefined;
+	/** They can say why it failed. */
+	warnings: readonly string[];
 }
 
 /** Makes one recording in the next numbered folder of `out`. */
@@ -314,19 +319,19 @@ async function recordOnce(
 	{ url, label, out }: { url: string; label: string; out: string },
 ): Promise<FinishedRecording> {
 	options.signal?.throwIfAborted();
-	let scenarioError: string | undefined;
+	let recorder!: Recorder;
 	const folder = await inNumberedFolder(out, async (folder) => {
-		scenarioError = await recordInBrowser(tools, options, { url, label, folder });
+		recorder = await recordInBrowser(tools, options, { url, label, folder });
 	});
-	return { folder, scenarioError };
+	return { folder, scenarioError: recorder.scenarioError, warnings: recorder.warnings };
 }
 
-/** Returns why the scenario failed, if it did. */
+/** Returns the recorder after it has saved everything. */
 async function recordInBrowser(
 	tools: RecordingTools,
 	options: RecordingOptions,
 	{ url, label, folder }: { url: string; label: string; folder: string },
-): Promise<string | undefined> {
+): Promise<Recorder> {
 	const { browser: browserName = 'chromium', scenario, signal } = options;
 	const address = parseAddress(url);
 	// WebKit on macOS never uses a proxy for these addresses.
@@ -371,7 +376,7 @@ async function recordInBrowser(
 		await proxy.close();
 	}
 	await recorder.save();
-	return recorder.scenarioError;
+	return recorder;
 }
 
 interface ApplicationUse {
@@ -389,7 +394,7 @@ async function useApplication(url: string, { browser, proxy, recorder, scenario 
 		recorder.warn('The application was still busy after 10 seconds, so the recording ends in the middle of something.');
 	};
 	const page = await browser.context.newPage();
-	await openPage(page, url, proxy, recorder);
+	await openPage(page, url, proxy);
 	await waitUntilQuiet();
 	if (scenario) {
 		try {
@@ -403,7 +408,7 @@ async function useApplication(url: string, { browser, proxy, recorder, scenario 
 	await recorder.stop();
 }
 
-async function openPage(page: Page, url: string, proxy: ProxyHandle, recorder: Recorder): Promise<void> {
+async function openPage(page: Page, url: string, proxy: ProxyHandle): Promise<void> {
 	// Streamed documents can take long, and the application already runs while they load.
 	const response = await page.goto(url, { waitUntil: 'commit' });
 	if (!proxy.sawDocument()) {
@@ -415,7 +420,6 @@ async function openPage(page: Page, url: string, proxy: ProxyHandle, recorder: R
 	if (!response || response.ok()) return;
 	const failure = proxy.loadFailure(response.url());
 	if (failure !== undefined) throw new Error(`The tracing proxy can't load ${response.url()}. ${failure}`);
-	recorder.warn(`${url} has the status ${response.status()} ${response.statusText()}`.trim());
 }
 
 function parseAddress(url: string): URL {

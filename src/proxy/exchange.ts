@@ -1,6 +1,6 @@
 /** Forwards one request, and instruments the response if it needs to be. */
 import { createHash } from 'node:crypto';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Http2ServerRequest } from 'node:http2';
 import { pipeline, Readable } from 'node:stream';
 import { TRUSTED_TYPES_POLICY } from '../runtime/protocol.ts';
@@ -10,6 +10,7 @@ import {
 	chooseTreatment,
 	describeRequest,
 	hasOtherUses,
+	isScript,
 	mayBeInstrumented,
 	mimeType,
 	type RequestContext,
@@ -50,6 +51,8 @@ export interface ExchangeContext {
 	target: URL | undefined;
 	isExcluded: (url: string) => boolean;
 	warn: (message: string) => void;
+	/** Warns about a request that failed, but only once for each URL. The reason comes after the URL. */
+	warnAboutFailure: (url: string, reason: string) => void;
 	/** A document with the runtime is about to be sent. */
 	expectPage: () => void;
 	/** Waits until the pages have said what they know about scripts that they are about to load. */
@@ -129,6 +132,9 @@ export class Exchange {
 		}
 
 		const status = upstreamResponse.statusCode ?? 502;
+		if (status >= 400 && this.#isPageOrScript()) {
+			this.#context.warnAboutFailure(this.#url, `has the status ${status} ${STATUS_CODES[status] ?? ''}`.trim());
+		}
 		const treatment = this.#chooseTreatment(status, responseHeadersToSend);
 		const contentType = headerText(responseHeadersToSend, 'content-type');
 		if (hasOtherUses(this.#requestContext, { status, contentType })) varyByUse(responseHeadersToSend);
@@ -157,6 +163,15 @@ export class Exchange {
 		} else {
 			await this.#sendScript(upstreamResponse, responseHeadersToSend, body, treatment, sourceMapUrl);
 		}
+	}
+
+	/** Applications rarely handle errors of these. For data, they can, so nothing has to be wrong. */
+	#isPageOrScript(): boolean {
+		const { destination, isNavigation, isData } = this.#requestContext;
+		if (isNavigation || isScript(destination)) return true;
+		// The browser doesn't say what it's for, but the HTML can.
+		const isUnspecified = destination === undefined || (destination === 'empty' && !isData);
+		return isUnspecified && this.#context.documents.hintsFor(this.#url, this.#referrer).length > 0;
 	}
 
 	/** Whether it can be from an element that a script of the page created. The HTML has no hints about those. */
@@ -397,7 +412,7 @@ export class Exchange {
 		const response = this.#response;
 		if (this.#browserLeft.signal.aborted) return;
 		const message = describeFailure(error, this.#route.origin);
-		this.#context.warn(`${this.#url} failed: ${message}`);
+		this.#context.warnAboutFailure(this.#url, `failed: ${message}`);
 		// Service workers have the destination "empty". They handle failures themselves, for example for offline pages.
 		const { isNavigation, destination } = this.#requestContext;
 		if (isNavigation && destination !== 'empty' && !response.headersSent) {

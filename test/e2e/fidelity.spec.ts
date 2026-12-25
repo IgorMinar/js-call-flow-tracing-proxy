@@ -268,6 +268,30 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 		]);
 	});
 
+	it('can miss a script or a frame, and the recording says so once', async () => {
+		const { recording } = await runBoth({
+			'/': page(
+				`const load = (name, properties) => new Promise((resolve) => {
+					const element = Object.assign(document.createElement(name), properties);
+					element.onload = element.onerror = resolve;
+					document.body.append(element);
+				});
+				await fetch('/missing.json');
+				await load('img', { src: '/missing.png' });
+				await load('iframe', { src: '/missing.html' });
+				await load('script', { src: '/missing.js' });
+				await load('script', { src: '/missing.js' });
+				return 1;`,
+				'<script src="/missing.js"></script>',
+			),
+		});
+		const { url } = apps[0]!;
+		expect(recording.info.warnings.filter((warning) => warning.includes('status')).toSorted()).toEqual([
+			`${url}missing.html has the status 404 Not Found`,
+			`${url}missing.js has the status 404 Not Found`,
+		]);
+	});
+
 	it('can check the scripts that it adds', async () => {
 		const { original, recorded, recording } = await runBoth({
 			'/': page(

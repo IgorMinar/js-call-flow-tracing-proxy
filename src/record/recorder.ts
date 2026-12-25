@@ -92,6 +92,10 @@ export class Recorder implements TraceSink {
 		return performance.now() - this.#lastActivity;
 	}
 
+	get warnings(): readonly string[] {
+		return [...this.#warnings];
+	}
+
 	connect(send: (message: RecorderMessage) => void): TraceConnection {
 		if (this.#isStopped) return { message: () => {}, close: () => {} };
 		const reportIncomplete = (reason: string): void => {

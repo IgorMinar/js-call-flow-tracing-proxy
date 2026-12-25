@@ -235,6 +235,27 @@ describe('The command line in chromium', () => {
 		expect(recorded.stderr).toContain('Error: The scenario failed in 1 of 1 recordings. page.click: Timeout');
 	});
 
+	it('says that a script is missing, which can be why the scenario fails', { timeout: TIMEOUT }, async () => {
+		const scenario = inFolder('impatient.mjs');
+		await writeFile(scenario, `export default (page) => page.click('#menu', { timeout: 100 });`);
+		const serve = async (files: Record<string, string>): Promise<AppServer> => {
+			const app = await serveFiles({ '/': '<!doctype html><script src="/app.js"></script>', ...files });
+			cleanups.push(() => app.close());
+			return app;
+		};
+		const broken = await serve({});
+		const working = await serve({ '/app.js': `document.write('<button id="menu">')` });
+		const warning = `${broken.url}app.js has the status 404 Not Found`;
+
+		const both = await run('compare', broken.url, broken.url, '--scenario', scenario, '--out', inFolder('both'));
+		expect(both.stderr).toMatch(/Error: The scenario fails in both versions\. page\.click: Timeout [^\n]*\n/);
+		expect(both.stderr.split('\n').filter((line) => line.startsWith('Warning: '))).toEqual([`Warning: ${warning}`]);
+
+		const args = [working.url, broken.url, '--runs', '1', '--scenario', scenario];
+		const one = await run('compare', ...args, '--out', inFolder('one'));
+		expect(one.stdout.split(warning)).toHaveLength(2);
+	});
+
 	it('says which version cannot be recorded', { timeout: TIMEOUT }, async () => {
 		const [a, b] = [await startWidgets(), await startApp('widgets')];
 		await b.close();

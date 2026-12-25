@@ -61,6 +61,11 @@ export async function startProxy(options: ProxyOptions, upstreamSettings?: Upstr
 		target,
 		isExcluded: options.exclude ?? (() => false),
 		warn,
+		warnAboutFailure(url, reason) {
+			if (failedUrls.has(url)) return;
+			failedUrls.add(url);
+			warn(`${url} ${reason}`);
+		},
 		expectPage: () => traceEndpoint.expectWindow(),
 		syncPages: () => traceEndpoint.sync(),
 		onDocument: () => (sawDocument = true),
@@ -68,6 +73,7 @@ export async function startProxy(options: ProxyOptions, upstreamSettings?: Upstr
 	};
 	let sawDocument = false;
 	const loadFailures = new Map<string, string>();
+	const failedUrls = new Set<string>();
 	const network = new OpenResponses();
 	const traceEndpoint = new TraceEndpoint({
 		path,

@@ -208,6 +208,51 @@ test('tells which requests are open, and why a document failed', async () => {
 	expect(proxy.loadFailure(`${plain}/slow`)).toBeUndefined();
 });
 
+describe('a request that fails', () => {
+	const error = { status: 500, type: 'text/plain', body: 'broken' };
+
+	test.each([
+		['a page', DOCUMENT],
+		['a frame', { 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate' }],
+		['a script', SCRIPT],
+		['a worker', { 'sec-fetch-dest': 'worker', 'sec-fetch-mode': 'same-origin' }],
+	])('causes a warning if it is for %s, but only one', async (_name, headers) => {
+		const { proxy, app, warnings } = await setUp({ '/broken': error });
+		for (let i = 0; i < 2; i++) expect((await send(proxy, `${app}/broken`, { headers })).status).toBe(500);
+		expect(warnings).toEqual([`${app}/broken has the status 500 Internal Server Error`]);
+	});
+
+	test('causes a warning if only the page tells that it is for a script', async () => {
+		const { proxy, plain, warnings } = await setUp({ '/': { body: '<script src="/a.js"></script>' }, '/a.js': error });
+		await (await send(proxy, `${plain}/`, { headers: { 'upgrade-insecure-requests': '1' } })).text();
+		await send(proxy, `${plain}/a.js`, { headers: { referer: `${plain}/` } });
+		expect(warnings).toEqual([`${plain}/a.js has the status 500 Internal Server Error`]);
+	});
+
+	test.each([
+		['data', FETCH],
+		['an image', { 'sec-fetch-dest': 'image', 'sec-fetch-mode': 'no-cors' }],
+		['something unknown', {}],
+	])('causes no warning if it is for %s', async (_name, headers) => {
+		const { proxy, app, warnings } = await setUp({ '/broken': error });
+		expect((await send(proxy, `${app}/broken`, { headers })).status).toBe(500);
+		expect(warnings).toEqual([]);
+	});
+
+	test('causes one warning if there is no response, whatever the reasons are', async () => {
+		const reasons = ['first', 'second'];
+		const { proxy, warnings } = await setUp(
+			{},
+			{},
+			{ lookup: (_host, _options, callback) => callback(new Error(reasons.shift()), '') },
+		);
+		for (let i = 0; i < 2; i++) {
+			await expect(send(proxy, 'https://app.test/a.js', { headers: SCRIPT })).rejects.toThrow();
+		}
+		expect(warnings).toEqual(['https://app.test/a.js failed: first']);
+	});
+});
+
 describe('certificates of servers', () => {
 	const website: Website = { '/': { body: '<p>secret' }, '/data': { body: '{}' } };
 

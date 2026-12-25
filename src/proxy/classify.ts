@@ -67,7 +67,12 @@ export function describeRequest(
 
 /** True when the response might be instrumented. Such a request must ask for the complete body. */
 export function mayBeInstrumented({ destination, isDocument }: RequestContext): boolean {
-	return isDocument || destination === 'script' || WORKER_DESTINATIONS.has(destination ?? '');
+	return isDocument || isScript(destination);
+}
+
+/** Whether the browser loads a script, for a page or for a worker. */
+export function isScript(destination: string | undefined): boolean {
+	return destination === 'script' || WORKER_DESTINATIONS.has(destination ?? '');
 }
 
 /**
