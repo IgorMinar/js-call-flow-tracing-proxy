@@ -522,6 +522,26 @@ describe('causal trees of the same program', () => {
 		expect(different).toBeGreaterThan(20);
 	});
 
+	it('have another hash for each script, function and kind of callback', () => {
+		const names = Array.from({ length: 40 }, (_, index) => index);
+		const scripts = names.map((name) => ({ url: `https://example.test/${name}.js`, functions: [`f${name}`] }));
+		const { type, label, structure1, structure2, size } = buildTree(
+			writeTraceWith(
+				{ scripts },
+				...names.flatMap((name) => ['T script 0 0 1 0', `>${name}.js`, '<', '.']),
+				'T script 0 0 1 0',
+				'>0.js',
+				...names.flatMap((name) => ['!', `>f${name}`, '<']),
+				'<',
+				'.',
+			),
+		);
+		const nodes = Array.from({ length: size }, (_, node) => node).slice(1);
+		const hashes = new Set(nodes.map((node) => `${structure1[node]} ${structure2[node]}`));
+		// The first script has two evaluations with different calls.
+		expect(hashes.size).toBe(new Set(nodes.map((node) => `${type[node]} ${label[node]}`)).size + 1);
+	});
+
 	it('do not depend on how the runtime counted repeated calls', () => {
 		const { recording, events } = runProgram(createProgram(3, { races: false }), 1);
 		const counted: TraceEvent[] = [];

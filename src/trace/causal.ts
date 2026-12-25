@@ -330,15 +330,23 @@ function hashSubtrees(raw: RawTree): Hashes {
 			continue;
 		}
 		if (type === NodeType.Root) sumChildren(raw, hashes, children);
-		const label = raw.label[node]!;
-		const structure1 = mix(mix(mix(type, label, LANE_1), children.structure1, LANE_1), children.length, LANE_1);
-		const structure2 = mix(mix(mix(type, label, LANE_2), children.structure2, LANE_2), children.length, LANE_2);
+		const kind = kindOf(raw, node);
+		const structure1 = mix(mix(kind, children.structure1, LANE_1), children.length, LANE_1);
+		const structure2 = mix(mix(kind, children.structure2, LANE_2), children.length, LANE_2);
 		hashes.structure1[node] = finish(structure1);
 		hashes.structure2[node] = finish(structure2);
 		hashes.content[node] = finish(mix(mix(structure1, raw.value[node]!, LANE_1), children.content, LANE_1));
 		hashes.isCompared[node] = type === NodeType.Firing && children.length === 0 ? 0 : 1;
 	}
 	return hashes;
+}
+
+/**
+ * The type and the label of a node in one number. `mix()` can't join them, because both are small: a script and a call
+ * with other labels would get the same hash.
+ */
+function kindOf({ type, label }: Pick<RawTree, 'type' | 'label'>, node: number): number {
+	return label[node]! * 8 + type[node]!;
 }
 
 /**
@@ -544,9 +552,9 @@ function hashFirings(raw: RawTree, hashes: Hashes, node: number): void {
 		raw.firstChild[node] = -1;
 		return;
 	}
-	const label = raw.label[node]!;
-	hashes.structure1[node] = finish(mix(mix(raw.type[node]!, label, LANE_1), sum1, LANE_1));
-	hashes.structure2[node] = finish(mix(mix(raw.type[node]!, label, LANE_2), sum2, LANE_2));
+	const kind = kindOf(raw, node);
+	hashes.structure1[node] = finish(mix(kind, sum1, LANE_1));
+	hashes.structure2[node] = finish(mix(kind, sum2, LANE_2));
 	const values = count === 1 ? hashes.content[last]! : 0;
 	hashes.content[node] = finish(mix(hashes.structure1[node]!, values, LANE_1));
 	hashes.isCompared[node] = 1;
@@ -626,7 +634,7 @@ function numberNodes(raw: RawTree, callback: Int32Array, hashes: Hashes, labels:
 		if (node === above + 1) tree.firstChild[above] = node;
 		const next = tree.subtreeEnd[node]!;
 		if (next < tree.subtreeEnd[above]!) tree.nextSibling[node] = next;
-		tree.path[node] = finish(mix(tree.path[above]!, tree.label[node]! * 8 + type, LANE_1));
+		tree.path[node] = finish(mix(tree.path[above]!, kindOf(tree, node), LANE_1));
 		const timing = hashes.timing[order[node]!]!;
 		if (type === NodeType.Firing || type === NodeType.Script || timing === Timing.AfterHiddenAwait) {
 			tree.unit[node] = node;
