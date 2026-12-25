@@ -45,6 +45,11 @@ describe('instrument', () => {
 				'class A extends B { constructor() {const __ft=__ftE(1);try{ super() }finally{__ftX(__ft)}} }',
 			],
 			[
+				'private methods',
+				'class A { #m() { g() } }',
+				'class A { #m() {const __ft=__ftE(1);try{ g() }finally{__ftX(__ft)}} }',
+			],
+			[
 				'static blocks',
 				'class A { static /* { */ { g() } }',
 				'class A { static /* { */ {const __ft=__ftE(1);try{ g() }finally{__ftX(__ft)}} }',
@@ -85,6 +90,7 @@ describe('instrument', () => {
 				'a => b => a',
 				'a => {let __ft=__ftE(1);try{return b => {let __ft=__ftE(2);try{return a}finally{__ftX(__ft);}}}finally{__ftX(__ft);}}',
 			],
+			['class A { m = () => g() }', 'class A { m = () => {let __ft=__ftE(1);try{return g()}finally{__ftX(__ft);}} }'],
 			['x => // y\n\tx', 'x => // y\n\t{let __ft=__ftE(1);try{return x}finally{__ftX(__ft);}}'],
 			[
 				'async x => await x',

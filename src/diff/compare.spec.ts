@@ -56,6 +56,15 @@ function split(lines: string[]): number {
 
 const call = (name: string, ...inside: string[]): string[] => [`>${name}`, ...inside, '<'];
 
+/** A script that calls some functions, one after the other. */
+const script = (...names: string[]): string[] => [
+	'T script 0 0 1 0',
+	'>app.js',
+	...names.flatMap((name) => call(name)),
+	'<',
+	'.',
+];
+
 describe('compareRecordings', () => {
 	it('says that equal recordings are equivalent', () => {
 		const report = compareMain(call('load'), call('load'));
@@ -163,6 +172,24 @@ describe('compareRecordings', () => {
 			expect(inCaller[1]!.consequenceOf).toBe(0);
 		});
 
+		it('starts with what is early in both versions, because the order of responses can be a coincidence', () => {
+			const respond = (id: number, name: string, ...calls: string[]): string[] => [
+				`T on:load ${id} 0 2 9`,
+				...call(name, ...calls),
+				'.',
+			];
+			const requests = ['+1 on:load', '+2 on:load', '+3 on:load'];
+			const { findings } = compareMain(
+				[...requests, ...respond(1, 'onA', ...show), ...respond(2, 'onB', ...show), ...respond(3, 'onC', ...show)],
+				[...requests, ...respond(2, 'onB'), ...respond(3, 'onC'), ...respond(1, 'onA')],
+			);
+			expect(findings.map(findingText)).toEqual([
+				'missing in onB, a: show',
+				'missing in onA, a: show',
+				'missing in onC, a: show',
+			]);
+		});
+
 		it('joins the same difference at several places', () => {
 			const outer = (...inside: string[]): string[] => [...call('first', ...inside), ...call('second', ...inside)];
 			const { findings } = compareMain(outer(...call('load', ...show)), outer(...load));
@@ -177,6 +204,19 @@ describe('compareRecordings', () => {
 				['+1 interval', ...tick(), ...tick(), ...tick()],
 			);
 			expect(report.findings.map(findingText)).toEqual(['missing in tick, a: show, in a loop']);
+		});
+
+		it('looks at every kind of iteration of a loop', () => {
+			const tick = (...calls: string[]): string[] => ['T interval 1 0 2 9', ...call('tick', ...calls), '.'];
+			const [parse, draw] = [call('parse'), call('draw')];
+			const { findings } = compareMain(
+				['+1 interval', ...tick(...load, ...parse), ...tick(...show, ...draw)],
+				['+1 interval', ...tick(...parse, ...load), ...tick(...draw, ...show)],
+			);
+			expect(findings.map(findingText)).toEqual([
+				'order in tick, a: load, b: parse, in a loop',
+				'order in tick, a: show, b: draw, in a loop',
+			]);
 		});
 
 		it('does not run out of stack space, and shortens long paths', () => {
@@ -291,6 +331,26 @@ describe('compareRecordings', () => {
 					expect(findings).toMatchObject([finding]);
 				}
 			});
+		});
+
+		it('does not hide a call that is always missing, even if something else is there each time', () => {
+			// `second` shows something in some recordings of both versions, so the number of calls says nothing.
+			const record = (first: string, second: string[]): Recording =>
+				writeTraceWith(
+					{ scripts: [{ functions: ['first', 'second', 'load', 'show', 'retry', 'fail'] }] },
+					'T script 0 0 1 0',
+					'>app.js',
+					...call('first', ...call('load', ...call(first))),
+					...call('second', ...call('load', ...second)),
+					'<',
+					'.',
+				);
+			const show = call('show');
+			const a = [record('show', []), record('show', show), record('show', show)];
+			const b = [record('retry', show), record('fail', []), record('fail', show)];
+			const { verdict, findings } = compareRecordings(a, b);
+			expect(verdict).toBe('diverged');
+			expect(findings).toMatchObject([{ kind: 'replaced', in: { fn: { name: 'load' } }, a: { name: 'show' } }]);
 		});
 
 		it('does not hide a difference inside of what moved', () => {
@@ -530,6 +590,26 @@ describe('compareRecordings', () => {
 		]);
 		const sometimes = [record('Sometimes'), record(), record()];
 		expect(compareRecordings(repeat(record()), sometimes)).toMatchObject({ verdict: 'equivalent', notes: [] });
+	});
+
+	it('is inconclusive if the scenario only fails in one mode', () => {
+		const record = (scenarioError?: string): Recording =>
+			writeTraceWith(scenarioError === undefined ? {} : { scenarioError }, ...script());
+		const [works, fails] = [record(), record('TimeoutError: no button')];
+		const { verdict, notes } = compareRecordings(repeat(works), [works, fails, fails]);
+		expect(verdict).toBe('inconclusive');
+		expect(notes).toEqual([
+			'The scenario failed in none of A, and in 2 of 3 recordings of B: TimeoutError: no button.',
+		]);
+		expect(compareRecordings([works, works, fails], [works, fails, fails]).verdict).toBe('equivalent');
+	});
+
+	it('shows the surroundings in a recording that is like most others', () => {
+		const [typical, unusual] = [writeTrace(...script('load', 'show')), writeTrace(...script('load'))];
+		const { trees } = compareWithTrees([unusual, typical, typical], [typical, typical, unusual]);
+		for (const tree of [trees.a, trees.b]) {
+			expect([...tree].map(({ step }) => stepText(step))).toEqual(['script app.js', 'load', 'show']);
+		}
 	});
 
 	it('reports scripts that always run in another order', () => {

@@ -236,6 +236,62 @@ describeInBrowsers('recording', (open) => {
 		}
 	});
 
+	it('connects the reactions to promises with the calls that registered them', async () => {
+		const { finish } = await open({
+			files: pageWith(`
+				const work = Promise.resolve(1);
+				function ok() {}
+				function failed() {}
+				function done() { ${DONE} }
+				function react() {
+					work.then(ok);
+					Promise.reject(1).then(ok, failed);
+					Promise.reject(2).catch(failed);
+				}
+				function last() { setTimeout(() => work.finally(done)); }
+				react();
+				last();
+			`),
+		});
+		const drawing = (await finish()).draw();
+		const registrations = [...drawing.matchAll(/^ +\+then (#\d+)$/gm)].map(([, id]) => id!);
+		const callbackOf = (id: string): string | undefined => new RegExp(`\\[then ${id}\\]\\n +(\\w+)`).exec(drawing)?.[1];
+		expect(registrations.map(callbackOf).filter(Boolean)).toEqual(['ok', 'failed', 'failed', 'done']);
+		expect(drawing).not.toMatch(/\[then\]/);
+	});
+
+	it('connects the callbacks of functions that not every browser has', async () => {
+		const { page, finish } = await open({
+			files: pageWith(`
+				const wait = (schedule) => new Promise((resolve) => schedule(() => resolve()));
+				function never() {}
+				async function main() {
+					const causes = [];
+					if (window.requestIdleCallback) {
+						causes.push('idle');
+						cancelIdleCallback(requestIdleCallback(never));
+						await wait((next) => requestIdleCallback(function idle() { next(); }));
+					}
+					if (window.scheduler?.postTask) {
+						causes.push('post-task');
+						await wait((next) => scheduler.postTask(function task() { next(); }));
+					}
+					document.title = causes.join();
+					${DONE}
+				}
+				main();
+			`),
+		});
+		const drawing = (await finish()).draw();
+		const causes = (await page.title()).split(',').filter(Boolean);
+		const turns = [...drawing.matchAll(/^\[(idle|post-task) #\d+\]\n {2}(\w+)$/gm)].map(([, cause, name]) => [
+			cause,
+			name,
+		]);
+		expect(turns).toEqual(causes.map((cause) => [cause, { idle: 'idle', 'post-task': 'task' }[cause]]));
+		expect(drawing).not.toContain('never');
+	});
+
 	it('records that registrations end', async () => {
 		const { finish } = await open({
 			files: pageWith(

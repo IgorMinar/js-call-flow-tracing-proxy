@@ -14,7 +14,7 @@ export interface WrittenScript {
 }
 
 export interface WrittenRecordingOptions extends Partial<
-	Pick<RecordingInfo, 'incomplete' | 'label' | 'warnings' | 'errors'>
+	Pick<RecordingInfo, 'incomplete' | 'label' | 'warnings' | 'errors' | 'scenarioError'>
 > {
 	values?: boolean;
 	/** By default, there is one script, `app.js`. */
@@ -37,7 +37,7 @@ export function writeTrace(...lines: string[]): Recording {
 /** Each argument is one or more lines. */
 export function writeTraceWith(options: WrittenRecordingOptions, ...text: string[]): Recording {
 	const lines = text.flatMap((line) => line.split('\n'));
-	const { values = false, incomplete = false, label = 'test', warnings = [], errors } = options;
+	const { values = false, incomplete = false, label = 'test', warnings = [], errors, scenarioError } = options;
 	const names = [...new Set(lines.flatMap((line) => /^>([^~]+)/.exec(line)?.[1] ?? []))];
 	const defaultScripts = [{ url: 'https://example.test/app.js', functions: names.filter((name) => name !== 'app.js') }];
 	const ids = new Map<string, number>();
@@ -71,6 +71,7 @@ export function writeTraceWith(options: WrittenRecordingOptions, ...text: string
 			incomplete,
 			warnings,
 			...(errors && { errors }),
+			...(scenarioError !== undefined && { scenarioError }),
 		},
 		scripts,
 		agents: [{ agent: { ...agent, realms: [] }, events: { [Symbol.iterator]: () => readEvents([bytes], 0) } }],
