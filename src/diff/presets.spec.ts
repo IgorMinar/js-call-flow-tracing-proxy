@@ -5,6 +5,7 @@ import { webFragments } from './presets.ts';
 
 /** Has the same landmarks, in the same order, as `dist/elements.js` of the `web-fragments` package. */
 const RUNTIME = `
+	function isBoundFragment(element) { return !element.getAttribute("src"); }
 	var __commonJS = (cb, mod) => function __require() {
 		return mod || (0, cb[Object.keys(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
 	};
@@ -42,7 +43,8 @@ const RUNTIME = `
 		get [loaded]() { return this.ready; }
 		async connectedCallback() {
 			if (!this.getAttribute("fragment-id")) throw new Error("The <web-fragment-host> is missing fragment-id attribute!");
-			this.ready = reframed(this.getAttribute("src"), { target: this, insert: reframedDomInsertion });
+			const options = { target: this, insert: reframedDomInsertion, bound: isBoundFragment(this) };
+			this.ready = reframed(this.getAttribute("src"), options);
 		}
 	};
 	var WebFragment = class extends HTMLElement {
@@ -180,6 +182,19 @@ describe('webFragments', () => {
 		const { hidden, visible } = applyPreset(`${runtime} function start() { initializeWebFragments(); }`);
 		expect(hidden.some((text) => text.startsWith('function initializeWebFragments'))).toBe(true);
 		expect(visible).toHaveLength(2);
+	});
+
+	it.each([
+		'function isBoundFragment(element) {\n\treturn !element.getAttribute("src");\n}',
+		'function e(e){return!e.getAttribute(`src`)}',
+		"(e) => !e.getAttribute('src')",
+		'e=>!e.getAttribute("src")',
+	])('hides isBoundFragment(), but no similar function of the application: %s', (fn) => {
+		const runtime = RUNTIME.replace(/^\tfunction isBoundFragment.*$/m, '');
+		const around = (first: string): string => `var first = ${first};${runtime}`;
+		expect(applyPreset(around(fn)).visible).toEqual([]);
+		const isPending = fn.replace(/(\w+)(\.getAttribute\(.*?\))/, '$1$2 && $1.dataset.src !== undefined');
+		expect(applyPreset(around(isPending)).visible).toContain(isPending);
 	});
 
 	it('hides the files of the package, whatever is in them', () => {

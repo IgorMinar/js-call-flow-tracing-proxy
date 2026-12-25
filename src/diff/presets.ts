@@ -60,10 +60,16 @@ const MIN_PROOFS = 3;
 /** The runtime has no part of this length without a marker. In characters. */
 const MAX_GAP = 16_000;
 /**
- * Small functions right before or after the runtime that belong to it: its `assert()`, a bundler's CommonJS wrapper, and
- * `initializeWebFragments()`.
+ * Small functions right before or after the runtime that belong to it: its `assert()`, a bundler's CommonJS wrapper,
+ * `isBoundFragment()` and `initializeWebFragments()`.
  */
-const HELPERS = /console\.assert\(|\bexports:\s*\{\s*\}|\.define\(\s*["'`]web-fragment(?:-host)?["'`]/;
+const HELPERS = [
+	/console\.assert\(/,
+	/\bexports:\s*\{\s*\}/,
+	/\.define\(\s*["'`]web-fragment(?:-host)?["'`]/,
+	// All of `isBoundFragment()`, as a function or an arrow function. Applications also check whether an element has a `src`.
+	/^(?:function\b[^(]*)?\(?\s*(?<element>[\w$]+)\s*\)?\s*(?:=>)?\s*(?:\{\s*return\b)?\s*!\s*\k<element>\.getAttribute\(\s*["'`]src["'`]\s*\)[;\s]*\}?$/,
+];
 const MAX_HELPER_DISTANCE = 300;
 const MAX_HELPER_LENGTH = 400;
 
@@ -133,7 +139,8 @@ function findRuntime({ functions }: ScriptRecord, source: string): Set<number> {
 		/** The functions around the runtime: the top level, and in some bundles a function for each module. */
 		const containers = functions.filter((fn) => isAround(range, fn));
 		const siblings = functions.filter(({ parent }) => parent === containers.at(-1)?.index);
-		const isHelper = (fn: TextRange): boolean => isSmall(fn) && HELPERS.test(source.slice(fn.start, fn.end));
+		const isHelper = (fn: TextRange): boolean =>
+			isSmall(fn) && HELPERS.some((helper) => helper.test(source.slice(fn.start, fn.end)));
 		let { start, end } = range;
 		for (const fn of siblings) {
 			if (fn.start >= end + MAX_HELPER_DISTANCE) break;
