@@ -46,6 +46,7 @@ const RUNTIME = `
 			const options = { target: this, insert: reframedDomInsertion, bound: isBoundFragment(this) };
 			this.ready = reframed(this.getAttribute("src"), options);
 		}
+		disconnectedCallback() { this.ready = undefined; }
 	};
 	var WebFragment = class extends HTMLElement {
 		async connectedCallback() {
@@ -67,6 +68,22 @@ const RUNTIME = `
 	}
 `;
 
+/** The newest version, whose last function is longer. */
+const NEWEST_RUNTIME = `${RUNTIME.slice(0, RUNTIME.lastIndexOf('export function initializeWebFragments'))}
+	var elements = [["web-fragment", WebFragment], ["web-fragment-host", WebFragmentHost]];
+	export function initializeWebFragments() {
+		const definedElsewhere = elements.filter(([name, constructor]) => {
+			const registered = window.customElements.get(name);
+			return registered && registered !== constructor;
+		});
+		if (definedElsewhere.length) {
+			const names = definedElsewhere.map(([name]) => \`<\${name}>\`).join(" and ");
+			console.warn(\`WebFragments: this copy of web-fragments didn't register its elements, because the page already defines \${names}.\`);
+			return;
+		}
+		for (const [name, constructor] of elements) window.customElements.define(name, constructor);
+	}`;
+
 const APP_BEFORE = `
 	export function appStart(items) { return items.map((item) => ({ item, id: "before" })); }
 	export class AppStore { load() { return fetch("/api").then((response) => response.json()); } }
@@ -75,25 +92,27 @@ const APP_BEFORE = `
 const APP = `
 	import { appStart, AppStore } from 'before';
 	import { initializeWebFragments } from 'web-fragments';
-	import { appAfter } from 'after';
+	import { AppAfter } from 'after';
 	function mount(id) {
 		const element = document.createElement("web-fragment");
 		element.setAttribute("fragment-id", id);
 		document.body.append(element);
 	}
 	initializeWebFragments();
-	globalThis.app = [appStart(["app"]), new AppStore(), appAfter, mount];
+	globalThis.app = [appStart(["app"]), new AppStore(), new AppAfter(), mount];
 	mount("cart");
 `;
 
-const APP_AFTER = `export function appAfter() { return [1, 2].map((number) => number + 1).concat("after"); }`;
+const APP_AFTER = `
+	export class AppAfter { load() { return [1, 2].map((number) => number + 1).concat("after"); } }
+`;
 
-async function build(minify: boolean, format: 'esm' | 'iife'): Promise<string> {
+async function build(runtime: string, minify: boolean, format: 'esm' | 'iife'): Promise<string> {
 	const modules: Record<string, string> = {
 		app: APP,
 		before: APP_BEFORE,
 		after: APP_AFTER,
-		'web-fragments': RUNTIME,
+		'web-fragments': runtime,
 	};
 	const bundle = await rolldown({
 		input: 'app',
@@ -125,15 +144,20 @@ function applyPreset(
 }
 
 describe('webFragments', () => {
-	it.each([
+	const versions = [
+		['0.8', RUNTIME],
+		['the newest', NEWEST_RUNTIME],
+	] as const;
+	const bundles = [
 		[false, 'esm'],
 		[true, 'esm'],
 		[false, 'iife'],
 		[true, 'iife'],
-	] as const)(
-		'finds the runtime in the bundle of an application (minified: %s, format: %s)',
-		async (minify, format) => {
-			const { hidden, visible } = applyPreset(await build(minify, format));
+	] as const;
+	it.each(versions.flatMap(([version, runtime]) => bundles.map((bundle) => [version, ...bundle, runtime] as const)))(
+		'finds the runtime in the bundle of an application (version: %s, minified: %s, format: %s)',
+		async (_, minify, format, runtime) => {
+			const { hidden, visible } = applyPreset(await build(runtime, minify, format));
 			const isApp = (text: string): boolean =>
 				/before|after\b(?!\()|\/api|\.json\(\)|\+ ?1|"cart"|body\.append/.test(text);
 			// The functions around everything, which are the top level and the function of an IIFE, have both.
@@ -163,25 +187,17 @@ describe('webFragments', () => {
 	});
 
 	it('hides the newest version, whose last function is longer', () => {
-		const last = RUNTIME.lastIndexOf('export function initializeWebFragments');
-		const runtime = `${RUNTIME.slice(0, last)}
-			var elements = [["web-fragment", WebFragment], ["web-fragment-host", WebFragmentHost]];
-			export function initializeWebFragments() {
-				const definedElsewhere = elements.filter(([name, constructor]) => {
-					const registered = window.customElements.get(name);
-					return registered && registered !== constructor;
-				});
-				if (definedElsewhere.length) {
-					const names = definedElsewhere.map(([name]) => \`<\${name}>\`).join(" and ");
-					console.warn(\`WebFragments: this copy of web-fragments didn't register its elements, because the page already defines \${names}.\`);
-					return;
-				}
-				for (const [name, constructor] of elements) window.customElements.define(name, constructor);
-			}`;
-		expect(applyPreset(runtime).visible).toEqual([]);
-		const { hidden, visible } = applyPreset(`${runtime} function start() { initializeWebFragments(); }`);
+		expect(applyPreset(NEWEST_RUNTIME).visible).toEqual([]);
+		const { hidden, visible } = applyPreset(`${NEWEST_RUNTIME} function start() { initializeWebFragments(); }`);
 		expect(hidden.some((text) => text.startsWith('function initializeWebFragments'))).toBe(true);
 		expect(visible).toHaveLength(2);
+
+		const initializer = NEWEST_RUNTIME.lastIndexOf('export function initializeWebFragments');
+		const inlined = NEWEST_RUNTIME.slice(initializer).replace(
+			/^[^{]*\{/,
+			`function start() { ${'prepare(); '.repeat(100)}`,
+		);
+		expect(applyPreset(NEWEST_RUNTIME.slice(0, initializer) + inlined).visible).toContain(inlined);
 	});
 
 	it.each([

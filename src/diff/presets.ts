@@ -1,6 +1,6 @@
 /** Rules that hide the code of well-known frameworks from a comparison. */
 
-import type { FunctionRecord, ScriptRecord } from '../trace/types.ts';
+import type { FunctionKind, FunctionRecord, ScriptRecord } from '../trace/types.ts';
 import { isBundlerHelper } from './bundler-helpers.ts';
 import type { TransparentRule } from './compare.ts';
 
@@ -10,7 +10,7 @@ interface Marker {
 	text: RegExp;
 	/** Whether it proves that this is Web Fragments. The others only show how far its code goes. */
 	isProof: boolean;
-	/** Whether it's in the last class of the runtime. */
+	/** Whether it's in one of the two classes at the end of the runtime. Minifiers can swap them. */
 	isAtEnd?: boolean;
 }
 
@@ -19,9 +19,8 @@ const MARKERS: Marker[] = [
 	{ text: /\bWeb Fragments: reframed/g, isProof: true },
 	{ text: /\bweb-fragments:loaded\b/g, isProof: true },
 	{ text: /@layer web-fragments-defaults\b/g, isProof: true },
-	{ text: /<web-fragment-host> is missing\b/g, isProof: true },
+	{ text: /<web-fragment-host> is missing\b/g, isProof: true, isAtEnd: true },
 	{ text: /<web-fragment> (?:is missing|contains a)\b/g, isProof: true, isAtEnd: true },
-	{ text: /\bthis copy of web-fragments didn't register\b/g, isProof: true, isAtEnd: true },
 	{ text: /\bwf-html, ?wf-head, ?wf-body\b/g, isProof: true },
 	{ text: /\bwf-(?:document|html|head|body)\b/g, isProof: false },
 	{ text: /\.whenDefined\(\s*["'`]web-fragment-host["'`]/g, isProof: false, isAtEnd: true },
@@ -71,7 +70,24 @@ const HELPERS = [
 	/^(?:function\b[^(]*)?\(?\s*(?<element>[\w$]+)\s*\)?\s*(?:=>)?\s*(?:\{\s*return\b)?\s*!\s*\k<element>\.getAttribute\(\s*["'`]src["'`]\s*\)[;\s]*\}?$/,
 ];
 const MAX_HELPER_DISTANCE = 300;
+/** Members of the last class can be behind the last marker. */
+const CLASS_MEMBERS = new Set<FunctionKind>([
+	'method',
+	'constructor',
+	'get',
+	'set',
+	'field',
+	'static-field',
+	'static-block',
+]);
 const MAX_HELPER_LENGTH = 400;
+
+/**
+ * A text in `initializeWebFragments()`. Minifiers move this function to its only call, so the application's code can be
+ * between it and the rest of the runtime.
+ */
+const INITIALIZER = /\bthis copy of web-fragments didn't register\b/g;
+const MAX_INITIALIZER_LENGTH = 1200;
 
 /**
  * Hides the runtime of Web Fragments, so that an application with it can be compared with the same application without
@@ -133,9 +149,10 @@ function withoutComments(source: string): string {
 /** Returns the indexes of the functions that belong to the runtime of Web Fragments. */
 function findRuntime({ functions }: ScriptRecord, source: string): Set<number> {
 	const runtime = new Set<number>();
-	const isAround = (inner: TextRange, { start, end }: TextRange): boolean => start <= inner.start && end >= inner.end;
 	const isSmall = ({ start, end }: TextRange): boolean => end - start <= MAX_HELPER_LENGTH;
-	for (const { range, moved } of findRuntimeTexts(functions, source)) {
+	const texts = findRuntimeTexts(functions, source);
+	if (texts.length > 0) for (const { index } of findInitializer(functions, source)) runtime.add(index);
+	for (const { range, moved } of texts) {
 		/** The functions around the runtime: the top level, and in some bundles a function for each module. */
 		const containers = functions.filter((fn) => isAround(range, fn));
 		const siblings = functions.filter(({ parent }) => parent === containers.at(-1)?.index);
@@ -144,7 +161,9 @@ function findRuntime({ functions }: ScriptRecord, source: string): Set<number> {
 		let { start, end } = range;
 		for (const fn of siblings) {
 			if (fn.start >= end + MAX_HELPER_DISTANCE) break;
-			if (fn.end > start && (fn.start < end || isHelper(fn))) end = Math.max(end, fn.end);
+			// Before a member of another class, there's the `{` of that class.
+			const isInClass = CLASS_MEMBERS.has(fn.kind) && !source.slice(end, fn.start).includes('{');
+			if (fn.end > start && (fn.start < end || isInClass || isHelper(fn))) end = Math.max(end, fn.end);
 		}
 		for (const fn of siblings.reverse()) {
 			if (fn.end <= start - MAX_HELPER_DISTANCE) break;
@@ -163,6 +182,19 @@ function findRuntime({ functions }: ScriptRecord, source: string): Set<number> {
 		}
 	}
 	return runtime;
+}
+
+/** Returns `initializeWebFragments()` and the functions in it. */
+function findInitializer(functions: FunctionRecord[], source: string): FunctionRecord[] {
+	return [...source.matchAll(INITIALIZER)].flatMap(({ index }) => {
+		const initializer = functions.findLast((fn) => isAround({ start: index, end: index }, fn))!;
+		const isWhole = initializer.end - initializer.start <= MAX_INITIALIZER_LENGTH;
+		return isWhole ? functions.filter((fn) => isAround(fn, initializer)) : [];
+	});
+}
+
+function isAround(inner: TextRange, { start, end }: TextRange): boolean {
+	return start <= inner.start && end >= inner.end;
 }
 
 function findRuntimeTexts(functions: FunctionRecord[], source: string): RuntimeText[] {
