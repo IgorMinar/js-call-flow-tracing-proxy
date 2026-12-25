@@ -1,3 +1,5 @@
+// cspell:ignore voil
+
 /** Compares what applications see in real browsers with and without the proxy. */
 import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -118,6 +120,44 @@ describe.each(Object.keys(ENGINES) as EngineName[])('in %s', (engine) => {
 			await page.goto(app, { waitUntil: 'commit' });
 			await expect.poll(() => reportsOf(page), { timeout: TIMEOUT }).toEqual(['1', '2', '3', '4']);
 		});
+	});
+
+	test('malformed documents become the same elements', async () => {
+		const documents = [
+			'\n text <b>x</b>',
+			' <!-- c --> <!doctype html> </>\n</p><head class="x"><title>x</title>',
+			'<!doctype html></br><p>x',
+			'<!doctype html>\n<p>a<p><a href="x',
+			'<!-- a comment <p>without an end',
+			'<!doctype html',
+			'<my-voil\xc3\xa0 onclick="a()" id=x>',
+			'<p onclick="a(\'\xe9\xc2\x80\')">\xe9</p><iframe srcdoc="<p>\xe9"></iframe>',
+			'<meta charset=euc-kr><p onclick="a(\'\x8c\x63\')">\x8c\x63</p><iframe srcdoc="<p>\xc7\xd1"></iframe>',
+		];
+		serve(
+			Object.fromEntries(
+				documents.map((text, i) => [`/${i}`, { type: 'text/html', body: Buffer.from(text, 'latin1') }]),
+			),
+		);
+		const read = (server: string): Promise<string[]> =>
+			open(server, async (page) => {
+				const results: string[] = [];
+				for (const path of documents.keys()) {
+					await page.goto(`${app}/${path}`);
+					results.push(
+						await page.evaluate(() => {
+							const frame = document.querySelector('iframe');
+							const inner = frame?.contentDocument?.documentElement.outerHTML;
+							frame?.remove();
+							return [document.compatMode, document.documentElement.outerHTML, inner].join(' ');
+						}),
+					);
+				}
+				return results;
+			});
+		const original = await read(tunnel.url);
+		const isAdded = /(<script nonce[^]*?<\/script>)| __ft=""|;?__ftE\([^)]*\);/g;
+		expect((await read(proxy.url)).map((result) => result.replace(isAdded, ''))).toEqual(original);
 	});
 
 	test("a service worker can't answer the requests of the tool", async () => {

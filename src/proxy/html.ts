@@ -32,6 +32,9 @@ import { prependToScript } from './page-scripts.ts';
 type StartTag = Parameters<RewritingStream['emitStartTag']>[0];
 type EndTag = Parameters<RewritingStream['emitEndTag']>[0];
 type Text = Parameters<RewritingStream['emitText']>[0];
+type Comment = Parameters<RewritingStream['emitComment']>[0];
+type Doctype = Parameters<RewritingStream['emitDoctype']>[0];
+type Token = StartTag | EndTag | Text | Comment | Doctype;
 
 export interface InlineScript {
 	source: string;
@@ -128,13 +131,6 @@ async function* renderSegments(segments: Segment[]): AsyncGenerator<Buffer> {
 
 /** Gives access to the tokens as they are parsed, without the stream machinery around them. */
 class TokenStream extends RewritingStream {
-	segments: Segment[] = [];
-
-	override push(chunk: string | null): boolean {
-		if (chunk) this.segments.push(chunk);
-		return true;
-	}
-
 	get inForeignContent(): boolean {
 		return this.parserFeedbackSimulator.inForeignContent;
 	}
@@ -171,9 +167,17 @@ type AttributeEdits = Record<string, string | null>;
 /** Tags that can load or contain code, or change what other tags mean. */
 const CHANGED_TAGS = new Set(['base', 'iframe', 'link', 'meta', 'script']);
 
+/** End tags that create an implied `<head>`. Before that, browsers ignore all others. */
+const END_TAGS_THAT_IMPLY_HEAD = new Set(['head', 'body', 'html', 'br']);
+
 class HtmlRewriter {
 	readonly #context: HtmlContext;
 	readonly #stream = new TokenStream();
+	#segments: Segment[] = [];
+	/** The end of the input, from the first character that isn't in the output yet. */
+	#rest = '';
+	/** Where `#rest` starts in the document. */
+	#position = 0;
 	/** The policies that apply at the current position. */
 	readonly #policies: string[];
 	/** The declared encoding. */
@@ -189,13 +193,19 @@ class HtmlRewriter {
 		this.#encoding = context.encoding;
 		this.#baseUrl = context.url;
 		this.#needsRuntime = context.type === 'document';
-		this.#stream.on('startTag', (tag, raw) => this.#handleStartTag(tag, raw));
-		this.#stream.on('endTag', (tag, raw) => this.#handleEndTag(tag, raw));
-		this.#stream.on('text', (text, raw) => this.#handleText(text, raw));
+		this.#stream.on('startTag', (tag) => this.#handleStartTag(tag, this.#take(tag)));
+		this.#stream.on('endTag', (tag) => this.#handleEndTag(tag, this.#take(tag)));
+		this.#stream.on('text', (text) => this.#handleText(text, this.#take(text)));
+		this.#stream.on('comment', (comment) => this.#handleComment(this.#take(comment)));
+		this.#stream.on('doctype', (doctype) => this.#handleComment(this.#take(doctype)));
 	}
 
 	write(chunk: Buffer): Segment[] {
-		if (chunk.length > 0) this.#stream.parse(chunk.toString('latin1'));
+		if (chunk.length > 0) {
+			const text = chunk.toString('latin1');
+			this.#rest += text;
+			this.#stream.parse(text);
+		}
 		return this.#takeSegments();
 	}
 
@@ -204,17 +214,32 @@ class HtmlRewriter {
 		// Browsers don't run a script without an end tag.
 		if (this.#script) this.#emit(this.#script.rawTag + this.#script.body);
 		this.#addRuntime();
+		this.#emit(this.#rest);
 		return this.#takeSegments();
 	}
 
 	#takeSegments(): Segment[] {
-		const { segments } = this.#stream;
-		this.#stream.segments = [];
+		const segments = this.#segments;
+		this.#segments = [];
 		return segments;
 	}
 
 	#emit(segment: Segment): void {
-		this.#stream.segments.push(segment);
+		if (segment !== '') this.#segments.push(segment);
+	}
+
+	/**
+	 * Returns the text of the next token. The parser has no tokens for some text that browsers ignore, such as `</>`. It
+	 * stays where it is.
+	 */
+	#take({ sourceCodeLocation }: Token): string {
+		const start = sourceCodeLocation!.startOffset - this.#position;
+		const end = sourceCodeLocation!.endOffset - this.#position;
+		this.#emit(this.#rest.slice(0, start));
+		const raw = this.#rest.slice(start, end);
+		this.#rest = this.#rest.slice(end);
+		this.#position += end;
+		return raw;
 	}
 
 	/**
@@ -229,8 +254,18 @@ class HtmlRewriter {
 
 	#handleText({ text }: Text, raw: string): void {
 		if (this.#script) return this.#addToScript(this.#script, raw);
-		if (/[^\t\n\f\r ]/.test(text)) this.#addRuntime();
+		if (!this.#needsRuntime || !/[^\t\n\f\r ]/.test(text)) return this.#emit(raw);
+		// Browsers ignore white space before the first content, but not after a script.
+		const [space] = /^(?:[\t\n\f\r ]|<\/>)*/.exec(raw)!;
+		this.#emit(space);
+		this.#addRuntime();
+		this.#emit(raw.slice(space.length));
+	}
+
+	#handleComment(raw: string): void {
 		this.#emit(raw);
+		// Text after a comment without an end would be a part of it. Such a document has no code.
+		if (this.#needsRuntime && !/^<!--(-?>|[^]*--!?>)$|^<(?!!--)[^]*>$/.test(raw)) this.#needsRuntime = false;
 	}
 
 	#addToScript(script: PendingScript, raw: string): void {
@@ -295,7 +330,7 @@ class HtmlRewriter {
 			this.#script = undefined;
 			this.#emit(script.kind === 'importmap' ? this.#rewriteImportMap(script) : this.#instrumentInlineScript(script));
 		}
-		this.#addRuntime();
+		if (END_TAGS_THAT_IMPLY_HEAD.has(tag.tagName)) this.#addRuntime();
 		this.#emit(raw);
 	}
 
@@ -553,7 +588,7 @@ function editTag(tag: StartTag, raw: string, edits: AttributeEdits): string {
 	}
 	const added = existing.filter(({ range, value }) => !range && value !== null);
 	const text = added.map(({ name, value }) => ` ${formatAttribute(name, value)}`).join('');
-	return text ? edited.replace(/^<[^\s/>]+/, (start) => start + text) : edited;
+	return text ? edited.replace(/^<[^\t\n\f\r />]+/, (start) => start + text) : edited;
 }
 
 function formatAttribute(name: string, value: string | null): string {

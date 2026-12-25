@@ -1,6 +1,7 @@
-// cspell:ignore notit onfoo eacute
+// cspell:ignore notit onfoo eacute voilà titl
 
 import { createHash } from 'node:crypto';
+import fc from 'fast-check';
 import { describe, expect, test } from 'vitest';
 import { DocumentRecord, ScriptHints } from './documents.ts';
 import { rewriteHtml, type HtmlContext, type InlineScript } from './html.ts';
@@ -64,13 +65,23 @@ describe('the runtime', () => {
 			`<!doctype html>\n<!-- c -->\n${RUNTIME}<title>x`,
 		],
 		['before a body with a handler', '<html><body onload="a()">', `<html>${RUNTIME}<body __ft="" onload="/*I*/a()">`],
-		['before the first text', '\n text <b>x</b>', `${RUNTIME}\n text <b>x</b>`],
+		['before the first text', '\n text <b>x</b>', `\n ${RUNTIME}text <b>x</b>`],
 		['before the first script', '<script>a()</script>', `${RUNTIME}<script>/*I*/a()</script>`],
 		['in an empty document', '', RUNTIME],
+		['before a tag without an end', '<!doctype html><p', `<!doctype html>${RUNTIME}<p`],
+		// Browsers ignore both, so the `<head>` tag still counts.
+		['after end tags that mean nothing', '</p></><head class="x">', `</p></><head class="x">${RUNTIME}`],
 		['before a meta policy', '<meta charset=utf-8>', `${RUNTIME}<meta charset=utf-8>`],
 	])('goes %s', async (_name, input, expected) => {
 		expect((await rewrite(input)).html).toBe(expected);
 	});
+
+	test.each(['<!-- <p>text', '<!doctype html', '<!-- --><!-- --', '<?xml'])(
+		"doesn't become a part of the comment in %j",
+		async (page) => {
+			expect((await rewrite(page)).html).toBe(page);
+		},
+	);
 
 	test("isn't added to fragments", async () => {
 		const { html } = await rewrite('<p>x</p><script>a()</script>', { type: 'fragment' });
@@ -102,6 +113,51 @@ test('everything that is not a script keeps its bytes, however the input is spli
 		const { bytes } = await rewrite(page, { type: 'fragment', encoding: undefined, chunkSize });
 		expect(bytes.toString('latin1')).toBe(page.toString('latin1'));
 	}
+});
+
+test.each([
+	'a<p',
+	'</>',
+	'<b></>x</>',
+	'<p>x<a href="y',
+	'</p',
+	'<!x',
+	'<',
+	'</',
+	'<![CDATA[x',
+	'<title>x</titl',
+	'&am',
+])('%j stays complete', async (page) => {
+	for (const chunkSize of [1, 2, Infinity]) {
+		expect((await rewrite(page, { type: 'fragment', chunkSize })).html).toBe(page);
+	}
+});
+
+test('random pieces of markup keep their bytes, however they are split', async () => {
+	const pieces =
+		`< > / </ </> " ' = & &amp; <!-- --> --!> <!doctype <? ]]> <![CDATA[ <p <a <svg> </svg> <math> <title> </title>
+		<textarea </textarea> <template> </template> <select> <table> <style> </style> <plaintext> <frameset> <head> </head> <body
+		</p> <br/> <script> </script> <script </script a() x \0 \xa0 \xe9 \xff`.split(/\s/);
+	const markup = fc
+		.array(fc.constantFrom(...pieces, ' ', '\n', '\r'), { maxLength: 30 })
+		.map((parts) => parts.join(''));
+	await fc.assert(
+		fc.asyncProperty(markup, fc.integer({ min: 1, max: 20 }), async (page, chunkSize) => {
+			const input = Buffer.from(page, 'latin1');
+			const { bytes } = await rewrite(input, { encoding: undefined, chunkSize });
+			const { bytes: unsplit } = await rewrite(input, { encoding: undefined });
+			expect(bytes).toEqual(unsplit);
+			const original = bytes.toString('latin1').replace(RUNTIME, '').replaceAll('>/*I*/', '>');
+			expect(original).toBe(page);
+		}),
+		{ numRuns: 1000, seed: 1 },
+	);
+});
+
+test('a tag name can have any bytes', async () => {
+	// In UTF-8, the last byte of `à` is a no-break space.
+	const { html } = await rewrite('<my-voilà onclick="a()">');
+	expect(html).toBe(`${RUNTIME}<my-voilà __ft="" onclick="/*I*/a()">`);
 });
 
 test('the result does not depend on how the input is split', async () => {
