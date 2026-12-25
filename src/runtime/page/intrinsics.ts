@@ -11,8 +11,6 @@ export type Constructor = new (...args: any[]) => any;
 export const apply: (target: Callable, self: unknown, args: ArrayLike<unknown>) => any = Reflect.apply;
 export const construct: (target: Constructor, args: ArrayLike<unknown>, newTarget?: Constructor) => any =
 	Reflect.construct;
-export const defineProperty: typeof Object.defineProperty = Object.defineProperty;
-export const getOwnPropertyDescriptor: typeof Object.getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 export const getPrototypeOf: (value: object) => object | null = Object.getPrototypeOf;
 export const setPrototypeOf: <T extends object>(value: T, prototype: object) => T = Object.setPrototypeOf;
 export const hasOwn: typeof Object.hasOwn = Object.hasOwn;
@@ -24,6 +22,20 @@ export const toJson: (value: string | number | boolean) => string = JSON.stringi
 export const parseJson: typeof JSON.parse = JSON.parse;
 export const toText: StringConstructor = String;
 export const encodeUri: typeof encodeURIComponent = encodeURIComponent;
+
+const definePropertyFrom = Object.defineProperty;
+const readOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+
+/** `Object.defineProperty()`, also when the application added a property such as `get` to `Object.prototype`. */
+export function defineProperty<T extends object>(object: T, name: PropertyKey, descriptor: PropertyDescriptor): T {
+	return definePropertyFrom(object, name, { __proto__: null, ...descriptor } as PropertyDescriptor);
+}
+
+/** `Object.getOwnPropertyDescriptor()`. The result only has the parts that the property has, see `defineProperty()`. */
+export function getOwnPropertyDescriptor(object: object, name: PropertyKey): PropertyDescriptor | undefined {
+	const descriptor = readOwnPropertyDescriptor(object, name);
+	return descriptor && ({ __proto__: null, ...descriptor } as PropertyDescriptor);
+}
 
 /** Turns a method into a function that takes `this` as its first argument. */
 export function asFunction<Self, Args extends unknown[], Result>(
@@ -77,7 +89,7 @@ export const deref: <T extends WeakKey>(ref: WeakRef<T>) => T | undefined = meth
 /** `list.push(value)`, also when the application added a setter for an index to `Array.prototype`. */
 export function append<T>(list: T[], value: T): void {
 	const descriptor = { __proto__: null, value, writable: true, enumerable: true, configurable: true };
-	defineProperty(list, list.length, descriptor);
+	definePropertyFrom(list, list.length, descriptor);
 }
 
 export function isCallable(value: unknown): value is Callable {

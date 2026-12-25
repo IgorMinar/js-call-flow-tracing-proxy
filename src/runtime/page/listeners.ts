@@ -103,7 +103,7 @@ export function installListeners(agent: Agent, realm: Realm, dispatch: Dispatch)
 
 /** Reads the options once, and in the same order as the browser, because they can have getters. */
 function readOptions(value: unknown): AddEventListenerOptions {
-	if (!isObject(value)) return { capture: !!value };
+	if (!isObject(value)) return { __proto__: null, capture: !!value } as AddEventListenerOptions;
 	const { capture, once, passive, signal }: AddEventListenerOptions = value;
 	const options = { __proto__: null, capture, once } as AddEventListenerOptions;
 	// Without a value, the browser decides.

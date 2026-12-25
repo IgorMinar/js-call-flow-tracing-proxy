@@ -316,6 +316,57 @@ describeInBrowsers('a traced application', (open, browserName) => {
 		expect(traced).toEqual(plain);
 	});
 
+	it('can add properties to `Object.prototype`', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const names = ['get', 'value', 'once', 'capture', 'passive', 'timeout', 'attributes'];
+				const add = (name) => Object.defineProperty(
+					Object.prototype, name, { __proto__: null, value: function added() {}, configurable: true, writable: true },
+				);
+				const use = async (x = 1) => {
+					await null;
+					const div = document.createElement('div');
+					document.body.append(div);
+					const listener = () => log('listener');
+					div.addEventListener('click', listener);
+					div.onclick = () => log('handler');
+					div.click();
+					div.click();
+					div.removeEventListener('click', listener);
+					div.innerHTML = '<b onclick="log(1)"></b>';
+					div.firstChild.click();
+					const observer = new MutationObserver((records) => log('changes', records.length));
+					observer.observe(div, { attributes: true });
+					div.setAttribute('onclick', 'log("attribute")');
+					await null;
+					observer.disconnect();
+					const script = document.createElement('script');
+					script.textContent = 'log("script")';
+					document.body.append(script);
+					log((0, eval)('1 + 1'), eval('x'), new Function('return 3')());
+					for await (const y of [4]) log(y);
+					await new Promise((resolve) => requestIdleCallback ? requestIdleCallback(resolve) : resolve());
+					const frame = document.createElement('iframe');
+					document.body.append(frame);
+					await new Promise((resolve) => frame.contentWindow.setTimeout(resolve, 1));
+					log(frame.contentWindow.eval('5'));
+				};
+				(async () => {
+					for (const name of names) {
+						log(name);
+						add(name);
+						try { await use(); } catch (error) { log(error); }
+						delete Object.prototype[name];
+					}
+					finish();
+				})();
+			`.replace('requestIdleCallback ?', 'window.requestIdleCallback ?'),
+		);
+		expect(plain.filter((line) => line === 'script')).toHaveLength(7);
+		expect(traced).toEqual(plain);
+	});
+
 	it('can replace and break built-in functions', async () => {
 		const { finish, problems } = await open({
 			files: pageWith(`
