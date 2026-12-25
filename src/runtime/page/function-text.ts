@@ -1,4 +1,5 @@
 import { strip } from '../../instrument/strip.ts';
+import { HOOK_PREFIX } from '../protocol.ts';
 import type { Agent, Realm } from './agent.ts';
 import { originalOf, replaceMethod } from './patching.ts';
 import { apply, includes, isObject } from './intrinsics.ts';
@@ -13,7 +14,7 @@ export function installFunctionText(agent: Agent, realm: Realm): void {
 	replaceMethod(originals, realm.global.Function.prototype, 'toString', (native) => ({
 		toString(this: unknown) {
 			const text: string = apply(native, isObject(this) ? originalOf(originals, this) : this, []);
-			return includes(text, '__ft') ? log.quietly(() => strip(text)) : text;
+			return includes(text, HOOK_PREFIX) ? log.quietly(() => strip(text)) : text;
 		},
 	}));
 }

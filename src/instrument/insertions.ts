@@ -118,6 +118,18 @@ export function hookNames(): string[] {
 	return [...new Set(texts.flatMap((text) => text.match(/__ft[A-Z]+/g) ?? []))];
 }
 
+/** What `prependToScript()` in `src/proxy/page-scripts.ts` puts in front of a whole script. */
+export const GUARD = {
+	/** Only when the script starts with this directive, too. */
+	directive: '"use strict";',
+	start: 'globalThis.__ftE||(g=>{',
+	end: '/*__ftGuard*/',
+	/** Turns a hashbang into another comment. */
+	beforeHashbang: '//__ft',
+	/** A `-->` comment only works at the start of a line. */
+	beforeHtmlComment: '\n',
+} as const;
+
 export function withId(text: string, id: number): string {
 	return text.replace('#', String(id));
 }
@@ -126,7 +138,13 @@ export function withName(text: string, name: string): string {
 	return text.replace('@', () => name);
 }
 
-/** Finds everything that `instrument()` inserted. */
+const escape = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+
+const GUARD_PATTERN =
+	`(?:${escape(GUARD.directive)})?${escape(GUARD.start)}[^]*?${escape(GUARD.end)}` +
+	`(?:${escape(GUARD.beforeHashbang)}(?=#!)|${GUARD.beforeHtmlComment}(?=\\s*-->))?`;
+
+/** Finds everything that `instrument()` and `prependToScript()` inserted. */
 export const INSERTIONS: RegExp = new RegExp(
 	[
 		...Object.values(PROLOGUES).map((text) => ({ text, prefix: ';?' })),
@@ -134,8 +152,10 @@ export const INSERTIONS: RegExp = new RegExp(
 	]
 		// Longest first, because some texts start with a shorter one.
 		.sort((a, b) => b.text.length - a.text.length)
-		.map(({ text, prefix }) => prefix + text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'))
+		// `a__ftN(1);` is a name of the application.
+		.map(({ text, prefix }) => prefix + (text.startsWith('_') ? '\\b' : '') + escape(text))
 		.map((pattern) => pattern.replace('#', '\\d+').replace('@', '[\\w$]+'))
+		.concat(GUARD_PATTERN)
 		.join('|'),
 	'g',
 );

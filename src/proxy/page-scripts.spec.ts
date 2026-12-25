@@ -1,14 +1,9 @@
 import vm from 'node:vm';
 import { describe, expect, test, vi } from 'vitest';
 import { hookNames } from '../instrument/insertions.ts';
+import { strip } from '../instrument/strip.ts';
 import { instrumentSource, supportsUsing } from '../instrument/test-helpers.ts';
-import {
-	createPageScripts,
-	escapeForInlineScript,
-	hasUseStrictDirective,
-	prependToScript,
-	removeGuard,
-} from './page-scripts.ts';
+import { createPageScripts, escapeForInlineScript, hasUseStrictDirective, prependToScript } from './page-scripts.ts';
 
 const { guard, worker, serviceWorker } = createPageScripts({
 	runtimeCode: 'globalThis.__ftE = () => 7;',
@@ -201,13 +196,19 @@ test('the reserved path is hidden from the fetch listeners of a service worker',
 	expect(send(last)).toEqual({ isHidden: true, answers: [`response of ${last}`] });
 });
 
-test.each(['f()', '"use strict"; f()', '#!/usr/bin/env node\nf()', ' --> comment\nf()', ''])(
-	'removeGuard() undoes prependToScript() for %j',
-	(code) => {
-		expect(removeGuard(prependToScript(guard, code, 'script'))).toBe(code);
-		expect(removeGuard(code)).toBe(code);
-	},
-);
+test.each([
+	'f()',
+	'"use strict"; f()',
+	'"use asm"\n"use strict"\nf()',
+	'#!/usr/bin/env node\nf()',
+	'//#! not a hashbang\nf()',
+	' --> comment\nf()',
+	'\n\n--> comment\nf()',
+	'',
+])('strip() undoes prependToScript() for %j', (source) => {
+	const { code } = instrumentSource(source);
+	expect(strip(prependToScript(guard, code, 'script'))).toBe(source);
+});
 
 test('the added code has no line breaks, so that the application keeps its line numbers', () => {
 	expect(guard + worker + serviceWorker).not.toMatch(/[\n\r\u2028\u2029]/);

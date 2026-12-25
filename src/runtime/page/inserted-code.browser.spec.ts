@@ -177,6 +177,49 @@ describeInBrowsers('code that the application inserts', (open) => {
 		});
 	});
 
+	it('keeps its text when it contains names of the tool', async () => {
+		const { page, finish, problems } = await open({
+			files: pageWith(`
+				// The site only instruments scripts without these names.
+				const name = '_' + '_ft';
+				const sources = {
+					similar: 'function similar() { a' + name + 'N(1); }',
+					own: 'function own() { return "/*' + name + '*/' + name + 'C(' + name + ');"; }',
+				};
+				window['a' + name + 'N'] = () => {};
+				const result = {};
+				for (const [name, source] of Object.entries(sources)) {
+					const script = document.createElement('script');
+					script.textContent = source;
+					document.body.append(script);
+					window[name]();
+					const handler = source.slice(source.indexOf('{') + 1, -1);
+					document.body.setAttribute('onclick', handler);
+					document.body.click();
+					const code = String(document.body.onclick);
+					result[name] = [script.textContent, String(window[name]), document.body.getAttribute('onclick'), code]
+						.map((text) => text.includes(handler));
+				}
+				document.documentElement.dataset.result = JSON.stringify(result);
+				${DONE}
+			`),
+		});
+		const agent = await finish();
+		expect(problems).toEqual([]);
+		expect(JSON.parse((await page.locator('html').getAttribute('data-result'))!)).toEqual({
+			similar: [true, true, true, true],
+			own: [true, true, true, true],
+		});
+		expect(agent.draw()).toMatch(/\n +similar\n/);
+		// The recording says which code isn't in it.
+		expect(agent.all('dynamic').map(({ kind, skipped }) => [kind, skipped])).toEqual([
+			['script', undefined],
+			['handler', undefined],
+			['script', 'The script already contains trace calls'],
+			['handler', 'The script already contains trace calls'],
+		]);
+	});
+
 	it('goes through the functions that the application replaced', async () => {
 		const { page, finish, problems } = await open({
 			files: pageWith(`

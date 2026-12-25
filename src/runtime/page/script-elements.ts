@@ -1,11 +1,9 @@
 import { strip } from '../../instrument/strip.ts';
-import { removeGuard } from '../../proxy/page-scripts.ts';
-import { HOOK_PREFIX } from '../protocol.ts';
 import type { Agent, Realm } from './agent.ts';
 import { isCodeUrl, type CodeUrls } from './code-urls.ts';
 import type { Dom } from './dom.ts';
 import { scriptKindOf } from './markup.ts';
-import { append, includes, isObject, methodOf, weakMapGet, weakMapSet } from './intrinsics.ts';
+import { append, isObject, methodOf, weakMapGet, weakMapSet } from './intrinsics.ts';
 
 /** Undoes changes that only the browser should see. */
 export type Undo = () => void;
@@ -45,6 +43,8 @@ export function createScriptElements(
 	const { MutationObserver } = global;
 	const observe = methodOf(MutationObserver.prototype, 'observe');
 	const disconnect = methodOf(MutationObserver.prototype, 'disconnect');
+
+	const originalOf = (text: string): string => log.quietly(() => strip(text));
 
 	function change(element: Element, name: string, value: string | undefined, steps: Undo[]): void {
 		const original = dom.getAttribute(element, name)!;
@@ -93,7 +93,7 @@ export function createScriptElements(
 		if (text === '') return watchEmptyScript(script);
 		weakMapSet(startedScripts, script, true);
 		// The proxy already instrumented it if the application moves a script from HTML to another document.
-		if (includes(text, HOOK_PREFIX)) return append(steps, () => restoreText(script));
+		if (originalOf(text) !== text) return append(steps, () => restoreText(script));
 		const code = dynamicCode.instrumentInline(text, kind);
 		if (code !== text) append(steps, dom.replaceText(script, trust.script(code)));
 	}
@@ -101,8 +101,7 @@ export function createScriptElements(
 	function restoreText(script: Element): void {
 		weakMapSet(startedScripts, script, true);
 		const text = dom.textOf(script);
-		if (!includes(text, HOOK_PREFIX)) return;
-		const original = log.quietly(() => strip(removeGuard(text)));
+		const original = originalOf(text);
 		if (original !== text) dom.replaceText(script, trust.script(original));
 	}
 

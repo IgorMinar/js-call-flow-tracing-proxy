@@ -2,11 +2,8 @@
  * The code that the proxy adds to documents, workers and scripts. The runtime itself comes from `src/runtime`; this is
  * only what connects it to the page.
  */
-import { hookNames } from '../instrument/insertions.ts';
+import { GUARD, hookNames } from '../instrument/insertions.ts';
 import { HOOK_PREFIX, type RuntimeConfig } from '../runtime/protocol.ts';
-
-/** The last characters of a guard. */
-const GUARD_END = `/*${HOOK_PREFIX}Guard*/`;
 
 export interface PageScriptOptions {
 	/** The runtime, as a classic script. */
@@ -42,20 +39,12 @@ export function createPageScripts(options: PageScriptOptions): PageScripts {
 	};
 }
 
-/** Puts code in front of a script, without changing what the script means. */
+/** Puts code in front of a script, without changing what the script means. `strip()` undoes it for a guard. */
 export function prependToScript(prefix: string, code: string, kind: 'script' | 'module'): string {
 	// A directive only counts at the start of a script, so repeat it in front of the prefix.
-	const directive = kind === 'script' && hasUseStrictDirective(code) ? '"use strict";' : '';
-	// `#!` is only a comment at the very start, and `-->` only at the start of a line.
-	const rest = code.startsWith('#!') ? `//${code}` : /^\s*-->/.test(code) ? `\n${code}` : code;
-	return directive + prefix + rest;
-}
-
-/** Undoes `prependToScript()` with a guard. */
-export function removeGuard(code: string): string {
-	const end = code.indexOf(GUARD_END);
-	if (end === -1) return code;
-	return code.slice(end + GUARD_END.length).replace(/^\/\/(?=#!)|^\n(?=\s*-->)/, '');
+	const directive = kind === 'script' && hasUseStrictDirective(code) ? GUARD.directive : '';
+	const separator = code.startsWith('#!') ? GUARD.beforeHashbang : /^\s*-->/.test(code) ? GUARD.beforeHtmlComment : '';
+	return directive + prefix + separator + code;
 }
 
 /** Makes code safe inside a `<script>` element, whatever the document's encoding is. */
@@ -111,7 +100,7 @@ function installRuntime({ runtimeCode, config }: PageScriptOptions): string {
  */
 function createGuard(path: string): string {
 	return compact(`
-		globalThis.${HOOK_PREFIX}E||(g=>{
+		${GUARD.start}
 			let source;
 			try{for(let w=g;!source&&w.parent&&w!==w.parent;){w=w.parent;if(w.${HOOK_PREFIX}E)source=w}}catch{}
 			if(!source&&g.importScripts&&!g.${HOOK_PREFIX}Error)try{importScripts(g.origin+"${path}/runtime.js")}catch{}
@@ -122,7 +111,7 @@ function createGuard(path: string): string {
 				fetch(g.origin+"${path}/warning",{method:"POST",mode:"no-cors",
 					body:"The runtime is missing in "+g.location.href+", so its calls aren't recorded. "+(g.${HOOK_PREFIX}Error||"")}).catch(()=>{})
 			}catch{}
-		})(globalThis);${GUARD_END}
+		})(globalThis);${GUARD.end}
 	`);
 }
 

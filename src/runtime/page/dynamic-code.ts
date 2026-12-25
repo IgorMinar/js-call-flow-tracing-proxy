@@ -1,6 +1,6 @@
 import { instrument } from '../../instrument/instrument.ts';
 import { parseWithMeriyah } from '../../instrument/parse-meriyah.ts';
-import { isInstrumented } from '../../instrument/strip.ts';
+import { strip } from '../../instrument/strip.ts';
 import type { ScriptKind } from '../../trace/types.ts';
 import { DYNAMIC_BASE, type ControlMessage } from '../protocol.ts';
 import type { EventLog } from './event-log.ts';
@@ -72,7 +72,7 @@ export function createDynamicCode(
 		// The parser uses built-in functions, which the application can have replaced with its own.
 		return log.quietly(() => {
 			// The proxy also instruments code that the application loads as text, for example with `fetch()`.
-			if (isInstrumented(source)) return { code: source, baseId, functionCount: 0 };
+			if (strip(source) !== source) return { code: source, baseId, functionCount: 0 };
 			const message = { type: 'dynamic', baseId, kind, source, ...(isInline && { isInline }) } as const;
 			try {
 				const options = { kind, baseId, values: config.values };

@@ -1,7 +1,7 @@
 import type { Agent, Realm } from './agent.ts';
 import type { Dom } from './dom.ts';
 import type { HandlerAccessors } from './event-registry.ts';
-import { apply, getPrototypeOf, includes, isCallable, startsWith, weakMapGet, weakMapSet } from './intrinsics.ts';
+import { apply, getPrototypeOf, isCallable, startsWith, weakMapGet, weakMapSet } from './intrinsics.ts';
 import { strip } from '../../instrument/strip.ts';
 
 const BLOCKED_HANDLER =
@@ -35,9 +35,9 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 		const accessors = nativeAccessors(element, name);
 		if (!value || !accessors) return;
 		areUsed = true;
+		const original = log.quietly(() => strip(value));
 		// The proxy instruments the attributes in the HTML.
-		const isInstrumented = includes(value, '__ft');
-		const original = isInstrumented ? log.quietly(() => strip(value)) : value;
+		const isInstrumented = original !== value;
 		const code = isInstrumented ? value : dynamicCode.instrument(value, 'handler');
 		remember(element, name, original);
 		if (code === original) return;

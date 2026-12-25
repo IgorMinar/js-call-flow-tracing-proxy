@@ -3,14 +3,14 @@ import { runInNewContext, Script } from 'node:vm';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { ScriptKind } from '../trace/types.ts';
-import { PROLOGUES, TEXTS, withId, withName } from './insertions.ts';
+import { INSERTIONS, PROLOGUES, TEXTS, withId, withName } from './insertions.ts';
 import { isInstrumented, strip } from './strip.ts';
 import { instrumentSource } from './test-helpers.ts';
 
 describe('strip', () => {
-	it('removes each text that the instrumenter can insert', () => {
+	it('finds each text that the instrumenter can insert', () => {
 		for (const text of [...Object.values(PROLOGUES), ...Object.values(TEXTS)]) {
-			expect(strip(`a${withName(withId(text, 123), '$error1')}b`)).toBe('ab');
+			expect(`a ${withName(withId(text, 123), '$error1')}b`.replace(INSERTIONS, '')).toBe('a b');
 		}
 	});
 
@@ -41,10 +41,44 @@ describe('strip', () => {
 		expect(strip(code.slice(code.indexOf('x =>'), code.lastIndexOf('}') + 1))).toBe(source);
 	});
 
-	it('does not touch other code', () => {
-		const source = 'x = "const t = 1; try { } finally { }"; /**/';
+	it('works on the text of a class that only waits in its head', () => {
+		const source = 'class A extends f(await x) {}';
+		const { code } = instrumentSource(source, 'module');
+		expect(strip(code.slice(code.indexOf('class'), code.lastIndexOf('{}') + 2))).toBe(source);
+	});
+
+	it.each([
+		'x = "const t = 1; try { } finally { }"; /**/',
+		// The tool can record itself, or an application that has some of its texts in a string or a comment.
+		`() => { const texts = ['/*__ft*/', '(/*__ft*/', '/*__ft*/)']; }`,
+		`() => '__ftC(__ft);' // __ftK(__ft);`,
+		`() => '}finally{__ftX(__ft)}'`,
+		`() => 'const __ft=__ftE(12);try{'`,
+		`() => { __ftN(12); } // __ftE`,
+		`/* __ftS(12); */ a()`,
+		`class A extends B { separator = '/*__ft*/'; }`,
+		`globalThis.__ftE||(g=>{ a() })()`,
+	])('does not touch other code, such as %j', (source) => {
 		expect(strip(source)).toBe(source);
 	});
+
+	it('does not touch a string or a comment with any of the inserted texts', () => {
+		const { functionBody, asyncFunctionBody, script, module, asyncModule } = PROLOGUES;
+		// The others are complete on their own, so they look like the code of a function.
+		for (const text of [functionBody, asyncFunctionBody, script, module, asyncModule, ...Object.values(TEXTS)]) {
+			for (const source of [`() => \`${withId(text, 5)}\``, `() => {} /*${withId(text, 5).replaceAll('*/', '')}`]) {
+				expect(strip(source)).toBe(source);
+			}
+		}
+	});
+
+	it.each(['a__ftN(5);', 'b.a__ftS(3);', 'f(x__ftR(__ft_, 1))', '() => "/*__ft_*/"', '__ft_ = __fts'])(
+		'keeps the similar names in %j when it removes the inserted text',
+		(source) => {
+			expect(isInstrumented(source)).toBe(false);
+			instrumentSource(`function f() { ${source} }`);
+		},
+	);
 
 	it('does not depend on methods that the application can replace', () => {
 		const { code } = instrumentSource('() => { a() }');

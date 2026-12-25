@@ -120,7 +120,10 @@ describeInBrowsers('code that the application creates', (open) => {
 		const agent = await finish();
 		expect(await page.locator('html').getAttribute('data-result')).toBe('function');
 		expect(await page.locator('html').getAttribute('data-error')).toBe('SyntaxError');
-		expect(agent.only('dynamic')).toMatchObject({ source: '}', skipped: expect.any(String) });
+		expect(agent.all('dynamic')).toMatchObject([
+			{ source: expect.stringContaining('typeof __ftE'), skipped: 'The script already contains trace calls' },
+			{ source: '}', skipped: expect.any(String) },
+		]);
 	});
 
 	it('works with a strict policy', async () => {
