@@ -271,11 +271,17 @@ function observedIn(fn: string, a: Observation[][], b: Observation[][]): Observe
 	return [...expressions.values()].flatMap(({ a, b, ...expression }) => {
 		const all = { a: union(a), b: union(b) };
 		if (all.a.length === 0 || all.b.length === 0) return [];
-		// What changes from run to run says nothing about the version.
-		const onlyInA = all.a.filter((value) => a.every((run) => run.has(value)) && !all.b.includes(value));
-		const onlyInB = all.b.filter((value) => b.every((run) => run.has(value)) && !all.a.includes(value));
+		// What changes from run to run, such as a time, says nothing about the version.
+		const always = { a: inAllOf(a), b: inAllOf(b) };
+		const isStable = always.a.length > 0 && always.b.length > 0;
+		const onlyInA = isStable ? always.a.filter((value) => !all.b.includes(value)) : [];
+		const onlyInB = isStable ? always.b.filter((value) => !all.a.includes(value)) : [];
 		return [{ ...expression, ...all, onlyInA, onlyInB }];
 	});
+}
+
+function inAllOf(runs: readonly Set<string>[]): string[] {
+	return union(runs).filter((value) => runs.every((run) => run.has(value)));
 }
 
 function union(runs: readonly Set<string>[]): string[] {

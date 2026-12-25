@@ -81,13 +81,14 @@ describeInBrowsers('values', (open) => {
 
 	it('tells the objects of another frame apart', async () => {
 		const { seen, problems } = await describeValues(
-			`[document.querySelector('iframe').contentDocument, frames[0].TypeError, new frames[0].TypeError('x'), TypeError]`,
+			`[document.querySelector('iframe').contentDocument, frames[0].TypeError, frames[0].Array.prototype.map, new frames[0].TypeError('x'), TypeError]`,
 			'<iframe></iframe>',
 		);
 		expect(problems).toEqual([]);
 		expect(seen).toEqual([
 			'#document of another frame',
 			'function TypeError of another frame',
+			'function map',
 			'TypeError of another frame',
 			'function TypeError',
 		]);

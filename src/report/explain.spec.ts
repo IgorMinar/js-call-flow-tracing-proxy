@@ -90,7 +90,8 @@ describe('explaining a difference', () => {
 		const { explain, report } = setUp('function f() { g(location.href, now, id) }');
 		const a = { now: '1', id: '1', 'location.href': '"http://a.test/shop"' };
 		const b = { now: '3', id: '1', 'location.href': '"http://b.test/shop"' };
-		expect(explain([a, { ...a, now: '2' }], [b, { ...b, now: '4' }])).toEqual([]);
+		// It's a coincidence that B always has the same value.
+		expect(explain([a, { ...a, now: '2' }], [b, b])).toEqual([]);
 		expect(report.notes).toEqual([expect.stringContaining('none of them always differ')]);
 	});
 
@@ -127,6 +128,13 @@ describe('explaining a difference', () => {
 			[{ ...same, 'document.querySelector(s)': 'null', 'find("p")': 'null' }],
 		);
 		expect(first).toMatchObject({ expression: 'document.querySelector(s)', in: { name: 'find' } });
+	});
+
+	it("doesn't draft a test that both versions pass", () => {
+		const { explain } = setUp('function f() { return document.links }');
+		const draft = (a: string, b: string) => explain([{ 'document.links': a }], [{ 'document.links': b }])[0]!.test;
+		expect(draft('HTMLCollection(2)', 'HTMLCollection(0)')).toContain('assert_equals(document.links.length, 2);');
+		expect(draft('HTMLCollection(1)', 'NodeList(1)')).toBeUndefined();
 	});
 
 	it("doesn't draft a test that needs a function of the application", () => {

@@ -3,6 +3,7 @@ import {
 	asFunction,
 	getOwnPropertyDescriptor,
 	getPrototypeOf,
+	hasOwn,
 	includes,
 	isArray,
 	mapGet,
@@ -10,6 +11,8 @@ import {
 	slice,
 	toJson,
 	toText,
+	weakMapGet,
+	weakMapSet,
 	type Callable,
 } from './intrinsics.ts';
 import { getterOf } from './patching.ts';
@@ -23,6 +26,15 @@ const TEXT = 3;
 const DOCUMENT = 9;
 const FRAGMENT = 11;
 
+interface ObjectClass {
+	/** With `{}` for objects of the application, whose properties only have the values that some code gave them. */
+	name: string;
+	/** Whether the browser defines the class, or one that it extends. */
+	isBuiltIn: boolean;
+}
+
+const PLAIN: ObjectClass = { name: '{}', isBuiltIn: false };
+
 /** Creates the hook that tells the recorder which values an expression has. It reports each one only once. */
 export function createProbe(agent: Agent, realm: Realm): Callable {
 	const { log, connection, lastCallback } = agent;
@@ -34,10 +46,12 @@ export function createProbe(agent: Agent, realm: Realm): Callable {
 			// The browser counts the callbacks of the framework around the application, too.
 			const isCallbackId = lastCallback.count !== callbackCount && value === lastCallback.id;
 			callbackCount = lastCallback.count;
-			const text = isCallbackId ? 'number of a callback' : log.quietly(() => describe(value));
 			let values = mapGet(seen, probe);
 			if (!values) mapSet(seen, probe, (values = new Map()));
-			if (values.size < MAX_VALUES && !mapGet(values, text)) {
+			// Some expressions run a million times.
+			if (values.size === MAX_VALUES) return value;
+			const text = isCallbackId ? 'number of a callback' : log.quietly(() => describe(value));
+			if (!mapGet(values, text)) {
 				mapSet(values, text, true);
 				connection.sendMessage({ type: 'seen', probe, value: text });
 			}
@@ -78,18 +92,28 @@ function createDescription({ dom }: Agent, global: RealmGlobal): (value: unknown
 		return typeof prototype === 'function' ? frameOf(prototype) : '';
 	}
 
-	/** `{}` marks objects of the application, whose properties only have the values that some code gave them. */
-	function describeClass(object: object): string {
-		for (let owner = getPrototypeOf(object); owner; owner = getPrototypeOf(owner)) {
-			const constructor: unknown = getOwnPropertyDescriptor(owner, 'constructor')?.value;
-			if (typeof constructor !== 'function') continue;
-			const name = nameOf(constructor);
-			if (name === 'Object') break;
-			if (!includes(textOf(constructor), '[native code]')) return `${name} {}`;
-			// Then `instanceof` is false, although the name is the right one.
-			return includes(name, 'Error') || name === 'DOMException' ? name + frameOf(constructor) : name;
+	const classes = new WeakMap<object, ObjectClass>();
+
+	/** Remembers the result, because the text of a large class takes long to get. */
+	function classOf(object: object): ObjectClass {
+		const prototype = getPrototypeOf(object);
+		if (!prototype) return PLAIN;
+		let result = weakMapGet(classes, prototype);
+		if (!result) weakMapSet(classes, prototype, (result = readClass(prototype)));
+		return result;
+	}
+
+	function readClass(prototype: object): ObjectClass {
+		const constructor: unknown = getOwnPropertyDescriptor(prototype, 'constructor')?.value;
+		if (typeof constructor !== 'function') return classOf(prototype);
+		const name = nameOf(constructor);
+		if (name === 'Object') return PLAIN;
+		if (!includes(textOf(constructor), '[native code]')) {
+			return { name: `${name} {}`, isBuiltIn: classOf(prototype).isBuiltIn };
 		}
-		return '{}';
+		// Then `instanceof` is false, although the name is the right one.
+		const isError = includes(name, 'Error') || name === 'DOMException';
+		return { name: isError ? name + frameOf(constructor) : name, isBuiltIn: true };
 	}
 
 	function describeNode(node: object, type: number): string | undefined {
@@ -116,12 +140,14 @@ function createDescription({ dom }: Agent, global: RealmGlobal): (value: unknown
 	function describeObject(object: object): string {
 		if (object === global) return dom ? 'window' : 'self';
 		if (isArray(object)) return `Array(${toText(getOwnPropertyDescriptor(object, 'length')?.value)})`;
+		const { name, isBuiltIn } = classOf(object);
+		// The getters below would throw, which is slow, and frameworks have many of these objects.
+		if (!isBuiltIn) return name;
 		const nodeType = dom && attempt(() => dom.nodeType(object));
 		const node = nodeType && describeNode(object, nodeType);
 		if (node) return node;
 		const eventType: string | undefined = attempt(typeOf && (() => typeOf(object)));
 		if (eventType !== undefined) return `${cut(eventType)} event`;
-		const name = describeClass(object);
 		if (name === 'Window') return 'window of another frame';
 		for (let i = 0; i < lengths.length; i++) {
 			const length = attempt(lengths[i] && (() => lengths[i]!(object)));
@@ -138,7 +164,8 @@ function createDescription({ dom }: Agent, global: RealmGlobal): (value: unknown
 				return `${value}n`;
 			case 'function': {
 				const name = nameOf(value);
-				return (name ? `function ${name}` : 'function') + frameOf(value);
+				// Nobody compares the methods of another frame, but `error.constructor === TypeError` is common.
+				return (name ? `function ${name}` : 'function') + (hasOwn(value, 'prototype') ? frameOf(value) : '');
 			}
 			case 'object':
 				return value === null ? 'null' : describeObject(value);

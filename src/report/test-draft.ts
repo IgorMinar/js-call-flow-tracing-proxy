@@ -88,10 +88,11 @@ export function draftTest(
 	const type = eventType;
 	const actualCode = codeFor(actual);
 	if (expectedCode === undefined && /^<[\w-]+>$/.test(expected)) elements.add(`a ${expected}`);
-	const [, length] = /^\w+\((\d+)\)$/.exec(expected) ?? [];
+	const lengthOf = (value: string): string | undefined => /^\w+\((\d+)\)$/.exec(value)?.[1];
+	const length = lengthOf(expected);
 	let assertion: string;
 	if (expectedCode !== undefined) assertion = `assert_equals(${code}, ${expectedCode});`;
-	else if (length !== undefined) assertion = `assert_equals(${code}.length, ${length});`;
+	else if (length !== undefined && length !== lengthOf(actual)) assertion = `assert_equals(${code}.length, ${length});`;
 	else if (actualCode !== undefined && actualCode !== 'event') assertion = `assert_not_equals(${code}, ${actualCode});`;
 	else return undefined;
 
