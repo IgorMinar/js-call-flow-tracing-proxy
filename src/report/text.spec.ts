@@ -164,6 +164,20 @@ describe('formatText', () => {
 		);
 	});
 
+	it('says so if a version makes more calls in some runs, but not altogether', () => {
+		const a = named('parse');
+		const text = (counts?: Finding['counts']): string =>
+			formatText(reportWith({ kind: 'missing', after: a, a, b: undefined, counts }));
+		for (const report of [text(), text({ a: [5, 5], b: [3, 4] })]) {
+			expect(report).toContain('  what: A calls `parse` more often than B\n');
+			expect(report).toContain('find out why B calls `parse` less often.\n');
+		}
+		for (const report of [text({ a: [5, 5], b: [8, 9] }), text({ a: [4, 6], b: [5, 5] })]) {
+			expect(report).toContain('  what: In some runs, A calls `parse` more often than B\n');
+			expect(report).toContain('find out why B calls `parse` less often in these runs.\n');
+		}
+	});
+
 	describe('about a script that only one version loads', () => {
 		const url = 'https://shop.example/shell/index.js?v=2';
 		const map = JSON.stringify({ version: 3, sources: ['/src/shell/index.js'], names: [], mappings: 'AAAA' });

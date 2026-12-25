@@ -68,10 +68,10 @@ export function difference(finding: Finding): Phrase {
 	const fn = a ?? b;
 	switch (kind) {
 		case 'missing':
-			if (a && isRepeat(finding)) return phrase`A ${verb(a)} ${a} more often than B`;
+			if (a && isRepeat(finding)) return phrase`${inSomeRuns(finding)}A ${verb(a)} ${a} more often than B`;
 			return a ? phrase`${inSomeRuns(finding)}only A ${verb(a)} ${a}` : ["A does something that B doesn't"];
 		case 'extra':
-			if (b && isRepeat(finding)) return phrase`B ${verb(b)} ${b} more often than A`;
+			if (b && isRepeat(finding)) return phrase`${inSomeRuns(finding)}B ${verb(b)} ${b} more often than A`;
 			return b ? phrase`${inSomeRuns(finding)}only B ${verb(b)} ${b}` : ["B does something that A doesn't"];
 		case 'replaced': {
 			if (!a || !b) return ['A and B continue in different ways'];
@@ -113,10 +113,16 @@ function isRepeat({ kind, after, a, b }: Finding): boolean {
 	return (kind === 'missing' || kind === 'extra') && isSameFunction(after, a ?? b);
 }
 
-/** Both versions make the call when the same code runs another time, for example in the next iteration of a loop. */
-function inSomeRuns({ kind, counts }: Finding): string {
-	const others = kind === 'missing' ? counts?.b : counts?.a;
-	return others && others[1] > 0 ? 'in some runs, ' : '';
+/**
+ * The same code can run several times, for example in a loop. If a finding is only about some of these runs, the numbers of
+ * all runs don't confirm it: both versions make the call, or the other version even makes more of them.
+ */
+function inSomeRuns(finding: Finding): string {
+	if (!finding.counts) return '';
+	const { a, b } = finding.counts;
+	const [more, less] = finding.kind === 'missing' ? [a, b] : [b, a];
+	const isInAllRuns = isRepeat(finding) ? more[0] > less[1] : less[1] === 0;
+	return isInAllRuns ? '' : 'in some runs, ';
 }
 
 /** What both versions do with the functions of a `replaced` finding. */
@@ -186,7 +192,7 @@ export function describeRepeat({ in: place, fn, a, b }: RepeatDifference): Phras
 export function sides(finding: Finding): { a: Phrase; b: Phrase } {
 	const { kind, a, b, counts } = finding;
 	const again = isRepeat(finding) ? ' again' : '';
-	const sometimes = !again && inSomeRuns(finding) ? ' in some runs' : '';
+	const sometimes = inSomeRuns(finding) ? ' in some runs' : '';
 	const calls = (fn: FunctionRef | undefined, other: FunctionRef | undefined): Phrase => {
 		if (fn) return phrase`${verb(fn)} ${fn}${again}`;
 		return other ? phrase`doesn't ${verb(other).slice(0, -1)} ${other}${again}${sometimes}` : ['does something else'];
@@ -265,7 +271,10 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 				const advice = `If it only belongs to the framework that you are testing, hide it with --transparent ${hidingPattern}`;
 				return [`Find out why ${other} doesn't load this script.${hidingPattern ? ` ${advice}` : ''}`];
 			}
-			if (fn && isRepeat(finding)) return phrase`Open ${line}, and find out why ${other} calls ${fn} less often.`;
+			if (fn && isRepeat(finding)) {
+				const where = inSomeRuns(finding) ? ' in these runs' : '';
+				return phrase`Open ${line}, and find out why ${other} calls ${fn} less often${where}.`;
+			}
 			return fn
 				? phrase`Open ${line}, and find out why ${other} doesn\'t call ${fn} there.`
 				: phrase`Open ${line}, and find out why ${other} doesn't get there.`;
