@@ -25,6 +25,8 @@ export interface EventRegistry {
 	events: WeakMap<object, EventInfo>;
 	/** By target, then by event type and phase, then by the application's callback. */
 	listeners: WeakMap<object, Map<string, WeakMap<object, Listener>>>;
+	/** The registrations of the listeners that a signal can still remove, by signal. */
+	abortable: WeakMap<object, Map<number, true>>;
 	/** The application's functions, by the functions that the browser got for `onclick` and similar properties. */
 	handlers: WeakMap<object, Callable>;
 	/** The registrations of these properties, by target, then by event type. */
@@ -43,6 +45,7 @@ export function createEventRegistry(): EventRegistry {
 	return {
 		events: new WeakMap(),
 		listeners: new WeakMap(),
+		abortable: new WeakMap(),
 		handlers: new WeakMap(),
 		handlerRegistrations: new WeakMap(),
 		handlerAccessors: new WeakMap(),

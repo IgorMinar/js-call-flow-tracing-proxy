@@ -8,8 +8,11 @@ import {
 	deref,
 	isCallable,
 	isObject,
+	mapDelete,
+	mapForEach,
 	mapGet,
 	mapSet,
+	methodOf,
 	toDomString,
 	weakMapDelete,
 	weakMapGet,
@@ -28,6 +31,7 @@ export function installListeners(agent: Agent, realm: Realm, dispatch: Dispatch)
 	const { global } = realm;
 	const { WeakRef } = global;
 	const prototype = global.EventTarget.prototype;
+	const addListener = methodOf(prototype, 'addEventListener');
 	const isAborted = getterOf(global.AbortSignal.prototype, 'aborted')!;
 
 	/** The listeners of a target for one event type and phase, by callback. */
@@ -43,6 +47,31 @@ export function installListeners(agent: Agent, realm: Realm, dispatch: Dispatch)
 	function isActive({ signal }: Listener): boolean {
 		const target = signal && deref(signal);
 		return !target || !isAborted(target);
+	}
+
+	/** Makes sure that it's recorded when a signal removes a listener. */
+	function watchSignal(signal: AbortSignal, reg: number): void {
+		let registrations = weakMapGet(eventRegistry.abortable, signal);
+		if (!registrations) {
+			weakMapSet(eventRegistry.abortable, signal, (registrations = new Map()));
+			addListener(signal, 'abort', () => onAbort(signal));
+		}
+		mapSet(registrations, reg, true);
+	}
+
+	function onAbort(signal: object): void {
+		const registrations = weakMapGet(eventRegistry.abortable, signal);
+		// The application can dispatch the event itself. That doesn't remove any listeners.
+		if (!registrations || !isAborted(signal)) return;
+		weakMapDelete(eventRegistry.abortable, signal);
+		mapForEach(registrations, (_, reg) => stack.cancel(reg));
+	}
+
+	/** The signal can't remove this listener anymore. */
+	function unwatchSignal({ signal, reg }: Listener): void {
+		const target = signal && deref(signal);
+		const registrations = target && weakMapGet(eventRegistry.abortable, target);
+		if (registrations) mapDelete(registrations, reg);
 	}
 
 	replaceMethod(originals, prototype, 'addEventListener', (native) => ({
@@ -66,7 +95,12 @@ export function installListeners(agent: Agent, realm: Realm, dispatch: Dispatch)
 			const kind = log.stringId(`on:${type}`);
 			const source: TurnSource = { kind, reg: 0, realm: realm.id, phase: 'task' };
 			const wrapper = (args[1] = wrapCallback(agent, callback, (self, eventArgs) => {
-				if (isOnce) weakMapDelete(listeners, callback);
+				// It can stop the event, so that the runtime's own listener doesn't get it.
+				if (type === 'abort') onAbort(self as object);
+				if (isOnce) {
+					unwatchSignal(listener);
+					weakMapDelete(listeners, callback);
+				}
 				if (isCallable(callback)) return dispatch(source, callback, self, eventArgs);
 				const { handleEvent } = callback as { handleEvent?: unknown };
 				if (isCallable(handleEvent)) return dispatch(source, handleEvent, callback, eventArgs);
@@ -77,7 +111,9 @@ export function installListeners(agent: Agent, realm: Realm, dispatch: Dispatch)
 
 			source.reg = stack.register(kind);
 			if (source.reg === 0) source.kind = log.stringId(`event:${type}`);
-			weakMapSet(listeners, callback, { wrapper, reg: source.reg, signal: signal && new WeakRef(signal) });
+			const listener = { wrapper, reg: source.reg, signal: signal && new WeakRef(signal) };
+			weakMapSet(listeners, callback, listener);
+			if (signal && source.reg !== 0) watchSignal(signal, source.reg);
 		},
 	}));
 
@@ -92,6 +128,7 @@ export function installListeners(agent: Agent, realm: Realm, dispatch: Dispatch)
 				const listeners = listenersOf(target, type, !!capture);
 				const listener = weakMapGet(listeners, callback);
 				if (listener) {
+					unwatchSignal(listener);
 					weakMapDelete(listeners, callback);
 					stack.cancel(listener.reg);
 					args[1] = listener.wrapper;

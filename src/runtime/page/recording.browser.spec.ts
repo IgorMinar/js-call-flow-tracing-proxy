@@ -266,6 +266,62 @@ describeInBrowsers('recording', (open) => {
 		);
 	});
 
+	it('records that a signal removes listeners', async () => {
+		const { finish } = await open({
+			files: pageWith(
+				`
+				const button = document.querySelector('button');
+				const controller = new AbortController();
+				const { signal } = controller;
+				function never() {}
+				function once() {}
+				function always() {}
+				signal.addEventListener('abort', function stop(event) { event.stopImmediatePropagation(); });
+				button.addEventListener('click', always, { signal });
+				button.addEventListener('click', once, { signal, once: true });
+				button.addEventListener('focus', never, { signal: AbortSignal.any([signal]) });
+				button.addEventListener('blur', never, { signal });
+				button.removeEventListener('blur', never);
+				signal.dispatchEvent(new Event('abort'));
+				button.click();
+				controller.abort();
+				button.addEventListener('click', always);
+				button.click();
+				signal.dispatchEvent(new Event('abort'));
+				${DONE}
+			`,
+				'<button></button>',
+			),
+		});
+		expect((await finish()).draw()).toBe(
+			dedent(`
+				[script]
+					(script)
+						+on:abort #1
+						+on:click #2
+						+on:click #3
+						+on:focus #4
+						+on:blur #5
+						-#5
+						[on:abort #1]
+							stop
+						[on:click #2]
+							always
+						[on:click #3]
+							once
+						-#2
+						[on:abort #1]
+							stop
+						-#4
+						+on:click #6
+						[on:click #6]
+							always
+						[on:abort #1]
+							stop
+			`),
+		);
+	});
+
 	it('describes events that no traced code asked for', async () => {
 		const { page, finish } = await open({
 			files: {
