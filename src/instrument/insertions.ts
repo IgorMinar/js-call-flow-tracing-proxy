@@ -16,6 +16,9 @@ export const PROLOGUES = {
 	/** For bodies that can't be wrapped in `try`. */
 	disposableBody: 'using __ft=__ftU(#);',
 	disposableAsyncBody: 'using __ft=__ftUA(#);',
+	/** In a shadow tree, browsers only give the event to the handler itself, and not to `window.event`. */
+	handlerBody: 'const __ft=__ftE(#,null,arguments[0]);try{',
+	disposableHandlerBody: 'using __ft=__ftU(#,null,arguments[0]);',
 	emptyBody: '__ftN(#);',
 	script: '__ftS(#);',
 	/** Also for the code of an `eval()`. */

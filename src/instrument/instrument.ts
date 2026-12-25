@@ -259,6 +259,7 @@ class Instrumenter {
 		// Which text is right is only known after the visit, but it has to come before the texts that the visit inserts.
 		const prologue = this.#open(body.start, '');
 		this.#visitStatements(statements, scope);
+		const isHandler = this.#options.kind === 'handler' && scope.index === 0;
 
 		// Inside `try`, the declarations of the body are in a block. That would change the meaning of functions that share
 		// a name with a variable or a parameter, or that `eval()` can see. And it would allow `let` to redeclare a
@@ -273,10 +274,11 @@ class Instrumenter {
 		if (needsFunctionScope && scope.canSuspend) {
 			prologue.text = this.#prologue('disposableAsyncBody', body, scope);
 		} else if (needsFunctionScope) {
-			prologue.text = this.#prologue('disposableBody', body, scope);
+			prologue.text = this.#prologue(isHandler ? 'disposableHandlerBody' : 'disposableBody', body, scope);
 			for (const insertion of scope.optionalInsertions) insertion.text = '';
 		} else {
-			prologue.text = this.#prologue(scope.canSuspend ? 'asyncFunctionBody' : 'functionBody', body, scope);
+			const name = isHandler ? 'handlerBody' : 'functionBody';
+			prologue.text = this.#prologue(scope.canSuspend ? 'asyncFunctionBody' : name, body, scope);
 			this.#close(body.end, end);
 		}
 	}

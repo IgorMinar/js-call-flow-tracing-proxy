@@ -44,7 +44,7 @@ export interface Realm {
 	/** The turn of a classic script. */
 	readonly scriptSource: TurnSource;
 	/** Finds out why code runs on an empty stack. */
-	findExternalCause: () => ExternalCause | undefined;
+	findExternalCause: (event?: unknown) => ExternalCause | undefined;
 	/** What to subtract from the agent's time to get the realm's time, in whole ms. */
 	clockOffset: number;
 	/** Allows the runtime's own scripts, when the page has a content security policy. */

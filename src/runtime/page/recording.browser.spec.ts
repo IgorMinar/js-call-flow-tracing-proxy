@@ -408,6 +408,23 @@ describeInBrowsers('recording', (open) => {
 		);
 	});
 
+	it('knows the event of a handler in a shadow tree', async () => {
+		const { page, finish } = await open({
+			files: {
+				'/index.html': `<!doctype html><body><div></div><script>
+					document.querySelector('div').attachShadow({ mode: 'open' }).innerHTML =
+						'<button id="save" onclick="save()">Save</button><button id="open" onclick="function go() { done() } var go; go()">Open</button>';
+					function save() {}
+					function done() { ${DONE} }
+				</script></body>`,
+			},
+		});
+		await page.click('#save');
+		await page.click('#open');
+		const kinds = (await finish()).draw().match(/\[event.*\]/g);
+		expect(kinds).toEqual(['[event:click button#save]', '[event:click button#open]']);
+	});
+
 	it('gives the listeners of an event, and the microtasks after them, the same task', async () => {
 		const { page, finish } = await open({
 			files: pageWith(

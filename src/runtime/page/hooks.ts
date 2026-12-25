@@ -63,8 +63,11 @@ export function installHooks(agent: Agent, realm: Realm): void {
 	/** How many callbacks had been scheduled when each frame got on the stack. */
 	const callbackCounts = new Int32Array(hasValues ? frames.length : 0);
 
-	function enter(fn: number): number {
-		if (cells[DEPTH] === cells[EDGE]) openTurns(realm.id, findExternalCause);
+	/** Handlers from HTML attributes pass their event. */
+	function enter(fn: number, _?: null, event?: unknown): number {
+		if (cells[DEPTH] === cells[EDGE]) {
+			openTurns(realm.id, event ? () => realm.findExternalCause(event) : findExternalCause);
+		}
 		const position = reserve();
 		events[position] = Op.Enter;
 		events[position + 1] = fn;
@@ -304,8 +307,8 @@ export function installHooks(agent: Agent, realm: Realm): void {
 
 	const hooks: Record<string, Callable> = {
 		__ftE: hasValues
-			? (fn: number) => {
-					const depth = enter(fn);
+			? (fn: number, _?: null, event?: unknown) => {
+					const depth = enter(fn, _, event);
 					values[depth] = 0;
 					callbackCounts[depth] = lastCallback.count;
 					return depth;
@@ -316,7 +319,7 @@ export function installHooks(agent: Agent, realm: Realm): void {
 		__ftN(fn: number) {
 			exit(enter(fn));
 		},
-		__ftU: (fn: number) => disposable(enter(fn)),
+		__ftU: (fn: number, _?: null, event?: unknown) => disposable(enter(fn, _, event)),
 		__ftUA(fn: number) {
 			const activation = enterAsync(fn);
 			defineProperty(activation, dispose!, { value: () => exit(activation) });

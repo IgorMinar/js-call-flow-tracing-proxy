@@ -437,9 +437,11 @@ describe('instrument', () => {
 
 		it('treats a handler as the body of a function', () => {
 			expect(instrumentSource('return go(this) // x', 'handler').code).toBe(
-				'const __ft=__ftE(0);try{return go(this) // x\n}finally{__ftX(__ft);/*__ft*/}',
+				'const __ft=__ftE(0,null,arguments[0]);try{return go(this) // x\n}finally{__ftX(__ft);/*__ft*/}',
 			);
-			expect(instrumentSource('function event() {}', 'handler').code).toMatch(/^using __ft=__ftU\(0\);/);
+			expect(instrumentSource('function event() {}', 'handler').code).toMatch(
+				/^using __ft=__ftU\(0,null,arguments\[0\]\);/,
+			);
 		});
 
 		it('keeps things that only work at the start of a line or a file', () => {

@@ -45,9 +45,17 @@ export function installEventDispatch(agent: Agent, realm: Realm): Dispatch {
 		return log.stringId(log.quietly(() => describe(targetOf(event))));
 	}
 
-	realm.findExternalCause = () => {
-		// It's set while a handler from an HTML attribute runs, for example. In a shadow tree it isn't.
-		const event = currentEvent?.(global);
+	function isEvent(value: unknown): value is object {
+		try {
+			return isObject(value) && !!typeOf(value);
+		} catch {
+			return false;
+		}
+	}
+
+	realm.findExternalCause = (handlerEvent) => {
+		// Browsers don't set `window.event` while they call a handler in a shadow tree.
+		const event = isEvent(handlerEvent) ? handlerEvent : currentEvent?.(global);
 		if (!isObject(event)) return undefined;
 		return { kind: log.stringId(`event:${typeOf(event)}`), label: targetLabel(event) };
 	};

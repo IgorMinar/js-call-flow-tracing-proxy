@@ -39,6 +39,7 @@ function total(items) {
 | Hook                        | Inserted for                                                                    |
 | --------------------------- | ------------------------------------------------------------------------------- |
 | `__ftE(id)`, `__ftX(token)` | entry and exit of a synchronous function                                        |
+| `__ftE(id, null, event)`    | the same for the handler in an attribute such as `onclick`, also with `__ftU()` |
 | `__ftA(id)`, `__ftX(token)` | entry and exit of an async function or a generator. The token is an activation. |
 | `__ftN(id)`                 | a function with an empty body                                                   |
 | `__ftU(id)`, `__ftUA(id)`   | bodies that can't be wrapped in `try`. Used with `using`.                       |
