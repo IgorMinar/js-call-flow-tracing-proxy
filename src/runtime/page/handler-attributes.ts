@@ -1,7 +1,16 @@
 import type { Agent, Realm } from './agent.ts';
 import type { Dom } from './dom.ts';
 import type { HandlerAccessors } from './event-registry.ts';
-import { apply, getPrototypeOf, isCallable, startsWith, weakMapGet, weakMapSet } from './intrinsics.ts';
+import {
+	apply,
+	getPrototypeOf,
+	isCallable,
+	isObject,
+	startsWith,
+	weakMapDelete,
+	weakMapGet,
+	weakMapSet,
+} from './intrinsics.ts';
 import { strip } from '../../instrument/strip.ts';
 
 const BLOCKED_HANDLER =
@@ -15,6 +24,13 @@ export interface HandlerAttributes {
 	adopt(element: Element): void;
 	/** The same for a node and all elements in it. */
 	adoptAll(node: unknown): void;
+	/**
+	 * Whether it's too early for the attributes of an element. The code can use the names of the form around it, such as
+	 * `reset()`, and Firefox never looks for the form again after it compiled the first attribute of an element.
+	 */
+	isWaiting(element: Element): boolean;
+	/** Instruments the attributes of an element that waits, because it gets an event now. */
+	adoptWaiting(target: unknown): void;
 }
 
 /**
@@ -24,8 +40,11 @@ export interface HandlerAttributes {
  */
 export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom): HandlerAttributes {
 	const { dynamicCode, log, eventRegistry, connection } = agent;
+	const waiting = new WeakMap<object, true>();
 
-	function adoptAttribute(element: Element, name: string): void {
+	const isWaiting = (element: Element): boolean => dom.formOf(element) === null && !dom.isConnected(element);
+
+	function adoptAttribute(element: Element, name: string, isNeeded = false): void {
 		const value = dom.getAttribute(element, name);
 		const accessors = nativeAccessors(element, name);
 		if (!value || !accessors) return;
@@ -33,8 +52,10 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 		const original = log.quietly(() => strip(value));
 		// The proxy instruments the attributes in the HTML.
 		const isInstrumented = original !== value;
-		if (!dom.windowOf(dom.ownerDocument(element))) {
-			// It only gets its handlers when it moves to another document.
+		const hasWindow = !!dom.windowOf(dom.ownerDocument(element));
+		if (!hasWindow || (!isNeeded && isWaiting(element))) {
+			// Without a window, it only gets its handlers when it moves to another document.
+			if (hasWindow) weakMapSet(waiting, element, true);
 			if (isInstrumented) {
 				dom.ownChanges.hideAttributes(element, () => dom.setAttribute(element, name, trust.script(original)));
 			}
@@ -79,22 +100,28 @@ export function createHandlerAttributes(agent: Agent, { trust }: Realm, dom: Dom
 		return undefined;
 	}
 
-	function adopt(element: Element): void {
+	function adopt(element: Element, isNeeded = false): void {
 		const names = dom.getAttributeNames(element);
 		for (let i = 0; i < names.length; i++) {
 			const name = names[i]!;
 			if (!startsWith(name, 'on')) continue;
 			// The application can have replaced or removed the handler since then.
-			if (knownCodeOf(element)[name] !== dom.getAttribute(element, name)) adoptAttribute(element, name);
+			if (knownCodeOf(element)[name] !== dom.getAttribute(element, name)) adoptAttribute(element, name, isNeeded);
 		}
 	}
 
 	return {
 		adoptAttribute,
-		adopt,
+		adopt: (element) => adopt(element),
 		adoptAll(node) {
 			eventRegistry.hasHandlerAttributes = true;
-			dom.visit(node, adopt);
+			dom.visit(node, (element) => adopt(element));
+		},
+		isWaiting,
+		adoptWaiting(target) {
+			if (!isObject(target) || !weakMapGet(waiting, target)) return;
+			weakMapDelete(waiting, target);
+			adopt(target as Element, true);
 		},
 	};
 }

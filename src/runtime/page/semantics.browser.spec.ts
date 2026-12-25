@@ -306,6 +306,44 @@ describeInBrowsers('a traced application', (open, browserName) => {
 		expect(traced).toEqual(plain);
 	});
 
+	it('gives event handler attributes the scope of their form', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const add = (parent, name, handler) => {
+					const control = document.createElement(name);
+					control.setAttribute('onclick', handler);
+					parent.append(control);
+					return control;
+				};
+				const formOf = (name) => {
+					const form = document.createElement('form');
+					form.name = name;
+					form.onreset = () => log(name, 'reset');
+					return form;
+				};
+				const [first, second] = [formOf('first'), formOf('second')];
+				document.body.append(first, second);
+				const button = add(first, 'button', 'event.preventDefault(); log(name || "none", action.length > 0); reset()');
+				button.click();
+				const box = document.createElement('div');
+				const input = add(box, 'input', 'log(typeof reset, method)');
+				second.append(box);
+				input.click();
+				const replaced = add(document.createElement('p'), 'input', 'log("never")');
+				replaced.onclick = () => log('replaced');
+				second.append(replaced);
+				replaced.click();
+				const alone = add(document.createElement('p'), 'button', 'log("alone", typeof reset)');
+				alone.click();
+				alone.dispatchEvent(new Event('click'));
+				finish();
+			`,
+		);
+		expect(plain).toContain('first reset');
+		expect(traced).toEqual(plain);
+	});
+
 	it('calls mutation observers in the same order', async () => {
 		const { plain, traced } = await runBoth(
 			open,

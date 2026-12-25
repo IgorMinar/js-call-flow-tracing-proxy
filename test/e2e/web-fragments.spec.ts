@@ -22,6 +22,7 @@ const TIMEOUT = 120_000;
 const RUNS = 5;
 
 const openMenu: Scenario = async (page) => {
+	await page.getByRole('button', { name: 'Reset' }).click();
 	await page.getByRole('button', { name: 'Open the menu' }).click();
 };
 const waitForReact: Scenario = async (page) => {

@@ -28,6 +28,8 @@ export interface Dom {
 	addShadowRoot(host: Element, root: DocumentFragment): void;
 	/** Calls a function with a node if it's an element, and with all elements in it, also in shadow roots. */
 	visit(node: unknown, visitor: (element: Element) => void): void;
+	/** The form that a control belongs to, or null. Undefined for elements that never have one. */
+	formOf(element: unknown): object | null | undefined;
 	/** The absolute URL of an HTML script or a link. */
 	urlOf(element: unknown): string;
 	/** The code of a script. An element in the script isn't part of it. */
@@ -60,6 +62,20 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 	const textContentOf = getterOf(Node.prototype, 'textContent')!;
 	const textOf = getterOf(global.HTMLScriptElement.prototype, 'text')!;
 	const setText = setterOf(global.HTMLScriptElement.prototype, 'text')!;
+	const formGetters: Record<string, (element: unknown) => object | null> = { __proto__: null as never };
+	const { HTMLButtonElement, HTMLFieldSetElement, HTMLInputElement, HTMLObjectElement } = global;
+	const { HTMLOutputElement, HTMLSelectElement, HTMLTextAreaElement } = global;
+	for (const [name, { prototype }] of Object.entries({
+		button: HTMLButtonElement,
+		fieldset: HTMLFieldSetElement,
+		input: HTMLInputElement,
+		object: HTMLObjectElement,
+		output: HTMLOutputElement,
+		select: HTMLSelectElement,
+		textarea: HTMLTextAreaElement,
+	})) {
+		formGetters[name] = getterOf(prototype, 'form')!;
+	}
 	const { replaceChildren } = Element.prototype as Record<string, any>;
 	const ownChanges = createOwnChanges(global);
 	const findIn: Record<number, (root: unknown, selector: string) => ArrayLike<Element>> = {
@@ -108,6 +124,13 @@ export function captureDom(global: RealmGlobal): Dom | undefined {
 		},
 		addShadowRoot: (host, root) => weakMapSet(closedRoots, host, root),
 		visit,
+		formOf(element) {
+			try {
+				return formGetters[localName(element)]?.(element);
+			} catch {
+				return undefined; // It's in SVG or MathML, where the name means nothing.
+			}
+		},
 		urlOf: (element) => (localName(element) === 'script' ? sourceOf(element) : linkOf(element)),
 		textOf(script) {
 			try {

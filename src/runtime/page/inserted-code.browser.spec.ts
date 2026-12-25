@@ -168,6 +168,11 @@ const INSERTIONS: Record<string, string> = {
 		const other = new DOMParser().parseFromString('<button onclick="' + CODE + '">', 'text/html');
 		document.body.append(other.querySelector('button'));
 		document.querySelector('button').click();`,
+	'an event handler that is written to another document in parts': `
+		const other = document.implementation.createHTMLDocument('');
+		for (const part of ['<button on', 'click="' + CODE + '">']) other.write(part);
+		document.body.append(document.importNode(other.querySelector('button'), false));
+		document.querySelector('button').click();`,
 	'an iframe with srcdoc': `
 		const frame = document.createElement('iframe');
 		frame.srcdoc = '<!doctype html><script>' + CODE.replace('run', 'parent.run') + '<' + '/script>';

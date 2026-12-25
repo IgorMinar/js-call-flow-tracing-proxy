@@ -187,6 +187,7 @@ const menu = {
 	draw() {},
 };
 document.querySelector('#open').addEventListener('click', () => menu.open());
+document.querySelector('form').addEventListener('reset', () => afterReset());
 
 scheduleHint();
 await Promise.all([
@@ -205,4 +206,5 @@ await Promise.all([
 finished();
 
 function afterDelay() {}
+function afterReset() {}
 function finished() {}

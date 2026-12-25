@@ -109,14 +109,19 @@ export function installMarkupChanges(
 
 	/**
 	 * Instruments the handlers in nodes, because they can run during the insertion. Returns the elements that only get
-	 * handlers afterwards, because they come from another document, for example from a template.
+	 * handlers afterwards: those from another document, for example from a template, and controls that may get a form.
 	 */
 	function adoptHandlers(nodes: unknown[], target: unknown): Element[] {
 		const late: Element[] = [];
 		const document = target && (dom.ownerDocument(target) ?? target);
 		for (let i = 0; i < nodes.length; i++) {
 			if (dom.ownerDocument(nodes[i]) !== document) dom.visit(nodes[i], (element) => append(late, element));
-			else if (dom.isConnected(target)) handlers.adoptAll(nodes[i]);
+			else if (dom.isConnected(target)) {
+				dom.visit(nodes[i], (element) => {
+					if (handlers.isWaiting(element)) append(late, element);
+					else handlers.adopt(element);
+				});
+			}
 		}
 		return late;
 	}
@@ -138,6 +143,18 @@ export function installMarkupChanges(
 					},
 				}));
 			}
+		}
+		const dispatchers: [object, string][] = [
+			[global.EventTarget.prototype, 'dispatchEvent'],
+			[global.HTMLElement.prototype, 'click'],
+		];
+		for (const [owner, name] of dispatchers) {
+			replaceMethod(originals, owner, name, (native) => ({
+				dispatch(this: unknown, ...args: unknown[]) {
+					if (eventRegistry.hasHandlerAttributes) handlers.adoptWaiting(this);
+					return apply(native, this, args) as unknown;
+				},
+			}));
 		}
 		replaceMethod(originals, Element.prototype, 'attachShadow', (native) => ({
 			attachShadow(this: Element, ...args: unknown[]) {
@@ -448,8 +465,12 @@ export function installMarkupChanges(
 		for (const name of ['write', 'writeln']) {
 			replaceMethod(originals, Document.prototype, name, (native) => ({
 				write(this: Document, ...args: unknown[]) {
-					// Scripts don't run in other documents. They're instrumented once they move to one where they do.
-					if (!prepareDocument(agent, realm, this)) return apply(native, this, args);
+					// Scripts and handlers don't run in other documents. They're instrumented once they move to one where they do.
+					if (!prepareDocument(agent, realm, this)) {
+						// The HTML can come in parts, so a part doesn't show whether there are any handlers.
+						eventRegistry.hasHandlerAttributes = true;
+						return apply(native, this, args);
+					}
 					let html = '';
 					for (let i = 0; i < args.length; i++) html += toDomString(args[i]);
 					const { html: instrumented, isCut } = log.quietly(() =>
