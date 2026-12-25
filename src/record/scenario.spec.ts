@@ -24,6 +24,12 @@ describe('loadScenario()', () => {
 		await expect(loadScenario(file)).rejects.toThrow(`The scenario ${file} doesn't exist`);
 		writeFileSync(file, 'export const run = () => {}');
 		await expect(loadScenario(file)).rejects.toThrow('needs a function as its default export');
+		const broken = path.join(folder, 'broken.mjs');
+		writeFileSync(broken, 'export default (');
+		await expect(loadScenario(broken)).rejects.toMatchObject({
+			message: `Can't load the scenario ${broken}`,
+			cause: expect.any(Error),
+		});
 	});
 });
 

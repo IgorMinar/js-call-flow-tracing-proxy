@@ -31,7 +31,9 @@ const POLL_INTERVAL = 50;
 export async function loadScenario(file: string): Promise<Scenario> {
 	const resolved = path.resolve(file);
 	if (!existsSync(resolved)) throw new Error(`The scenario ${file} doesn't exist`);
-	const module = (await import(pathToFileURL(resolved).href)) as { default?: unknown };
+	const module = (await import(pathToFileURL(resolved).href).catch((error: unknown) => {
+		throw new Error(`Can't load the scenario ${file}`, { cause: error });
+	})) as { default?: unknown };
 	if (typeof module.default !== 'function') {
 		throw new Error(
 			`The scenario ${file} needs a function as its default export: export default async (page) => { … }`,
