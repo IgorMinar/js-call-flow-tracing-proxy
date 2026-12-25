@@ -1,4 +1,5 @@
 import type { Agent, Realm } from './agent.ts';
+import { wrapCallback } from './callbacks.ts';
 import { readOptions, type OwnChanges } from './own-changes.ts';
 import { replaceConstructor, replaceMethod } from './patching.ts';
 import {
@@ -30,9 +31,9 @@ export function installObservers(agent: Agent, realm: Realm): void {
 				const callback = args[0];
 				if (isCallable(callback)) {
 					const source: TurnSource = { kind, reg: stack.register(kind), realm: realm.id, phase };
-					args[0] = function (this: unknown, ...callbackArgs: unknown[]) {
-						return agent.run(source, callback, this, callbackArgs);
-					};
+					args[0] = wrapCallback(agent, callback, (self, callbackArgs) =>
+						agent.run(source, callback, self, callbackArgs),
+					);
 				}
 				return construct(native, args, newTarget);
 			},

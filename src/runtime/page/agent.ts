@@ -1,4 +1,5 @@
 import type { ControlMessage, RuntimeConfig } from '../protocol.ts';
+import type { CallbackFactory } from './callbacks.ts';
 import { createClock, type Clock } from './clock.ts';
 import { createConnection, type Connection } from './connection.ts';
 import type { CodeUrls } from './code-urls.ts';
@@ -83,6 +84,8 @@ export interface Agent {
 	readonly connection: Connection;
 	/** The browser's functions, by their replacements. */
 	readonly originals: Originals;
+	/** Creates functions for each realm, by its `Function.prototype` and its `Object.prototype`. */
+	readonly callbackFactories: WeakMap<object, CallbackFactory>;
 	/** Undefined in a worker. */
 	readonly dom: Dom | undefined;
 	/** By the browser's `eval()` function of each realm. */
@@ -237,6 +240,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 		originals,
 		policies,
 		loadingDocuments,
+		callbackFactories: new WeakMap(),
 		dom: captureDom(global),
 		evalReplacements: new WeakMap(),
 		blobTexts: new WeakMap(),

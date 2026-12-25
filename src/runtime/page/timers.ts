@@ -1,4 +1,5 @@
 import type { Agent, Realm, RunOptions } from './agent.ts';
+import { wrapCallback } from './callbacks.ts';
 import { findOwner, getterOf, replaceMethod } from './patching.ts';
 import {
 	apply,
@@ -56,17 +57,17 @@ export function installTimers(agent: Agent, realm: Realm): void {
 		replace(name, (native) => ({
 			timer(this: unknown, ...args: unknown[]) {
 				const callback = args[0];
-				const isCode = typeof callback === 'string' || trust.isScript(callback);
+				const isCode = !isCallable(callback) && (typeof callback === 'string' || trust.isScript(callback));
 				if (!isCode && !isCallable(callback)) return apply(native, this, args);
 				const source = register(kind, 'task');
 				if (isCode) {
 					args[0] = trust.scriptLike(callback, dynamicCode.instrumentTimer(toDomString(callback), source));
 				} else if (isCallable(callback)) {
 					const prepare = startTimer(args[1]);
-					args[0] = function (this: unknown, ...callbackArgs: unknown[]) {
+					args[0] = wrapCallback(agent, callback, (self, callbackArgs) => {
 						if (!repeats) mapDelete(timers, id);
-						return agent.run(source, callback, this, callbackArgs, { prepare });
-					};
+						return agent.run(source, callback, self, callbackArgs, { prepare });
+					});
 				}
 				const id: unknown = apply(native, this, args);
 				mapSet(timers, id, source.reg);
@@ -107,10 +108,10 @@ export function installTimers(agent: Agent, realm: Realm): void {
 				if (!isCallable(callback)) return apply(native, this, args);
 				const source = register(kind, phase);
 				const optionsFor = prepareOptions?.(args);
-				args[0] = function (this: unknown, ...callbackArgs: unknown[]) {
+				args[0] = wrapCallback(agent, callback, (self, callbackArgs) => {
 					if (pending) mapDelete(pending, id);
-					return agent.run(source, callback, this, callbackArgs, optionsFor?.(callbackArgs));
-				};
+					return agent.run(source, callback, self, callbackArgs, optionsFor?.(callbackArgs));
+				});
 				const id: unknown = apply(native, this, args);
 				if (pending) mapSet(pending, id, source.reg);
 				return id;

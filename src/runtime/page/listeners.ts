@@ -1,4 +1,5 @@
 import type { Agent, Realm } from './agent.ts';
+import { wrapCallback } from './callbacks.ts';
 import type { Dispatch } from './event-dispatch.ts';
 import type { Listener } from './event-registry.ts';
 import { getterOf, replaceMethod } from './patching.ts';
@@ -64,13 +65,13 @@ export function installListeners(agent: Agent, realm: Realm, dispatch: Dispatch)
 			const { once: isOnce, signal } = options;
 			const kind = log.stringId(`on:${type}`);
 			const source: TurnSource = { kind, reg: 0, realm: realm.id, phase: 'task' };
-			const wrapper = (args[1] = function (this: unknown, ...eventArgs: unknown[]) {
+			const wrapper = (args[1] = wrapCallback(agent, callback, (self, eventArgs) => {
 				if (isOnce) weakMapDelete(listeners, callback);
-				if (isCallable(callback)) return dispatch(source, callback, this, eventArgs);
+				if (isCallable(callback)) return dispatch(source, callback, self, eventArgs);
 				const { handleEvent } = callback as { handleEvent?: unknown };
 				if (isCallable(handleEvent)) return dispatch(source, handleEvent, callback, eventArgs);
 				throw new global.TypeError('The listener has no handleEvent() method');
-			});
+			}));
 			apply(native, this, args);
 			if (signal && isAborted(signal)) return;
 

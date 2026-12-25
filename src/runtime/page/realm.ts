@@ -1,4 +1,5 @@
 import type { Agent, Realm, RealmGlobal } from './agent.ts';
+import { installCallbacks } from './callbacks.ts';
 import { installEventDispatch } from './event-dispatch.ts';
 import { installCodeUrls, type CodeUrls } from './code-urls.ts';
 import { installErrorReports } from './errors.ts';
@@ -50,6 +51,7 @@ export function installRealm(agent: Agent, global: RealmGlobal, hasHandlers = fa
 	const installation: Installation = { agent, realm };
 	defineProperty(global, MARKER, { value: installation });
 
+	installCallbacks(agent, realm);
 	installHooks(agent, realm);
 	installErrorReports(agent, realm);
 	// The rest runs in the order in which it depends on each other: the last ones use what the others replace.

@@ -1,4 +1,5 @@
 import type { Agent, Realm } from './agent.ts';
+import { wrapCallback } from './callbacks.ts';
 import { replaceMethod } from './patching.ts';
 import { apply, isCallable, type Callable } from './intrinsics.ts';
 import type { TurnSource } from './stack.ts';
@@ -11,10 +12,8 @@ export function installPromises(agent: Agent, realm: Realm): void {
 	const { originals, stack, log } = agent;
 	const kind = log.stringId('then');
 
-	const createReaction =
-		(source: TurnSource, handler: Callable): Callable =>
-		(value: unknown) =>
-			agent.run(source, handler, undefined, [value]);
+	const createReaction = (source: TurnSource, handler: Callable): Callable =>
+		wrapCallback(agent, handler, (_, args) => agent.run(source, handler, undefined, args));
 
 	replaceMethod(originals, realm.global.Promise.prototype, 'then', (native) => ({
 		// oxlint-disable-next-line unicorn/no-thenable -- This object only holds the method. Nobody awaits it.

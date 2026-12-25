@@ -1,4 +1,5 @@
 import type { Agent, Realm } from './agent.ts';
+import { wrapCallback } from './callbacks.ts';
 import type { Dispatch } from './event-dispatch.ts';
 import type { HandlerAccessors } from './event-registry.ts';
 import { disguise } from './patching.ts';
@@ -82,9 +83,7 @@ function replaceHandler(
 				return;
 			}
 			const source: TurnSource = { kind: 0, reg: 0, realm: realm.id, phase: 'task' };
-			const handler = function (this: unknown, ...args: unknown[]) {
-				return dispatch(source, value, this, args);
-			};
+			const handler = wrapCallback(agent, value, (self, args) => dispatch(source, value, self, args));
 			weakMapSet(handlers, handler, value);
 			apply(nativeSet, this, [handler]);
 			const kind = log.stringId(`on:${type}`);

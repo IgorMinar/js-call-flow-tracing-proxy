@@ -44,6 +44,68 @@ describeInBrowsers('a traced application', (open, browserName) => {
 		expect(traced).toEqual(plain);
 	});
 
+	it('gets errors in the window that the failing function belongs to', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const frame = document.createElement('iframe');
+				document.body.append(frame);
+				const other = frame.contentWindow;
+				for (const [name, target] of Object.entries({ page: window, frame: other })) {
+					target.addEventListener('error', (event) => { log(name, event.message); event.preventDefault(); });
+				}
+				const fail = (name) => new other.Function('throw new Error("' + name + '")');
+				for (const schedule of ['setTimeout', 'queueMicrotask', 'requestAnimationFrame']) window[schedule](fail(schedule));
+				addEventListener('x', fail('listener'));
+				addEventListener('x', Object.assign(new other.Object(), { handleEvent: fail('object') }));
+				dispatchEvent(new Event('x'));
+				document.body.onclick = fail('handler');
+				document.body.click();
+				new MutationObserver(fail('observer')).observe(document.body, { attributes: true });
+				document.body.setAttribute('class', 'x');
+				requestAnimationFrame(() => setTimeout(finish, 20));
+			`,
+		);
+		expect(plain).toHaveLength(7);
+		// A timer can run before or after a frame.
+		expect(traced.sort()).toEqual(plain.sort());
+	});
+
+	it('can use proxies as callbacks', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				addEventListener('error', (event) => { log('error'); event.preventDefault(); });
+				const getPrototypeOf = () => { throw new RangeError('not for the runtime'); };
+				const working = new Proxy(function () { log('called'); }, { getPrototypeOf });
+				const { proxy: revoked, revoke } = Proxy.revocable(() => {}, {});
+				revoke();
+				const uses = {
+					addEventListener: (callback) => addEventListener('x', callback),
+					onclick: (callback) => { document.body.onclick = callback; },
+					setTimeout: (callback) => { setTimeout(callback); },
+					queueMicrotask: (callback) => queueMicrotask(callback),
+					requestAnimationFrame: (callback) => { requestAnimationFrame(callback); },
+					then: (callback) => { Promise.resolve().then(callback).catch((error) => log('rejected', error.name)); },
+					MutationObserver: (callback) => new MutationObserver(callback).observe(document.body, { attributes: true }),
+				};
+				for (const callback of [working, revoked]) {
+					for (const [name, use] of Object.entries(uses)) {
+						try { use(callback); log(name, 'works'); } catch (error) { log(name, error.name); }
+					}
+				}
+				dispatchEvent(new Event('x'));
+				document.body.click();
+				document.body.title = 'x';
+				requestAnimationFrame(() => setTimeout(finish, 20));
+			`,
+		);
+		expect(plain).toContain('addEventListener works');
+		expect(plain).toContain('called');
+		// A timer can run before or after a frame.
+		expect(traced.sort()).toEqual(plain.sort());
+	});
+
 	it('sees the same functions', async () => {
 		const { plain, traced } = await runBoth(
 			open,
