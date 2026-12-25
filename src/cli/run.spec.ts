@@ -2,11 +2,12 @@
 
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { text } from 'node:stream/consumers';
 import { PassThrough } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
 import { writeRecording } from '../trace/recording.ts';
 import { writeTraceWith } from '../trace/testing/written-recording.ts';
@@ -262,6 +263,18 @@ it('says why the proxy recorded nothing when the user ends it', async () => {
 	expect(await exitCode).toBe(2);
 	stderr.end();
 	expect(await output).toMatch(/\nError: Nothing was recorded, because no page was opened through the proxy\n$/);
+});
+
+it.each(['127.0.0.1', '::1'])('says that another program has the port of the proxy on %s', async (address) => {
+	const other = createServer().listen(0, address);
+	onTestFinished(() => void other.close());
+	await once(other, 'listening');
+	const { port } = other.address() as AddressInfo;
+	expect(await run('proxy', 'http://localhost:1', '--port', String(port), '--out', folder)).toEqual({
+		exitCode: 2,
+		stdout: '',
+		stderr: `Error: Another program already uses port ${port}\nCause: listen EADDRINUSE: address already in use ${address}:${port}\n`,
+	});
 });
 
 it('has the name of the command in package.json', () => {

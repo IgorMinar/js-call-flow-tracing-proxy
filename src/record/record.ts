@@ -292,7 +292,7 @@ async function startRecording(
 			sink: recorder,
 			runtime: { code: runtimeCode, virtualClock, values },
 		});
-		localOrigin = new RegExp(String.raw`http://(?:localhost|127\.0\.0\.1):${proxy.port}(?!\d)`, 'g');
+		localOrigin = new RegExp(String.raw`http://(?:localhost|127\.0\.0\.1|\[::1\]):${proxy.port}(?!\d)`, 'g');
 		return { recorder, proxy };
 	} catch (error) {
 		recorder.discard();

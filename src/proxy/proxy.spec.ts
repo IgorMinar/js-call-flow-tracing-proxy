@@ -156,6 +156,21 @@ describe('a proxy with a password', () => {
 		expect(await connect(proxy.port, start)).toMatch(/^HTTP\/1\.1 200 /);
 	});
 
+	test('does not take another program for the browser that has the same port at the other address', async () => {
+		const { proxy, plain, origin } = await setUp({ '/data': { body: 'data' } }, { credentials });
+		const browser = net.connect(proxy.port, '127.0.0.1');
+		cleanups.push(() => browser.destroy());
+		browser.write(`CONNECT app.test:${origin.port} HTTP/1.1\r\nProxy-Authorization: ${authorization}\r\n\r\n`);
+		await once(browser, 'data');
+		browser.write(`GET /data HTTP/1.1\r\nHost: app.test:${origin.port}\r\n\r\n`);
+		expect(String(await once(browser, 'data'))).toMatch(/^HTTP\/1\.1 200 /);
+
+		const other = net.connect({ port: proxy.port, host: '::1', localPort: browser.localPort! });
+		cleanups.push(() => other.destroy());
+		other.write(`GET ${plain}/data HTTP/1.1\r\nHost: app.test:${origin.port}\r\n\r\n`);
+		expect(String(await once(other, 'data'))).toMatch(/^HTTP\/1\.1 407 /);
+	});
+
 	test('needs none for its own address in reverse mode', async () => {
 		const origin = await startOrigin({ '/data': { body: 'data' } });
 		cleanups.push(() => origin.close());
@@ -822,6 +837,14 @@ describe('reverse mode', () => {
 		const response = await get(proxy.port, { host: `attacker.test:${proxy.port}` });
 		expect(response.statusCode).toBe(400);
 		expect(origin.requests).toHaveLength(0);
+	});
+
+	test('is there for every browser, whichever address of localhost it prefers', async () => {
+		const { proxy } = await setUpReverse({ '/': { body: 'the application' } });
+		for (const host of ['127.0.0.1', '[::1]', 'localhost']) {
+			const response = await fetch(`http://${host}:${proxy.port}/`);
+			expect(await response.text()).toContain('the application');
+		}
 	});
 
 	test('needs an origin as the target', async () => {

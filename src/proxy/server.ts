@@ -1,10 +1,11 @@
 /** The browser's side of the proxy: tunnels, TLS, HTTP/2 and HTTP/1.1. */
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import http2 from 'node:http2';
-import type { AddressInfo, Socket } from 'node:net';
+import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { TOOL_NAME } from '../tool.ts';
 import type { CertificateAuthority } from './certificates.ts';
+import { listenOnLocalhost } from './localhost.ts';
 import type { ProxyCredentials } from './types.ts';
 import { hostWithoutBrackets, isLoopback } from './upstream.ts';
 
@@ -36,8 +37,6 @@ export interface BrowserServer {
 	close(): Promise<void>;
 }
 
-/** Other machines must not be able to use the proxy, so it only listens on the loopback interface. */
-const LISTEN_ADDRESS = '127.0.0.1';
 const MAX_HEADER_SIZE = 256 * 1024;
 const TLS_HANDSHAKE = 0x16;
 
@@ -61,8 +60,8 @@ export async function startBrowserServer(options: BrowserServerOptions): Promise
 	const authorization =
 		credentials && `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')}`;
 	const sockets = new Set<Socket>();
-	/** What tunnels lead to, by the browser's port. It identifies a connection, whatever is layered on top of it. */
-	const tunnels = new Map<number, URL>();
+	/** What tunnels lead to, by the browser's end of the connection. That's the same for everything on top of it. */
+	const tunnels = new Map<string, URL>();
 	const secureServers = new Map<string, http2.Http2SecureServer>();
 
 	const server = http.createServer({ maxHeaderSize: MAX_HEADER_SIZE });
@@ -81,11 +80,7 @@ export async function startBrowserServer(options: BrowserServerOptions): Promise
 		}
 	});
 
-	await new Promise<void>((resolve, reject) => {
-		server.once('error', reject);
-		server.listen(options.port, LISTEN_ADDRESS, resolve);
-	});
-	const { port } = server.address() as AddressInfo;
+	const port = await listenOnLocalhost(server, options.port);
 
 	function setUp(target: http.Server | http2.Http2SecureServer): void {
 		const { onRequest, onUpgrade } = options;
@@ -139,11 +134,11 @@ export async function startBrowserServer(options: BrowserServerOptions): Promise
 			// HTTP servers allow it, and the TLS socket copies the setting. HTTP/2 would then never see that the browser left.
 			if (isTls) socket.allowHalfOpen = false;
 			const origin = new URL(`${isTls ? 'https' : 'http'}://${authorityForm}`);
-			const browserPort = socket.remotePort;
-			if (browserPort === undefined) return void socket.destroy();
-			tunnels.set(browserPort, origin);
+			const browserEnd = remoteEnd(socket);
+			if (browserEnd === undefined) return void socket.destroy();
+			tunnels.set(browserEnd, origin);
 			socket.once('close', () => {
-				if (tunnels.get(browserPort) === origin) tunnels.delete(browserPort);
+				if (tunnels.get(browserEnd) === origin) tunnels.delete(browserEnd);
 			});
 			(isTls ? secureServerFor(hostWithoutBrackets(origin)) : server).emit('connection', socket);
 		};
@@ -181,9 +176,9 @@ export async function startBrowserServer(options: BrowserServerOptions): Promise
 
 	function routeOf(request: IncomingMessage): Route {
 		const target = request.url ?? '/';
-		const browserPort = request.socket.remotePort;
-		if (browserPort === undefined) throw new RouteError('The connection is closed.');
-		const tunnel = tunnels.get(browserPort);
+		const browserEnd = remoteEnd(request.socket);
+		if (browserEnd === undefined) throw new RouteError('The connection is closed.');
+		const tunnel = tunnels.get(browserEnd);
 		// Paths can start with `//`, so don't resolve them like a relative URL.
 		if (tunnel) return createRoute(tunnel, target);
 
@@ -230,4 +225,9 @@ export async function startBrowserServer(options: BrowserServerOptions): Promise
 			await closed;
 		},
 	};
+}
+
+/** Two connections can have the same port, one from 127.0.0.1 and one from ::1. Undefined if it's closed. */
+function remoteEnd({ remoteAddress, remotePort }: Socket): string | undefined {
+	return remotePort === undefined ? undefined : `${remoteAddress} ${remotePort}`;
 }
