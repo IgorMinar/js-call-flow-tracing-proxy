@@ -819,10 +819,12 @@ describe('compareRecordings', () => {
 	});
 
 	it('reports scripts that always run in another order', () => {
-		const urls = ['a.js', 'b.js', 'c.js'];
-		const scripts = urls.map((name) => ({ url: `https://example.test/${name}`, functions: [`in-${name}`] }));
-		const run = (...order: string[]): Recording =>
-			writeTraceWith({ scripts }, ...order.flatMap((name) => ['T script 0 0 1 0', `>${name}`, '<', '.']));
+		const names = ['a.js', 'b.js', 'c.js'];
+		const runOn = (origin: string, order: string[]): Recording => {
+			const scripts = names.map((name) => ({ url: `${origin}/${name}`, functions: [`in-${name}`] }));
+			return writeTraceWith({ scripts }, ...order.flatMap((name) => ['T script 0 0 1 0', `>${name}`, '<', '.']));
+		};
+		const run = (...order: string[]): Recording => runOn('https://example.test', order);
 		const report = compareRecordings(repeat(run('a.js', 'b.js', 'c.js')), repeat(run('b.js', 'c.js', 'a.js')));
 		expect(report.verdict).toBe('equivalent');
 		expect(report.reorderings.map(({ kind, a, b }) => [kind, a.map(stepText), b.map(stepText)])).toEqual([
@@ -830,6 +832,11 @@ describe('compareRecordings', () => {
 		]);
 		const mixed = [run('a.js', 'b.js', 'c.js'), run('b.js', 'a.js', 'c.js'), run('b.js', 'c.js', 'a.js')];
 		expect(compareRecordings(mixed, repeat(run('b.js', 'c.js', 'a.js'))).reorderings).toEqual([]);
+
+		const elsewhere = runOn('https://b.test', ['b.js', 'c.js', 'a.js']);
+		const [reordering] = compareRecordings(repeat(run('a.js', 'b.js', 'c.js')), repeat(elsewhere)).reorderings;
+		expect(reordering!.a.map(stepText)).toEqual(['script c.js', 'script b.js', 'script a.js']);
+		expect(reordering!.b.map(stepText)[0]).toBe('script https://b.test/a.js');
 	});
 
 	describe('verdict', () => {

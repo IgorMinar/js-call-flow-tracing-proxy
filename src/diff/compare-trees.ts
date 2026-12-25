@@ -25,7 +25,7 @@ import {
 } from './call-graph.ts';
 import { NodeDescriber } from './describe.ts';
 import type { ComparedMode } from './findings.ts';
-import type { FunctionCatalog } from './functions.ts';
+import type { FunctionCatalog, FunctionSource } from './functions.ts';
 import { NoiseModel, placeDifferences, siteOfNode, type PlacedDifference } from './noise.ts';
 import type { ScriptOrder } from './script-order.ts';
 import {
@@ -96,7 +96,7 @@ export function compareTrees(
 	const treesB = new TreeStore(b, catalog, a.length);
 	const graph = new CallGraph();
 	const collect = (mode: 'a' | 'b', trees: TreeStore): { typical: number; statistics: ModeStatistics } => {
-		const statistics = new StatisticsCollector();
+		const statistics = new StatisticsCollector(catalog.sources[mode === 'a' ? 0 : 1]!);
 		for (let index = 0; index < trees.size; index++) {
 			const tree = trees.get(index);
 			graph.add(mode, tree);
@@ -617,10 +617,16 @@ class NoisePlaces {
 }
 
 class StatisticsCollector {
+	#sources: Map<number, FunctionSource>;
 	#calls: number[] = [];
 	#functions: number[] = [];
 	#unknownShares: number[] = [];
 	#orders: ScriptOrder[] = [];
+
+	/** `sources` has the scripts of this mode, because the same script can have another URL in the other mode. */
+	constructor(sources: Map<number, FunctionSource>) {
+		this.#sources = sources;
+	}
 
 	add(tree: CausalTree): void {
 		const functions = new Set<number>();
@@ -631,10 +637,10 @@ class StatisticsCollector {
 			const label = tree.label[node]!;
 			functions.add(label);
 			if (type !== NodeType.Script) continue;
-			const entry = tree.labels.labels[label]!;
+			const source = this.#sources.get(label);
 			const position = tree.firstEvent[node]!;
-			if (entry.type === 'function' && position < (order.get(label)?.position ?? Infinity)) {
-				order.set(label, { url: entry.script.url, position });
+			if (source && position < (order.get(label)?.position ?? Infinity)) {
+				order.set(label, { url: source.script.url, position });
 			}
 		}
 		this.#calls.push(tree.calls);
