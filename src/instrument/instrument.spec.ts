@@ -518,6 +518,14 @@ describe('instrument', () => {
 		expect(() => instrumentSource(code)).toThrow('The script already contains trace calls');
 	});
 
+	it('refuses a script if the text after it would complete a tag', () => {
+		for (const source of ['f() //</script', 'f() /*<!--*/ //<SCRIPT']) {
+			expect(() => instrumentSource(source)).toThrow('The script ends with the start of a tag');
+			expect(() => instrumentSource(source, 'handler')).not.toThrow();
+		}
+		expect(() => instrumentSource('f() //</script\n')).not.toThrow();
+	});
+
 	it('refuses syntax that it does not know', () => {
 		const program = parseWithMeriyah('f()', 'script');
 		program.body[0].expression.type = 'FutureExpression';

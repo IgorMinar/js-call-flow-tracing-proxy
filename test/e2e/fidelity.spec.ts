@@ -254,6 +254,19 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 		expect(recording.info.warnings.filter((warning) => warning.includes('instrument'))).toHaveLength(2);
 	});
 
+	it('can end a script with the start of a tag, and the recording says so', async () => {
+		const { original, recorded, recording } = await runBoth({
+			'/': page(
+				`return [first, second, Array.from(document.scripts, ({ text }) => text).slice(0, 3)];`,
+				`<script>var first = 1; //</script</script>
+				<script>document.write('<script>var second = 2; /*<!--*/ //<script</' + 'script><p>');</script>`,
+			),
+		});
+		expect(recorded).toEqual(original);
+		expect(original).toHaveLength(3);
+		expect(recording.info.warnings.filter((warning) => warning.includes('start of a tag'))).toHaveLength(2);
+	});
+
 	it('can fail, and the recording says so', async () => {
 		const { recording } = await runBoth({
 			'/': page(`setTimeout(() => { throw new Error('nobody catches this'); });

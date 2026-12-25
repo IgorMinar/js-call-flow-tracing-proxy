@@ -46,6 +46,9 @@ const WITH_WARNING = "The functions inside of its `with` statements aren't recor
 /** Static imports with these URLs load a module that nothing can instrument on its way. */
 const CODE_IN_URL = /^\s*(data|blob):/i;
 
+/** In an inline script, any text after `</script` completes the tag, and `<script` can have the same effect. */
+const TAG_AT_THE_END = /<\/?script$/i;
+
 /** Without this, there's no need to look for uses of `eval`. */
 const MENTIONS_EVAL = /\beval\b/;
 
@@ -63,10 +66,14 @@ const MENTIONS_EVAL = /\beval\b/;
  *
  * @param source The script's text.
  * @param program The script as an ESTree with `start` and `end` offsets, and nodes for parentheses.
- * @throws When the script already has trace calls, or uses syntax that isn't supported.
+ * @throws When the script already has trace calls, uses syntax that isn't supported, or ends with the start of a tag.
  */
 export function instrument(source: string, program: Node, options: InstrumentOptions): InstrumentedScript {
 	if (isInstrumented(source)) throw new Error('The script already contains trace calls');
+	const { kind } = options;
+	if ((kind === 'script' || kind === 'module') && TAG_AT_THE_END.test(source)) {
+		throw new Error('The script ends with the start of a tag');
+	}
 	return new Instrumenter(source, options).run(program);
 }
 
