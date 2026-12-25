@@ -60,6 +60,15 @@ export function createTaskCounter(queueMicrotask: (callback: Callable) => void, 
 	let idleMicrotasks = 0;
 	let isSentinelQueued = false;
 
+	/** Until nothing happens anymore, the task isn't over. */
+	function open(): void {
+		isOpen = true;
+		idleMicrotasks = 0;
+		if (isSentinelQueued) return;
+		isSentinelQueued = true;
+		queueMicrotask(sentinel);
+	}
+
 	function sentinel(): void {
 		onCheckpoint();
 		hadCheckpoint = true;
@@ -76,22 +85,17 @@ export function createTaskCounter(queueMicrotask: (callback: Callable) => void, 
 		begin(phase, callback) {
 			const isNew = !isSameTask(phase, callback);
 			if (isNew) task++;
-			isOpen = true;
 			hadCheckpoint = false;
 			if (phase === 'frame') {
 				frameTask = task;
 				if (callback) lastFrameTime = callback.frameTime;
 			}
-			idleMicrotasks = 0;
-			if (!isSentinelQueued) {
-				isSentinelQueued = true;
-				queueMicrotask(sentinel);
-			}
+			open();
 			return isNew;
 		},
 		reenter(earlierTask) {
 			task = earlierTask;
-			isOpen = true;
+			open();
 		},
 	};
 

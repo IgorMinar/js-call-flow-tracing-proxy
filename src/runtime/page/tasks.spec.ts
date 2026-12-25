@@ -55,4 +55,15 @@ describe('createTaskCounter()', () => {
 		expect(counter.begin('microtask')).toBe(false);
 		expect(counter.current()).toBe(task);
 	});
+
+	it('notices the end of a task that went on after a wait', () => {
+		const { counter, checkpoint } = start();
+		counter.begin('task');
+		const task = counter.current();
+		// Firefox runs other tasks during a synchronous request.
+		checkpoint();
+		counter.reenter(task);
+		checkpoint();
+		expect(counter.begin('microtask')).toBe(true);
+	});
 });
