@@ -1,10 +1,10 @@
 import { MARKER_ATTRIBUTE } from '../protocol.ts';
-import type { Realm } from './agent.ts';
+import type { Agent, Realm } from './agent.ts';
 import type { Dom } from './dom.ts';
 import type { HandlerAttributes } from './handler-attributes.ts';
 import { getterOf } from './patching.ts';
 import type { ScriptElements } from './script-elements.ts';
-import { methodOf } from './intrinsics.ts';
+import { mapDelete, mapSet, methodOf } from './intrinsics.ts';
 
 /** Changes the elements that the proxy changed back to what the application wrote. */
 export interface OriginalMarkup {
@@ -14,12 +14,21 @@ export interface OriginalMarkup {
 	restoreCurrentScript(): void;
 }
 
+/** Restores the markup of a document that is still loading, whenever the parser added something. */
+export interface LoadingDocument {
+	/** Called when recorded code starts to run. Until the end of the task, only code can add something. */
+	pause(): void;
+	/** Called at the end of the task. */
+	resume(): void;
+}
+
 /**
  * Applications read their own markup: frameworks compare it with what they would render, and scripts look for elements
  * with a certain attribute. The browser only needs the changes until it has read a script, or compiled a handler. The
  * proxy marks the elements that it changed.
  */
 export function createOriginalMarkup(
+	{ loadingDocuments }: Agent,
 	{ global }: Realm,
 	{ dom, scripts, handlers }: { dom: Dom; scripts: ScriptElements; handlers: HandlerAttributes },
 ): OriginalMarkup {
@@ -29,6 +38,7 @@ export function createOriginalMarkup(
 	const nextSiblingOf = getterOf(global.Node.prototype, 'nextSibling')!;
 	const parentOf = getterOf(global.Node.prototype, 'parentNode')!;
 	const observe = methodOf(MutationObserver.prototype, 'observe');
+	const takeRecords = methodOf(MutationObserver.prototype, 'takeRecords');
 	const disconnect = methodOf(MutationObserver.prototype, 'disconnect');
 	const addListener = methodOf(EventTarget.prototype, 'addEventListener');
 
@@ -56,17 +66,36 @@ export function createOriginalMarkup(
 				for (let i = 0; i < elements.length; i++) {
 					if (!isLoading || isComplete(elements[i]!)) restore(elements[i]!);
 				}
+			};
+			const finish = (): void => {
+				restoreAll(false);
 				if (hasHandlers) handlers.adoptAll(document);
 			};
-			if (readyStateOf(document) !== 'loading') return restoreAll(false);
+			if (readyStateOf(document) !== 'loading') return finish();
 
-			// The browser calls it before it runs the next script.
-			const observer = new MutationObserver(() => restoreAll(true));
-			observe(observer, document, { childList: true, subtree: true });
+			// The browser calls it before it runs the next script, also one that isn't recorded. Recorded code must not trigger
+			// it: the first change that any observer notices decides when the browser calls the application's observers, too.
+			const update = (): void => {
+				restoreAll(true);
+				if (hasHandlers) handlers.adoptAll(document);
+			};
+			const observer = new MutationObserver(update);
+			const resume = (): void => {
+				if (dom.windowOf(document)) observe(observer, document, { childList: true, subtree: true });
+				else mapDelete(loadingDocuments, document);
+			};
+			const pause = (): void => {
+				const isChanged = takeRecords(observer).length > 0;
+				disconnect(observer);
+				if (isChanged) update();
+			};
+			mapSet(loadingDocuments, document, { pause, resume });
+			resume();
 			// Now the document is complete, but modules and deferred scripts didn't run yet.
 			const onReady = (): void => {
 				disconnect(observer);
-				restoreAll(false);
+				mapDelete(loadingDocuments, document);
+				finish();
 			};
 			addListener(document, 'readystatechange', onReady, { once: true });
 		},

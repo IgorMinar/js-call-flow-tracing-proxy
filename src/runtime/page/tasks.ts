@@ -34,6 +34,16 @@ export interface TaskCounter {
 	reenter(task: number): void;
 }
 
+/** What to do when something happens to a task. */
+export interface TaskObserver {
+	/** Called before the first code in a task runs, and when a task goes on that was already over. */
+	onStart(): void;
+	/** Called in microtasks. No code of the application is on the stack then. */
+	onCheckpoint(): void;
+	/** Called when nothing is left to run. */
+	onEnd(): void;
+}
+
 /** Between two reactions of the application there can be microtasks of the browser. It takes at most 12 of them. */
 const MAX_IDLE_MICROTASKS = 12;
 
@@ -47,10 +57,8 @@ const FRAME_TIME_TOLERANCE = 2;
  * Finds out which callbacks ran in the same task. Browsers don't tell that to a page, but a task ends when no microtask
  * is left. So a sentinel microtask queues itself again and again while something happens. Once nothing happened for a
  * while, the task is over. This gave the same tasks as Chromium's own trace events in every page that we tried.
- *
- * @param onCheckpoint Called in each sentinel microtask. No code of the application is on the stack then.
  */
-export function createTaskCounter(queueMicrotask: (callback: Callable) => void, onCheckpoint: () => void): TaskCounter {
+export function createTaskCounter(queueMicrotask: (callback: Callable) => void, observer: TaskObserver): TaskCounter {
 	let task = 0;
 	let isOpen = false;
 	/** Whether microtasks ran since the last callback. */
@@ -62,6 +70,7 @@ export function createTaskCounter(queueMicrotask: (callback: Callable) => void, 
 
 	/** Until nothing happens anymore, the task isn't over. */
 	function open(): void {
+		if (!isOpen) observer.onStart();
 		isOpen = true;
 		idleMicrotasks = 0;
 		if (isSentinelQueued) return;
@@ -70,11 +79,12 @@ export function createTaskCounter(queueMicrotask: (callback: Callable) => void, 
 	}
 
 	function sentinel(): void {
-		onCheckpoint();
+		observer.onCheckpoint();
 		hadCheckpoint = true;
 		if (++idleMicrotasks > MAX_IDLE_MICROTASKS) {
 			isSentinelQueued = false;
 			isOpen = false;
+			observer.onEnd();
 		} else {
 			queueMicrotask(sentinel);
 		}

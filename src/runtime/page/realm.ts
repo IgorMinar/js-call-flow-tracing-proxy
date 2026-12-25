@@ -83,5 +83,5 @@ function installMarkup(agent: Agent, realm: Realm, codeUrls: CodeUrls): void {
 	const scripts = createScriptElements(agent, realm, { dom, codeUrls });
 	const frames = createFrameElements(agent, realm, codeUrls);
 	installMarkupChanges(agent, realm, { dom, scripts, handlers, frames });
-	realm.originalMarkup = createOriginalMarkup(realm, { dom, scripts, handlers });
+	realm.originalMarkup = createOriginalMarkup(agent, realm, { dom, scripts, handlers });
 }

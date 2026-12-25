@@ -1,16 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi, type Mock } from 'vitest';
 import type { Callable } from './intrinsics.ts';
-import { createTaskCounter } from './tasks.ts';
+import { createTaskCounter, type TaskCounter } from './tasks.ts';
 
 describe('createTaskCounter()', () => {
-	function start(): { counter: ReturnType<typeof createTaskCounter>; checkpoint: () => void } {
+	function start(): { counter: TaskCounter; checkpoint: () => void; onStart: Mock; onEnd: Mock } {
 		const microtasks: Callable[] = [];
-		const counter = createTaskCounter(
-			(callback) => microtasks.push(callback),
-			() => {},
-		);
+		const observer = { onStart: vi.fn(), onCheckpoint: () => {}, onEnd: vi.fn() };
+		const counter = createTaskCounter((callback) => microtasks.push(callback), observer);
 		return {
 			counter,
+			...observer,
 			checkpoint() {
 				for (let microtask = microtasks.shift(); microtask; microtask = microtasks.shift()) microtask();
 			},
@@ -18,11 +17,13 @@ describe('createTaskCounter()', () => {
 	}
 
 	it('starts a task when all microtasks are done', () => {
-		const { counter, checkpoint } = start();
+		const { counter, checkpoint, onStart, onEnd } = start();
 		expect(counter.begin('task')).toBe(true);
 		expect(counter.begin('microtask')).toBe(false);
+		expect([onStart, onEnd].map(({ mock }) => mock.calls.length)).toEqual([1, 0]);
 		checkpoint();
 		expect(counter.begin('microtask')).toBe(true);
+		expect([onStart, onEnd].map(({ mock }) => mock.calls.length)).toEqual([2, 1]);
 		expect(counter.current()).toBe(2);
 	});
 

@@ -4,8 +4,13 @@ import type { Open } from '../testing/browsers.ts';
 import { describeInBrowsers, pageWith } from '../testing/browsers.ts';
 
 /** Runs a script with and without the runtime, and returns what it writes with `log()` each time. */
-async function runBoth(open: Open, script: string, body = ''): Promise<{ plain: string[]; traced: string[] }> {
-	const files = pageWith(
+async function runBoth(
+	open: Open,
+	script: string,
+	body = '',
+	otherFiles: Record<string, string> = {},
+): Promise<{ plain: string[]; traced: string[] }> {
+	const page = pageWith(
 		`
 			const lines = [];
 			const log = (...values) => { lines.push(values.map(String).join(' ')); };
@@ -17,6 +22,7 @@ async function runBoth(open: Open, script: string, body = ''): Promise<{ plain: 
 		`,
 		body,
 	);
+	const files = { ...page, ...otherFiles };
 	const results: string[][] = [];
 	for (const path of ['/plain/index.html', '/index.html']) {
 		const { page } = await open({ files, virtualClock: true }, path);
@@ -314,6 +320,106 @@ describeInBrowsers('a traced application', (open, browserName) => {
 		expect(plain).toContain('get attributeFilter');
 		expect(plain).toContain('TypeError');
 		expect(traced).toEqual(plain);
+	});
+
+	it('calls mutation observers in the same order while the page loads', async () => {
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				const observer = new MutationObserver((records) => order.push('observer ' + records.length));
+				observer.observe(document.body, { attributes: true });
+				change('script');
+				document.addEventListener('DOMContentLoaded', () => {
+					change('listener');
+					setTimeout(() => {
+						log(order.join('; '));
+						finish();
+					});
+				});
+			`,
+			`<script>
+				const order = [];
+				const change = (name) => {
+					queueMicrotask(() => order.push(name + ' before'));
+					document.body.title = name;
+					queueMicrotask(() => order.push(name + ' after'));
+				};
+				const first = new MutationObserver((records) => order.push('first ' + records.map(({ target }) => target.nodeName)));
+				first.observe(document, { attributes: true, childList: true, subtree: true });
+			</script>
+			<p onclick="log(2)">x</p>
+			<script>first.disconnect(); first.observe(document.body, { attributes: true, childList: true, subtree: true }); change('second script');</script>`,
+		);
+		expect(plain[0]).toContain('script before; first BODY; observer 1; script after');
+		expect(traced).toEqual(plain);
+	});
+
+	it('sees its own markup in scripts that are not recorded, also while the page loads', async () => {
+		const takeOver = (name: string): string => `
+			for (const element of document.querySelectorAll('[onclick]')) {
+				const code = element.getAttribute('onclick');
+				seen.push('${name}', code, element.getAttributeNames());
+				element.removeAttribute('onclick');
+				element.addEventListener('click', () => seen.push(eval(code)));
+			}
+			seen.push(document.querySelector('[type="module"]').outerHTML);`;
+		const { plain, traced } = await runBoth(
+			open,
+			`
+				addEventListener('load', () => {
+					for (const element of document.querySelectorAll('div *')) element.click();
+					log(seen.join('; '));
+					finish();
+				});
+			`,
+			`<div>
+				<script>const seen = [];</script>
+				<script type="module">() => 1</script>
+				<p id="first" onclick="'before ' + this.id"></p>
+				<script src="/plain/sync.js"></script>
+				<i onclick="'after'"></i>
+				<script>document.write('<b onclick="1"></b><script src="/plain/sync.js"><\\/script><u onclick="2"></u>');</script>
+				<s onclick="'before the last one'"></s>
+				<script async src="/plain/async.js"></script>
+				<link rel="stylesheet" href="/slow.css">
+			</div>`,
+			{ '/sync.js': takeOver('sync'), '/async.js': takeOver('async'), '/slow.css': '' },
+		);
+		const inModule = '<script type="module">() => 1</script>';
+		expect(plain[0]).toContain(`sync; 'before ' + this.id; id,onclick; ${inModule}; `);
+		expect(plain[0]).toContain(`async; 2; onclick; async; 'before the last one'; onclick; ${inModule}; `);
+		expect(traced).toEqual(plain);
+	});
+
+	it('runs as many tasks as it wants while the page loads', async () => {
+		const { page } = await open({
+			prelude: `
+				let searches = 0;
+				const { querySelectorAll } = Document.prototype;
+				Document.prototype.querySelectorAll = function () {
+					searches++;
+					return Reflect.apply(querySelectorAll, this, arguments);
+				};`,
+			files: {
+				'/slow.js': '',
+				...pageWith(
+					'',
+					`<script>
+						const { port1, port2 } = new MessageChannel();
+						let tasks = 0;
+						port1.onmessage = () => {
+							if (++tasks < 100) return port2.postMessage('');
+							document.documentElement.dataset.done = searches;
+						};
+						port2.postMessage('');
+					</script><script src="/slow.js"></script>`,
+				),
+			},
+		});
+		const root = page.locator('html[data-done]');
+		await root.waitFor({ state: 'attached', timeout: 10_000 });
+		// The runtime only looks for changed elements when the parser added something.
+		expect(Number(await root.getAttribute('data-done'))).toBeLessThan(10);
 	});
 
 	it('can add properties to `Object.prototype`', async () => {

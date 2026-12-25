@@ -8,9 +8,9 @@ import { createOwnListeners, type OwnListeners } from './own-listeners.ts';
 import type { EvalReplacement } from './eval.ts';
 import { createEventLog, type EventLog } from './event-log.ts';
 import { createEventRegistry, type EventRegistry } from './event-registry.ts';
-import type { OriginalMarkup } from './original-markup.ts';
+import type { LoadingDocument, OriginalMarkup } from './original-markup.ts';
 import type { Originals } from './patching.ts';
-import { append, apply, floor, methodOf, min, type Callable } from './intrinsics.ts';
+import { append, apply, floor, mapForEach, methodOf, min, type Callable } from './intrinsics.ts';
 import { createStack, type ExternalCause, type Stack, type TurnSource } from './stack.ts';
 import { createTrust, type Trust } from './trusted-types.ts';
 import { createTaskCounter, type FrameCallback, type Phase, type TaskCounter } from './tasks.ts';
@@ -96,6 +96,7 @@ export interface Agent {
 	nextActivation(): number;
 	/** Trusted Types policies, by the realm's `trustedTypes`. A realm can't create the same policy twice. */
 	readonly policies: WeakMap<object, unknown>;
+	readonly loadingDocuments: Map<Document, LoadingDocument>;
 	addRealm(global: RealmGlobal, kind: 'window' | 'iframe' | 'worker'): Realm;
 	/** Called when a window that has the runtime shows another document. */
 	updateRealm(realm: Realm): void;
@@ -128,6 +129,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 	const ownListeners = createOwnListeners(global);
 	const eventRegistry = createEventRegistry();
 	const policies = new WeakMap<object, unknown>();
+	const loadingDocuments = new Map<Document, LoadingDocument>();
 	const realmMessages: (ControlMessage & { type: 'realm' })[] = [];
 
 	let isFlushScheduled = false;
@@ -147,10 +149,14 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 	connection.sendMessage({ type: 'agent', kind: config.agent, url: global.location.href });
 
 	const log = createEventLog(connection);
-	const tasks = createTaskCounter(queueMicrotask, () => {
-		if (stack.isIdle()) return;
-		stack.unwindAll();
-		endRoot();
+	const tasks = createTaskCounter(queueMicrotask, {
+		onStart: () => mapForEach(loadingDocuments, (document) => document.pause()),
+		onCheckpoint() {
+			if (stack.isIdle()) return;
+			stack.unwindAll();
+			endRoot();
+		},
+		onEnd: () => mapForEach(loadingDocuments, (document) => document.resume()),
 	});
 	const clock = config.virtualClock ? createClock(() => now() + (exactTimeOrigin - timeOrigin)) : undefined;
 	const stack = createStack(log, {
@@ -230,6 +236,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 		connection,
 		originals,
 		policies,
+		loadingDocuments,
 		dom: captureDom(global),
 		evalReplacements: new WeakMap(),
 		blobTexts: new WeakMap(),

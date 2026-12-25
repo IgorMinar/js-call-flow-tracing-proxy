@@ -317,8 +317,8 @@ export function installHooks(agent: Agent, realm: Realm): void {
 		__ftD: (activation: Activation, iterable: unknown) => wrapIterable(activation, iterable, true),
 		__ftO: (activation: Activation, iterable: unknown) => wrapIterable(activation, iterable, false),
 		__ftS(fn: number) {
-			realm.originalMarkup?.restoreCurrentScript();
 			stack.beginScript(agent.dynamicCode.causeOf(fn) ?? realm.scriptSource, fn);
+			realm.originalMarkup?.restoreCurrentScript();
 		},
 		__ftZ: stack.endScript,
 		__ftV: (callee: unknown, code: unknown) =>

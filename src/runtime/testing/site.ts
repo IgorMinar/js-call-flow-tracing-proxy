@@ -30,6 +30,8 @@ export interface SiteOptions {
 	delay?: number;
 	/** Headers for every document. */
 	headers?: Record<string, string>;
+	/** Code that runs before the runtime in every document. */
+	prelude?: string;
 	/** Requests to paths that start with `/plain/` get the files without any change. */
 	runtimeCode: string;
 	/** Called for each new connection, before anything else. */
@@ -111,6 +113,7 @@ class FunctionTable {
 /** Starts a site on a free port. */
 export async function startSite(options: SiteOptions): Promise<Site> {
 	const { files, virtualClock = false, values = false, runtimeCode, config = {}, headers = {}, delay = 0 } = options;
+	const { prelude = '' } = options;
 	const table = new FunctionTable(values);
 	const scripts = createPageScripts({ runtimeCode, config: { path: RESERVED_PATH, virtualClock, values, ...config } });
 
@@ -135,7 +138,7 @@ export async function startSite(options: SiteOptions): Promise<Site> {
 			response.end(isPlain ? file : prepareScript(file, isWorker, table, scripts));
 		} else {
 			response.writeHead(200, { 'content-type': 'text/html;charset=utf-8', ...headers });
-			response.end(isPlain ? file : prepareDocument(file, table, scripts));
+			response.end(isPlain ? file : prepareDocument(file, table, scripts, prelude));
 		}
 	}
 
@@ -251,7 +254,7 @@ function prepareScript(source: string, isWorker: boolean, table: FunctionTable, 
 	return prependToScript(isWorker ? scripts.worker : scripts.guard, table.instrument(source, kind), kind);
 }
 
-function prepareDocument(html: string, table: FunctionTable, scripts: PageScripts): string {
+function prepareDocument(html: string, table: FunctionTable, scripts: PageScripts, prelude: string): string {
 	const instrumented = html.replace(
 		/(<script(?![^>]*\bsrc=)([^>]*)>)([^]*?)<\/script>| (on\w+)="([^"]*)"/g,
 		(_text, tag: string | undefined, attributes: string, source: string, handler: string, handlerCode: string) => {
@@ -265,7 +268,7 @@ function prepareDocument(html: string, table: FunctionTable, scripts: PageScript
 		},
 	);
 	const nonce = /nonce="(\w+)"/.exec(html)?.[0] ?? '';
-	const runtime = `<script ${nonce}>${escapeForInlineScript(scripts.document)}</script>`;
+	const runtime = `<script ${nonce}>${escapeForInlineScript(prelude + scripts.document)}</script>`;
 	return instrumented.replace(/^(<!doctype html>)?/i, (doctype) => doctype + runtime);
 }
 

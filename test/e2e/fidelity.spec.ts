@@ -142,6 +142,33 @@ describe.each(BROWSERS)('An application in %s', (browser) => {
 		expect(recording.info.warnings.join('\n')).toContain('The runtime is missing in ');
 	});
 
+	it('sees its own markup in scripts that run without instrumentation', async () => {
+		const takeOver = `
+			for (const element of document.querySelectorAll('[onclick]')) {
+				const code = element.getAttribute('onclick');
+				seen.push(element.outerHTML);
+				element.removeAttribute('onclick');
+				element.addEventListener('click', () => calls.push(eval(code)));
+			}`;
+		const { original, recorded, recording } = await runBoth(
+			{
+				'/': page(
+					`for (const element of document.querySelectorAll('b')) element.click();
+					return [seen, calls];`,
+					`<script>const seen = [], calls = [];</script>
+					<main><b onclick="1"></b><script src="/library.js"></script>
+					<b onclick="2"></b><svg><script>${takeOver}</script></svg>
+					<b onclick="3"></b><script>/* __ftX( */${takeOver}</script></main>`,
+				),
+				'/library.js': takeOver,
+			},
+			{ exclude: (url) => url.includes('library') },
+		);
+		expect(recorded).toEqual(original);
+		expect(original).toHaveProperty([1], [1, 2, 3]);
+		expect(recording.info.warnings.filter((warning) => warning.includes('instrument'))).toHaveLength(2);
+	});
+
 	it('can fail, and the recording says so', async () => {
 		const { recording } = await runBoth({
 			'/': page(`setTimeout(() => { throw new Error('nobody catches this'); });
