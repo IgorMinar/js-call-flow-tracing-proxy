@@ -61,6 +61,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				describe(Promise.prototype, 'then');
 				describe(Performance.prototype, 'now');
 				describe(Performance.prototype, 'timeOrigin');
+				describe(AbortSignal, 'timeout');
 				describe(Function.prototype, 'toString');
 				log(MutationObserver.prototype.constructor === MutationObserver, Date.prototype.constructor === Date);
 				log((() => {}).constructor === Function, new Date() instanceof Date, Function('') instanceof Function);
@@ -96,6 +97,8 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				attempt(() => Worker('x'));
 				attempt(() => Performance.prototype.now.call({}));
 				attempt(() => Performance.prototype.timeOrigin);
+				attempt(() => AbortSignal.timeout());
+				attempt(() => AbortSignal.timeout(-1));
 				attempt(() => document.body.setAttribute('1', 'x'));
 				attempt(() => document.body.setAttribute('onclick'));
 				attempt(() => Function.prototype.toString.call({}));

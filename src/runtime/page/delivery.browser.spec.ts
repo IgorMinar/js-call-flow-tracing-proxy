@@ -239,6 +239,39 @@ describeInBrowsers('the virtual clock', (open) => {
 		expect(problems).toEqual([]);
 	});
 
+	it('never shows a callback that less time than its delay has passed', async () => {
+		const { shortest } = await evaluate(`async () => {
+			const timers = {
+				setTimeout: (callback) => setTimeout(callback, 5),
+				text: (callback) => setTimeout(callback, '5'),
+				setInterval(callback) { const id = setInterval(() => { clearInterval(id); callback(); }, 5); },
+				abort: (callback) => { AbortSignal.timeout(5).onabort = callback; },
+				rejection: (callback) => { fetch('/slow', { signal: AbortSignal.timeout(5) }).catch(callback); },
+			};
+			if (window.scheduler?.postTask) timers.postTask = (callback) => scheduler.postTask(callback, { delay: 5 });
+			if (window.requestIdleCallback) {
+				timers.idle = (callback) => {
+					const isBusy = () => { if (callback) { for (const start = real(); real() - start < 2;); setTimeout(isBusy); } };
+					isBusy();
+					requestIdleCallback((deadline) => { if (deadline.didTimeout) callback(); else callback(Infinity); callback = null; }, { timeout: 5 });
+				};
+			}
+			const shortest = {};
+			for (const name in timers) {
+				shortest[name] = Infinity;
+				for (let i = 0; i < 15; i++) {
+					// Each reading moves the clock a bit, up to the real time.
+					for (const start = real(); real() - start < 1;) performance.now();
+					const start = performance.now();
+					const skipped = await new Promise((resolve) => timers[name](resolve));
+					if (skipped !== Infinity) shortest[name] = Math.min(shortest[name], performance.now() - start);
+				}
+			}
+			return { shortest: Object.entries(shortest).filter(([, elapsed]) => elapsed < 5) };
+		}`);
+		expect(shortest).toEqual([]);
+	});
+
 	it('lets an application wait in a loop', async () => {
 		const { waited } = await evaluate(`async () => {
 			const start = real();

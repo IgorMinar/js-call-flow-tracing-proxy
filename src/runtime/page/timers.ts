@@ -1,6 +1,17 @@
 import type { Agent, Realm, RunOptions } from './agent.ts';
-import { findOwner, replaceMethod } from './patching.ts';
-import { apply, isCallable, mapDelete, mapGet, mapSet, toDomString, type Callable } from './intrinsics.ts';
+import { findOwner, getterOf, replaceMethod } from './patching.ts';
+import {
+	apply,
+	floor,
+	isCallable,
+	isObject,
+	mapDelete,
+	mapGet,
+	mapSet,
+	methodOf,
+	toDomString,
+	type Callable,
+} from './intrinsics.ts';
 import type { TurnSource } from './stack.ts';
 import type { Phase } from './tasks.ts';
 
@@ -26,6 +37,20 @@ export function installTimers(agent: Agent, realm: Realm): void {
 		return { kind, reg: stack.register(kind), realm: realm.id, phase };
 	}
 
+	/**
+	 * An application that looks at the clock expects that at least the delay has passed. Returns a function that makes
+	 * sure of it when the timer is due, also if it repeats.
+	 */
+	function startTimer(delay: unknown): () => void {
+		const time = typeof delay === 'number' || typeof delay === 'string' ? floor(+delay) : 0;
+		const wait = time > 0 && time <= MAX_DELAY ? time : 0;
+		let dueTime = clock ? clock.peek() + wait : 0;
+		return () => {
+			clock?.advanceTo(dueTime);
+			dueTime += wait;
+		};
+	}
+
 	function replaceTimer(name: string, kindName: string, repeats: boolean): void {
 		const kind = log.stringId(kindName);
 		replace(name, (native) => ({
@@ -37,13 +62,7 @@ export function installTimers(agent: Agent, realm: Realm): void {
 				if (isCode) {
 					args[0] = trust.scriptLike(callback, dynamicCode.instrumentTimer(toDomString(callback), source));
 				} else if (isCallable(callback)) {
-					const delay = typeof args[1] === 'number' && args[1] > 0 && args[1] <= MAX_DELAY ? args[1] : 0;
-					let dueTime = clock ? clock.peek() + delay : 0;
-					// An application that looks at the clock expects that at least the delay has passed.
-					const prepare = () => {
-						clock?.advanceTo(dueTime);
-						dueTime += delay;
-					};
+					const prepare = startTimer(args[1]);
 					args[0] = function (this: unknown, ...callbackArgs: unknown[]) {
 						if (!repeats) mapDelete(timers, id);
 						return agent.run(source, callback, this, callbackArgs, { prepare });
@@ -78,8 +97,8 @@ export function installTimers(agent: Agent, realm: Realm): void {
 		phase: Phase,
 		{
 			pending,
-			optionsFor,
-		}: { pending?: Pending; optionsFor?: (callbackArgs: unknown[], registeredIn: number) => RunOptions } = {},
+			prepareOptions,
+		}: { pending?: Pending; prepareOptions?: (args: unknown[]) => (callbackArgs: unknown[]) => RunOptions } = {},
 	): void {
 		const kind = log.stringId(kindName);
 		replaceMethod(originals, owner, name, (native) => ({
@@ -87,10 +106,10 @@ export function installTimers(agent: Agent, realm: Realm): void {
 				const callback = args[0];
 				if (!isCallable(callback)) return apply(native, this, args);
 				const source = register(kind, phase);
-				const registeredIn = tasks.current();
+				const optionsFor = prepareOptions?.(args);
 				args[0] = function (this: unknown, ...callbackArgs: unknown[]) {
 					if (pending) mapDelete(pending, id);
-					return agent.run(source, callback, this, callbackArgs, optionsFor?.(callbackArgs, registeredIn));
+					return agent.run(source, callback, this, callbackArgs, optionsFor?.(callbackArgs));
 				};
 				const id: unknown = apply(native, this, args);
 				if (pending) mapSet(pending, id, source.reg);
@@ -106,21 +125,58 @@ export function installTimers(agent: Agent, realm: Realm): void {
 
 	replaceScheduler(findOwner(global, 'requestAnimationFrame'), 'requestAnimationFrame', 'raf', 'frame', {
 		pending: frames,
-		optionsFor(callbackArgs, registeredIn) {
-			const frameTime = (callbackArgs[0] as number) + realm.clockOffset;
-			const prepare = () => {
-				if (clock) callbackArgs[0] = clock.frameTime(tasks.current()) - realm.clockOffset;
+		prepareOptions() {
+			const registeredIn = tasks.current();
+			return (callbackArgs) => {
+				const frameTime = (callbackArgs[0] as number) + realm.clockOffset;
+				const prepare = () => {
+					if (clock) callbackArgs[0] = clock.frameTime(tasks.current()) - realm.clockOffset;
+				};
+				return { frameCallback: { frameTime, registeredIn }, prepare };
 			};
-			return { frameCallback: { frameTime, registeredIn }, prepare };
 		},
 	});
 	replaceCancel('cancelAnimationFrame', frames);
 
+	const isTimedOut = getterOf(global.IdleDeadline?.prototype, 'didTimeout')!;
 	replaceScheduler(findOwner(global, 'requestIdleCallback'), 'requestIdleCallback', 'idle', 'task', {
 		pending: idleCallbacks,
+		prepareOptions(args) {
+			const prepare = startTimer(readOptions(args, ['timeout']).timeout);
+			return (callbackArgs) => (isTimedOut(callbackArgs[0]) ? { prepare } : {});
+		},
 	});
 	replaceCancel('cancelIdleCallback', idleCallbacks);
 
 	replaceScheduler(findOwner(global, 'queueMicrotask'), 'queueMicrotask', 'microtask', 'microtask');
-	replaceScheduler(global.Scheduler?.prototype, 'postTask', 'post-task', 'task');
+	replaceScheduler(global.Scheduler?.prototype, 'postTask', 'post-task', 'task', {
+		prepareOptions(args) {
+			const prepare = startTimer(readOptions(args, ['delay', 'priority', 'signal']).delay);
+			return () => ({ prepare });
+		},
+	});
+
+	if (!clock) return;
+	const addListener = methodOf(global.EventTarget.prototype, 'addEventListener');
+	replaceMethod(originals, global.AbortSignal, 'timeout', (native) => ({
+		timeout(this: unknown, ...args: unknown[]) {
+			const signal: AbortSignal = apply(native, this, args);
+			const prepare = startTimer(args[0]);
+			// Whatever else the signal ends, such as a `fetch()`, the application only hears about it after this.
+			addListener(signal, 'abort', () => {
+				clock.advance();
+				prepare();
+			});
+			return signal;
+		},
+	}));
+}
+
+/** Reads the options in the second argument once, and in the same order as the browser, because they can have getters. */
+function readOptions(args: unknown[], names: string[]): Record<string, unknown> {
+	const options = { __proto__: null } as unknown as Record<string, unknown>;
+	const given = args[1];
+	if (!isObject(given)) return options;
+	for (let i = 0; i < names.length; i++) options[names[i]!] = (given as Record<string, unknown>)[names[i]!];
+	return (args[1] = options);
 }
