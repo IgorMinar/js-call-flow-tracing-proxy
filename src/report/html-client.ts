@@ -623,7 +623,7 @@ export function renderReport(data: ReportData): void {
 			el(
 				'p',
 				{ class: 'muted' },
-				'These places also differ between recordings of the same version, for example because a response took longer. So they say nothing about A and B.',
+				'Recordings of the same version also differ there or in other repeated code, for example because a response took longer. So these differences can be noise.',
 			),
 			el(
 				'details',

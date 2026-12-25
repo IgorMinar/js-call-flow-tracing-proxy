@@ -131,7 +131,10 @@ export interface DiffReport {
 	 * depends on time, and small differences in code that varies from run to run can be a coincidence.
 	 */
 	repeats: RepeatDifference[];
-	/** Differences that also appear between recordings of the same mode, by the place where they appear. */
+	/**
+	 * Differences that can be noise, by the place where they appear: recordings of the same mode also differ there, or in
+	 * other repeated code.
+	 */
 	noise: { path: PathStep[]; count: number }[];
 	/** Scripts that only one mode loaded, and functions that couldn't be matched. */
 	unmatched: { scriptsOnlyInA: string[]; scriptsOnlyInB: string[]; functionsOnlyInA: number; functionsOnlyInB: number };

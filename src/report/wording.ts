@@ -52,7 +52,7 @@ export function verdictDetails(report: DiffReport): string {
 	}
 	if (noise.length > 0) {
 		sentences.push(
-			`Ignored ${count(noise.length, 'difference')} that also ${noise.length === 1 ? 'shows' : 'show'} up between recordings of the same version.`,
+			`Ignored ${count(noise.length, 'difference')} that can be noise, because recordings of the same version also differ there or in other repeated code.`,
 		);
 	}
 	const warnings = new Set([...a.warnings, ...b.warnings]).size;

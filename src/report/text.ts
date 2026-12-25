@@ -204,7 +204,10 @@ class TextReport {
 	#noise(): void {
 		const { noise } = this.#report;
 		if (noise.length === 0) return;
-		this.#lines.push('', `ignored: ${noise.length}, because they also differ between recordings of the same version`);
+		this.#lines.push(
+			'',
+			`ignored: ${noise.length}, because recordings of the same version also differ there or in other repeated code`,
+		);
 		const places = new Map<string, number>();
 		for (const { path } of noise) {
 			const step = path.find(({ type }) => type === 'call') ?? path[0];
