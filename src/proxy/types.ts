@@ -53,6 +53,8 @@ export interface ProxyOptions {
 	runtime: { code: string } & Partial<Omit<RuntimeConfig, 'path' | 'agent'>>;
 	/** Scripts whose URL matches aren't instrumented. */
 	exclude?: (url: string) => boolean;
+	/** Delays each response to `fetch()` and `XMLHttpRequest` by up to 300 ms, at random. */
+	varyLatency?: boolean;
 	/** Hosts whose invalid upstream certificates are accepted. Loopback hosts always are. */
 	insecureUpstreams?: string[];
 	/**

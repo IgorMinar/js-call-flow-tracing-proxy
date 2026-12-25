@@ -26,6 +26,11 @@ export const CONTENT_OPTIONS: readonly OptionDefinition[] = [
 		description:
 			"Don't change the clock. By default, it stands still while a function runs, so that recordings repeat.",
 	},
+	{
+		name: 'vary-latency',
+		description:
+			'Delay each response to fetch() and XMLHttpRequest by up to 300 ms, at random. For versions whose servers are not equally fast.',
+	},
 ];
 
 export const BROWSER_OPTIONS: readonly OptionDefinition[] = [
@@ -46,6 +51,7 @@ export function readContentOptions(args: ParsedArguments): RecordingOptions {
 	return {
 		values: args.has('values'),
 		virtualClock: !args.has('real-clock'),
+		varyLatency: args.has('vary-latency'),
 		...(args.has('exclude') && { exclude: matchesUrl(args.getAll('exclude')) }),
 	};
 }

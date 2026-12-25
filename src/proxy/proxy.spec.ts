@@ -10,7 +10,16 @@ import zlib from 'node:zlib';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { WebSocket, type ClientOptions } from 'ws';
 import { startProxy } from './proxy.ts';
-import { DOCUMENT, FETCH, MODULE, openSecureTunnel, openTunnel, SCRIPT, send } from './testing/client.ts';
+import {
+	DOCUMENT,
+	FETCH,
+	MODULE,
+	openSecureTunnel,
+	openTunnel,
+	SCRIPT,
+	send,
+	type ClientOptions as RequestOptions,
+} from './testing/client.ts';
 import { startOrigin, type Website } from './testing/origin.ts';
 import { createTestTools, testUpstream } from './testing/tools.ts';
 import type { ProxyOptions } from './types.ts';
@@ -423,6 +432,56 @@ test.each(['h2', 'http/1.1'] as const)('a request ends when the browser leaves (
 	await expect(slow).rejects.toThrow();
 	await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(2));
 	expect(warnings).toEqual([]);
+});
+
+describe('with varied latency', () => {
+	/** Much longer than a request takes on a slow computer. */
+	const LONG_DELAY = 1500;
+	const makeDelaysLong = (): void => void vi.spyOn(Math, 'random').mockReturnValue(LONG_DELAY / 300);
+	const website: Website = {
+		'/index.html': { type: 'text/html', body: '<p>' },
+		'/a.js': { body: 'a()' },
+		'/data': { type: 'application/json', body: '{}' },
+	};
+	afterEach(() => void vi.restoreAllMocks());
+
+	test('only the responses to fetch() and XMLHttpRequest wait', async () => {
+		const { proxy, app } = await setUp(website, { varyLatency: true });
+		makeDelaysLong();
+		const finished: string[] = [];
+		const start = performance.now();
+		const load = async (path: string, headers: NonNullable<RequestOptions['headers']>): Promise<void> => {
+			await (await send(proxy, app + path, { headers })).text();
+			finished.push(path);
+		};
+		await Promise.all([load('/data', FETCH), load('/a.js', SCRIPT).then(() => load('/index.html', DOCUMENT))]);
+		expect(finished).toEqual(['/a.js', '/index.html', '/data']);
+		expect(performance.now() - start).toBeGreaterThan(LONG_DELAY - 10);
+	});
+
+	test('nothing waits without the option', async () => {
+		const { proxy, app } = await setUp(website);
+		makeDelaysLong();
+		const start = performance.now();
+		await (await send(proxy, `${app}/data`, { headers: FETCH })).text();
+		expect(performance.now() - start).toBeLessThan(LONG_DELAY);
+	});
+
+	test('a request can still be canceled', async () => {
+		const closed = vi.fn();
+		const { proxy, app, origin, warnings } = await setUp(
+			{ '/data': (_request, response) => void response.on('close', closed).write('{') },
+			{ varyLatency: true },
+		);
+		makeDelaysLong();
+		const browser = new AbortController();
+		const data = send(proxy, `${app}/data`, { headers: FETCH, signal: browser.signal });
+		await vi.waitFor(() => expect(origin.requestFor('/data')).toBeDefined());
+		browser.abort();
+		await expect(data).rejects.toThrow();
+		await vi.waitFor(() => expect(closed).toHaveBeenCalled());
+		expect(warnings).toEqual([]);
+	});
 });
 
 test('a response that breaks off is broken for the browser, too', async () => {

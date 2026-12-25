@@ -35,6 +35,12 @@ export interface RecordingOptions {
 	virtualClock?: boolean;
 	/** Scripts whose URL matches run unchanged, and aren't in the recording. */
 	exclude?: (url: string) => boolean;
+	/**
+	 * Delays each response to `fetch()` and `XMLHttpRequest` by up to 300 ms, at random. If one version is always slower,
+	 * a race between a response and a timer can always end in another way there. With this, it ends in both ways in both
+	 * versions, so it counts as noise. Off by default, because it also hides what only happens after such a race.
+	 */
+	varyLatency?: boolean;
 	/** Cancels the recording. The promise then rejects with the signal's reason, and only finished recordings stay. */
 	signal?: AbortSignal;
 	/** Called when a recording starts. */
@@ -263,7 +269,7 @@ interface RecordingTarget {
 /** Starts a proxy, and a recorder that gets its events. */
 async function startRecording(
 	{ instrumenter, sourceMaps, runtimeCode }: RecordingTools,
-	{ values = false, virtualClock = true, exclude }: RecordingOptions,
+	{ values = false, virtualClock = true, varyLatency = false, exclude }: RecordingOptions,
 	target: RecordingTarget,
 ): Promise<{ recorder: Recorder; proxy: ProxyHandle }> {
 	const { folder, url, label, target: origin, port, hasPassword = false } = target;
@@ -277,7 +283,7 @@ async function startRecording(
 			tool: `${TOOL_NAME} ${TOOL_VERSION}`,
 			label,
 			...(url !== undefined && { url: withoutCredentials(url) }),
-			options: { virtualClock, values },
+			options: { virtualClock, values, varyLatency },
 		},
 		instrumenter,
 		sourceMaps,
@@ -288,6 +294,7 @@ async function startRecording(
 			...(origin !== undefined && { target: origin }),
 			...(port !== undefined && { port }),
 			...(exclude && { exclude: (scriptUrl) => exclude(toOriginalUrl(scriptUrl)) }),
+			varyLatency,
 			...(hasPassword && {
 				credentials: { username: TOOL_NAME, password: randomBytes(16).toString('hex') },
 			}),

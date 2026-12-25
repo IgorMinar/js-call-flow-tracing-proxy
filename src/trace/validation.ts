@@ -81,7 +81,7 @@ const RECORDING_INFO = record({
 	browser: optional(text),
 	startedAt: text,
 	durationMs: amount,
-	options: record({ virtualClock: flag, values: flag }),
+	options: record({ virtualClock: flag, values: flag, varyLatency: optional(flag) }),
 	agents: list(
 		record({ id: count, kind: text, url: text, realms: list(record({ id: count, url: text, kind: text })) }),
 	),

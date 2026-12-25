@@ -60,6 +60,7 @@ export async function startProxy(options: ProxyOptions, upstreamSettings?: Upstr
 		secret: randomBytes(16).toString('hex'),
 		target,
 		isExcluded: options.exclude ?? (() => false),
+		varyLatency: options.varyLatency ?? false,
 		warn,
 		warnAboutFailure(url, reason) {
 			if (failedUrls.has(url)) return;

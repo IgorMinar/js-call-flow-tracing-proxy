@@ -91,7 +91,8 @@ export interface RecordingInfo {
 	browser?: string;
 	startedAt: string;
 	durationMs: number;
-	options: { virtualClock: boolean; values: boolean };
+	/** `varyLatency` is missing in recordings that were made before this option existed. */
+	options: { virtualClock: boolean; values: boolean; varyLatency?: boolean };
 	agents: AgentInfo[];
 	/** True when events are missing, for example because the browser closed before the last batch was sent. */
 	incomplete: boolean;

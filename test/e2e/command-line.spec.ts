@@ -154,6 +154,28 @@ describe('The command line in chromium', () => {
 		expect(recording.readSourceMap(scripts[0]!.hash)).toBe(map);
 	});
 
+	it('can delay responses at random', { timeout: TIMEOUT }, async () => {
+		// The chance that ten delays of up to 300 ms are all shorter than 30 ms is 1 in 10 billion.
+		const code = `
+			const load = async () => {
+				const start = performance.now();
+				await (await fetch('/data')).text();
+				return performance.now() - start;
+			};
+			function wasDelayed() {}
+			Promise.all(Array.from({ length: 10 }, load)).then((times) => Math.max(...times) > 30 && wasDelayed());`;
+		const origin = await startOrigin({
+			'/': { body: '<!doctype html><script src="/app.js"></script>' },
+			'/app.js': { body: code },
+			'/data': { type: 'application/json', body: '{}' },
+		});
+		cleanups.push(() => origin.close());
+		const out = inFolder('delayed');
+		await run('record', `http://127.0.0.1:${origin.port}/`, '--out', out, '--real-clock', '--vary-latency');
+		expect((await run('show', `${out}/1`)).stdout).toContain('wasDelayed (app.js:');
+		expect(readRecording(`${out}/1`).info.options).toEqual({ virtualClock: false, values: false, varyLatency: true });
+	});
+
 	it('explains why an application cannot be recorded', { timeout: TIMEOUT }, async () => {
 		const app = await startApp('widgets');
 		await app.close();

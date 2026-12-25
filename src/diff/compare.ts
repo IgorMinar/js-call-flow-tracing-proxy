@@ -277,6 +277,16 @@ function noteDifferentSettings(a: Recording[], b: Recording[], notes: string[]):
 			'Only some of the recordings used the virtual clock, so code that reads the time can behave differently.',
 		);
 	}
+	const withVariedLatency = all.filter(({ info }) => info.options.varyLatency).length;
+	if (withVariedLatency === all.length) {
+		notes.push(
+			'All recordings used --vary-latency, so a difference that depends on how long a response takes can be ignored as noise.',
+		);
+	} else if (withVariedLatency > 0) {
+		notes.push(
+			'Only some of the recordings used --vary-latency, so code that waits for a response can behave differently.',
+		);
+	}
 	const browsers = [...new Set(all.map(({ info }) => info.browser ?? 'unknown browser'))];
 	if (browsers.length > 1) notes.push(`The recordings were made with different browsers: ${browsers.join(', ')}.`);
 }

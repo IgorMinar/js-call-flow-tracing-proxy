@@ -1095,6 +1095,17 @@ describe('compareRecordings', () => {
 				'The recordings were made with different browsers: unknown browser, firefox.',
 			]);
 		});
+
+		it('comes with a note about varied latency', () => {
+			const withOption = (varyLatency: boolean): Recording[] =>
+				repeat({ ...a, info: { ...a.info, options: { ...a.info.options, varyLatency } } });
+			const notesFor = (modeA: Recording[], modeB: Recording[]): string[] => compareRecordings(modeA, modeB).notes;
+			expect(notesFor(withOption(true), withOption(true))).toEqual([expect.stringContaining('noise')]);
+			const different = [expect.stringMatching(/^Only some of the recordings used --vary-latency/)];
+			expect(notesFor(withOption(true), withOption(false))).toEqual(different);
+			expect(notesFor(repeat(a), withOption(true))).toEqual(different);
+			expect(notesFor(withOption(false), repeat(a))).toEqual([]);
+		});
 	});
 
 	it('lists what only one mode has, without what is hidden', () => {

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Http2ServerRequest } from 'node:http2';
 import { pipeline, Readable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { TRUSTED_TYPES_POLICY } from '../runtime/protocol.ts';
 import { canDecode, contentCodings, decodeBody, readUpTo } from './body.ts';
 import { encodingFromContentType } from './charset.ts';
@@ -50,6 +51,7 @@ export interface ExchangeContext {
 	/** Reverse mode. */
 	target: URL | undefined;
 	isExcluded: (url: string) => boolean;
+	varyLatency: boolean;
 	warn: (message: string) => void;
 	/** Warns about a request that failed, but only once for each URL. The reason comes after the URL. */
 	warnAboutFailure: (url: string, reason: string) => void;
@@ -64,6 +66,9 @@ export interface ExchangeContext {
 
 /** Scripts have to be complete before they can be instrumented. A larger file goes to the browser as it is. */
 const MAX_SCRIPT_SIZE = 32 * 1024 * 1024;
+
+/** In milliseconds. The difference between two servers is rarely larger. */
+const MAX_ADDED_LATENCY = 300;
 
 export class Exchange {
 	readonly #context: ExchangeContext;
@@ -120,6 +125,9 @@ export class Exchange {
 		const pagesAreSynced = this.#isAddedScript() ? this.#context.syncPages() : undefined;
 		const upstreamResponse = await this.#send(headers);
 		await pagesAreSynced;
+		if (this.#context.varyLatency && this.#requestContext.isData) {
+			await sleep(Math.random() * MAX_ADDED_LATENCY, undefined, { signal: this.#browserLeft.signal });
+		}
 		const responseHeadersToSend = responseHeaders(upstreamResponse);
 		if (target) {
 			const userAgent = this.#request.headers['user-agent'];
