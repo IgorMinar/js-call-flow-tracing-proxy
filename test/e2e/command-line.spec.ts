@@ -108,7 +108,7 @@ describe('The command line in chromium', () => {
 		cleanups.push(close);
 		const page = await context.newPage();
 		await page.goto(pathToFileURL(html).href);
-		await expect.poll(() => page.locator('body').innerText()).toContain('only A calls draw');
+		await page.getByText('only A calls draw').first().waitFor();
 	});
 
 	it('records, compares and shows in separate steps', { timeout: TIMEOUT }, async () => {

@@ -194,8 +194,7 @@ describe.each([
 		expect(await link.innerText()).toBe('src/cart.ts:22:2');
 		await link.focus();
 		await page.keyboard.press('Enter');
-		const mark = page.locator('#files mark');
-		await expect.poll(() => mark.evaluate((element) => element === document.activeElement)).toBe(true);
+		const mark = page.locator('#files mark:focus');
 		expect(await mark.innerText()).toBe('render');
 		expect(await page.locator('#files .marked .number').innerText()).toBe('22');
 		expect(problems).toEqual([]);
