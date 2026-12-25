@@ -645,7 +645,10 @@ export function renderReport(data: ReportData): void {
 				{},
 				`${count(unmatched.functionsOnlyInA, 'function')} of A and ${unmatched.functionsOnlyInB} of B have no counterpart in the other version.`,
 			),
-		data.transparent.length > 0 && [el('h3', {}, 'Scripts that were left out on request'), linkList(data.transparent)],
+		data.transparent.length > 0 && [
+			el('h3', {}, 'Scripts that were left out on request, completely or in part'),
+			linkList(data.transparent),
+		],
 	].filter((item) => item !== false);
 	if (oneSided.length > 0) section('unmatched', "Code that wasn't compared", oneSided);
 

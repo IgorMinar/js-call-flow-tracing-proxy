@@ -226,5 +226,5 @@ only in one version:
   functions only in a: 1
   functions only in b: 6
 
-hidden: calls in these scripts were not compared, as requested
+hidden: some or all calls in these scripts were not compared, as requested
   script: https://shop.example/assets/web-fragments.js

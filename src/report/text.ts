@@ -229,7 +229,7 @@ class TextReport {
 		if (transparent.length > 0) {
 			this.#lines.push(
 				'',
-				'hidden: calls in these scripts were not compared, as requested',
+				'hidden: some or all calls in these scripts were not compared, as requested',
 				...transparent.map((url) => `  script: ${printable(url)}`),
 			);
 		}
