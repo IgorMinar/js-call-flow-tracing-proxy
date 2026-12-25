@@ -191,6 +191,8 @@ describeInBrowsers('recording', (open) => {
 						document.body.title = 'x';
 					});
 					await wait((next) => new ResizeObserver(function resize(_, o) { o.disconnect(); next(); }).observe(document.body));
+					await wait((next) => document.startViewTransition(function transition() { next(); }));
+					await wait((next) => document.startViewTransition({ types: ['x'], update: function update() { next(); } }));
 					await wait((next) => {
 						const request = new XMLHttpRequest();
 						request.onload = function loaded() { next(); };
@@ -217,10 +219,19 @@ describeInBrowsers('recording', (open) => {
 			'[interval',
 			'[mutation-observer',
 			'[resize-observer',
+			'[view-transition',
+			'[view-transition',
 			'[on:load',
 		]);
 		// Every callback runs in the turn of the function that was registered.
-		for (const [turn, callback] of Object.entries({ timeout: 'timer', raf: 'frame', 'on:load': 'loaded' })) {
+		const callbacks = [
+			['timeout', 'timer'],
+			['raf', 'frame'],
+			['view-transition', 'transition'],
+			['view-transition', 'update'],
+			['on:load', 'loaded'],
+		];
+		for (const [turn, callback] of callbacks) {
 			expect(agent.draw()).toMatch(new RegExp(`\\[${turn} #\\d+\\]\\n  ${callback}\\n`));
 		}
 	});

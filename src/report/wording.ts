@@ -312,6 +312,7 @@ const CAUSES: Record<string, string> = {
 	'resize-observer': 'ResizeObserver callback',
 	'intersection-observer': 'IntersectionObserver callback',
 	'performance-observer': 'PerformanceObserver callback',
+	'view-transition': 'startViewTransition callback',
 	unknown: 'callback',
 };
 

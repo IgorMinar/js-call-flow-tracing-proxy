@@ -120,6 +120,7 @@ export type CauseKind =
 	| 'resize-observer'
 	| 'intersection-observer'
 	| 'performance-observer'
+	| 'view-transition'
 	| `on:${string}`
 	| `event:${string}`
 	| 'unknown';

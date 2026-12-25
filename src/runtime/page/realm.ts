@@ -24,6 +24,7 @@ import { createScriptElements } from './script-elements.ts';
 import { installSyncWaits } from './sync-waits.ts';
 import { installTime } from './time.ts';
 import { installTimers } from './timers.ts';
+import { installViewTransitions } from './view-transitions.ts';
 import { installWorkers } from './workers.ts';
 import { installWorkerEnd } from './worker-end.ts';
 
@@ -67,6 +68,7 @@ export function installRealm(agent: Agent, global: RealmGlobal, hasHandlers = fa
 	installFunctionConstructors(agent, realm);
 	installTimers(agent, realm);
 	installObservers(agent, realm);
+	installViewTransitions(agent, realm);
 	const dispatch = installEventDispatch(agent, realm);
 	installListeners(agent, realm, dispatch);
 	installHandlers(agent, realm, dispatch);

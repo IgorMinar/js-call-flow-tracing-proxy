@@ -126,6 +126,7 @@ describeInBrowsers('a traced application', (open, browserName) => {
 				for (const name of ['setAttribute', 'getAttribute']) describe(Element.prototype, name);
 				for (const name of ['observe', 'disconnect']) describe(MutationObserver.prototype, name);
 				describe(HTMLIFrameElement.prototype, 'contentWindow');
+				describe(Document.prototype, 'startViewTransition');
 				describe(HTMLElement.prototype, 'onclick');
 				describe(Promise.prototype, 'then');
 				describe(Performance.prototype, 'now');
