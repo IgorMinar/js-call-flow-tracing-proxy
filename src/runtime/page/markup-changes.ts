@@ -32,6 +32,7 @@ export function installMarkupChanges(
 	const { Node, Element, Document, DocumentFragment, ShadowRoot, CharacterData, Range } = global;
 	const { HTMLIFrameElement, HTMLScriptElement } = global;
 	const parentOf = getterOf(Node.prototype, 'parentNode')!;
+	const readyStateOf = getterOf(Document.prototype, 'readyState')!;
 
 	installInsertions();
 	installAttributes();
@@ -235,7 +236,19 @@ export function installMarkupChanges(
 		}));
 	}
 
+	function restoreListeners(document: Document): void {
+		const window = dom.windowOf(document);
+		if (window) agent.ownListeners.restore(window);
+	}
+
 	function installWrite(): void {
+		replaceMethod(originals, Document.prototype, 'open', (native) => ({
+			open(this: Document, ...args: unknown[]) {
+				const result: unknown = apply(native, this, args);
+				restoreListeners(this);
+				return result;
+			},
+		}));
 		const instrument = (code: string, kind: ScriptKind): string => agent.dynamicCode.instrument(code, kind);
 		for (const name of ['write', 'writeln']) {
 			replaceMethod(originals, Document.prototype, name, (native) => ({
@@ -249,6 +262,12 @@ export function installMarkupChanges(
 						const message = `A script isn't recorded, because the application wrote it in parts with document.${name}().`;
 						agent.connection.sendMessage({ type: 'warning', message });
 					}
+					// This opens a complete document again, like `document.open()`. So do that first, by writing nothing. Then
+					// the runtime also learns about errors in the scripts that follow.
+					if (readyStateOf(this) !== 'loading') {
+						apply(native, this, [trust.htmlLike(args[0], '')]);
+						restoreListeners(this);
+					}
 					// Otherwise, the browser gets exactly what the application passed.
 					apply(native, this, instrumented === html ? args : [trust.htmlLike(args[0], instrumented)]);
 					if (log.quietly(() => mayHaveHandlers(html))) handlers.adoptAll(this);
@@ -259,16 +278,14 @@ export function installMarkupChanges(
 
 	/** Browsers run the code in such a link after the last listener. */
 	function warnAboutLinks(): void {
-		const addListener = methodOf(global.EventTarget.prototype, 'addEventListener');
 		const pathOf = methodOf(global.Event.prototype, 'composedPath');
-		const onClick = (event: Event): void => {
+		agent.ownListeners.add(global, 'click', (event) => {
 			const path = pathOf(event) as unknown[];
 			for (let i = 0; i < path.length; i++) {
 				const node = path[i];
 				if (!(node instanceof Element) || !dom.getAttribute(node, 'href')) continue;
 				return warnAboutJavaScriptUrl(agent, dom.getAttribute(node, 'href')!);
 			}
-		};
-		addListener(global, 'click', onClick, { capture: true, passive: true });
+		});
 	}
 }

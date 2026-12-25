@@ -47,6 +47,28 @@ describeInBrowsers('delivery', (open) => {
 		expect(first!.draw()).toMatch(/\[on:pagehide #1\]\n {2}\(arrow\)\n {4}onHide$/);
 	});
 
+	it('sends the last events of a page that opened its document again', async () => {
+		const contents = `<script>${leavingPage(50_000)}</script><button onclick="leave()">Leave</button>`;
+		const { page, site } = await open({
+			delay: 30,
+			files: {
+				...pageWith(`
+					addEventListener('load', () => {
+						document.open();
+						document.write(${JSON.stringify(contents).replaceAll('</', '<\\/')});
+						document.close();
+					});
+				`),
+				'/next.html': '<!doctype html><script>function next() {} next();</script>',
+			},
+		});
+		await page.click('button');
+		await page.waitForURL('**/next.html');
+		await site.until(() => site.agents.length === 2 && site.agents[0]!.isClosed, 'the next page');
+		expect(site.agents[0]!.all('incomplete')).toEqual([]);
+		expect(site.agents[0]!.draw()).toMatch(/\[on:pagehide #\d+\]\n {2}\(arrow\)\n {4}onHide$/);
+	});
+
 	it('says when a page went away too fast to send everything', async () => {
 		const { page, site } = await open({
 			files: {

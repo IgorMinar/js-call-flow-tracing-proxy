@@ -4,6 +4,7 @@ import { createConnection, type Connection } from './connection.ts';
 import type { CodeUrls } from './code-urls.ts';
 import { createDynamicCode, type DynamicCode, type WorkerScript } from './dynamic-code.ts';
 import { captureDom, type Dom } from './dom.ts';
+import { createOwnListeners, type OwnListeners } from './own-listeners.ts';
 import type { EvalReplacement } from './eval.ts';
 import { createEventLog, type EventLog } from './event-log.ts';
 import { createEventRegistry, type EventRegistry } from './event-registry.ts';
@@ -78,6 +79,7 @@ export interface Agent {
 	readonly clock: Clock | undefined;
 	readonly dynamicCode: DynamicCode;
 	readonly eventRegistry: EventRegistry;
+	readonly ownListeners: OwnListeners;
 	readonly connection: Connection;
 	/** The browser's functions, by their replacements. */
 	readonly originals: Originals;
@@ -123,6 +125,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 	const origin = originOf(global, config);
 
 	const originals: Originals = new WeakMap();
+	const ownListeners = createOwnListeners(global);
 	const eventRegistry = createEventRegistry();
 	const policies = new WeakMap<object, unknown>();
 	const realmMessages: (ControlMessage & { type: 'realm' })[] = [];
@@ -170,17 +173,17 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 			connection.resume();
 		};
 		// The browser requests the next page after this event, so there's still time to send a lot.
-		global.addEventListener('beforeunload', () => {
+		ownListeners.add(global, 'beforeunload', () => {
 			log.flush();
 			connection.expectEnd();
 		});
-		global.addEventListener('pagehide', () => {
+		ownListeners.add(global, 'pagehide', () => {
 			connection.end();
 			sendLastEvents();
 		});
-		global.addEventListener('pageshow', resume);
+		ownListeners.add(global, 'pageshow', resume);
 		// While a page is still loading, this is the only event that tells that it goes away.
-		global.document.addEventListener('visibilitychange', () => {
+		ownListeners.add(global, 'visibilitychange', () => {
 			if (isUnloading || global.document.visibilityState !== 'hidden') return;
 			sendLastEvents();
 			// If the page is only in the background, this runs.
@@ -223,6 +226,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 		clock,
 		dynamicCode,
 		eventRegistry,
+		ownListeners,
 		connection,
 		originals,
 		policies,

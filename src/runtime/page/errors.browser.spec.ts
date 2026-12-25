@@ -31,4 +31,28 @@ describeInBrowsers('errors that nobody catches', (open) => {
 		expect(errors[0]!.line).toBeGreaterThan(5);
 		expect(errors[1]).toMatchObject({ url: '', line: 0 });
 	});
+
+	it('are part of the recording after the application opened the document again', async () => {
+		const failing = (name: string) => `<script>
+			setTimeout(() => { throw new Error('${name}: later'); });
+			throw new Error('${name}: at once');
+		<\\/script>`;
+		const { finish } = await open({
+			files: pageWith(`
+				const frame = document.createElement('iframe');
+				document.body.append(frame);
+				frame.contentDocument.write(\`${failing('written')}\`);
+				frame.contentDocument.close();
+				setTimeout(() => {
+					frame.contentDocument.open();
+					frame.contentDocument.write(\`${failing('opened')}\`);
+					frame.contentDocument.close();
+					document.body.dispatchEvent(new ErrorEvent('error', { message: 'for an element', bubbles: true }));
+					setTimeout(() => { document.documentElement.dataset.done = ''; }, 20);
+				}, 20);
+			`),
+		});
+		const messages = (await finish()).all('error').map(({ message }) => message.replace(/^(Uncaught )?(Error: )?/, ''));
+		expect(messages).toEqual(['written: at once', 'written: later', 'opened: at once', 'opened: later']);
+	});
 });
