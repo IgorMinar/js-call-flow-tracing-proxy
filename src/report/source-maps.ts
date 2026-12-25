@@ -125,6 +125,14 @@ export class RecordedSources {
 		};
 	}
 
+	/** The authored position of any place in a script. */
+	originalPosition({ script, line, column }: SourceLocation): SourceLocation['original'] {
+		const map = this.#map(script);
+		const mapped = map && originalPositionFor(map, { line, column: column - 1 });
+		if (!mapped || mapped.source === null) return undefined;
+		return { source: mapped.source, line: mapped.line, column: mapped.column + 1 };
+	}
+
 	#map(hash: string): TraceMap | undefined {
 		return cached(this.#maps, hash, () => {
 			const json = firstDefined(this.#recordings, (recording) => recording.readSourceMap(hash));
@@ -209,6 +217,7 @@ export function* functionsIn(report: DiffReport): Generator<FunctionRef> {
 	}
 	for (const finding of report.findings) {
 		yield* inSteps([finding.in, ...finding.path]);
+		for (const value of finding.values ?? []) yield value.in;
 		for (const fn of [finding.changed, finding.after, finding.a, finding.b]) if (fn) yield fn;
 	}
 	for (const { a, b } of report.reorderings) yield* inSteps([...a, ...b]);

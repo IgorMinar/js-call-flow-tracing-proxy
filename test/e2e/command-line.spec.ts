@@ -111,6 +111,46 @@ describe('The command line in chromium', () => {
 		await page.getByText('only A calls draw').first().waitFor();
 	});
 
+	it(
+		'explains a difference with the values behind it, and keeps no recording with them',
+		{ timeout: TIMEOUT },
+		async () => {
+			const code = `function find(selector) { return document.querySelector(selector); }
+function start() { if (find('#new')) greet(); }
+function greet() {}
+start();`;
+			const [a, b] = await Promise.all(
+				['new', 'old'].map((id) =>
+					startOrigin({ '/': { body: `<!doctype html><p id="${id}"></p><script>${code}</script>` } }),
+				),
+			);
+			cleanups.push(
+				() => a!.close(),
+				() => b!.close(),
+			);
+			const [html, out] = [inFolder('explained.html'), inFolder('explained')];
+			const urls = [a, b].map((origin) => `http://localhost:${origin!.port}/`);
+			const options = ['--explain', '--runs', '3', '--html', html, '--out', out];
+			const { exitCode, stdout, stderr } = await run('compare', ...urls, ...options);
+
+			expect(stderr).toContain('Running them again to compare the values there\n');
+			expect(stdout).toContain(
+				`    \`document.querySelector(selector)\` (${new URL(urls[0]!).host}/ (inline script):1:73)\n      a: <p#new>\n      b: null\n`,
+			);
+			expect(stdout).toContain(
+				'    | \tassert_equals(document.querySelector("#new"), document.getElementById("new"));\n',
+			);
+			expect(exitCode).toBe(1);
+			expect(await readdir(out)).toEqual(['a', 'b']);
+
+			const { context, close } = await startBrowser({ name: 'chromium' });
+			cleanups.push(close);
+			const page = await context.newPage();
+			await page.goto(pathToFileURL(html).href);
+			await page.getByRole('cell', { name: '<p#new>' }).first().waitFor();
+		},
+	);
+
 	it('records, compares and shows in separate steps', { timeout: TIMEOUT }, async () => {
 		const app = await startWidgets();
 		const [before, after] = [inFolder('before'), inFolder('after')];

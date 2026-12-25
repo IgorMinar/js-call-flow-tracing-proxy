@@ -318,6 +318,15 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 	if (consequenceOf !== undefined) {
 		return [`Look at #${consequenceOf + 1} first. This difference is probably a result of it.`];
 	}
+	const reason = finding.values?.find(({ startsHere }) => startsHere);
+	if (reason) {
+		const text = reason.expression.replaceAll(/\s+/g, ' ');
+		return [
+			`Find out why \`${text}\` is ${reason.a.join(' or ')} in A, but ${reason.b.join(' or ')} in B.`,
+			' What it is computed from is the same.',
+			...(reason.test === undefined ? [] : [' The test above is a start for a small reproduction.']),
+		];
+	}
 	const fn = a ?? b;
 	const sometimes = scope ? `, ${scope === 'some-calls' ? 'in some calls' : 'at some point'},` : '';
 	switch (kind) {

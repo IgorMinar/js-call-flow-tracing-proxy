@@ -11,6 +11,7 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
 ```
 
 - `compare` records both versions and reports where they diverge. The exit code is 0 if they are equivalent, 1 if they diverge, 2 after an error, and 3 if the result is inconclusive.
+- `compare --explain` also shows the values that made them diverge, such as `event.target` being `<wf-document>` instead of `#document`, and the start of a test that reproduces it.
 - Reports show the difference in your own code first. `--transparent node_modules/react` hides a library, and `--preset web-fragments` hides Web Fragments.
 - `record` and `diff` do the same in separate steps, `show` prints a recording as a tree, and `proxy` records a browser that you use yourself.
 - `--vary-latency` delays responses at random. It's for versions whose servers aren't equally fast.

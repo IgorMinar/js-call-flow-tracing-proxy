@@ -13,7 +13,7 @@ import { hostWithoutBrackets, isLoopback } from '../proxy/upstream.ts';
 import { bundleRuntime } from '../runtime/bundle.ts';
 import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
 import { startBrowser, type BrowserName, type RunningBrowser } from './browsers.ts';
-import { Recorder } from './recorder.ts';
+import { Recorder, type Observation } from './recorder.ts';
 import { describeScenarioError, QuietDetector, type Scenario } from './scenario.ts';
 import { SourceMapLoader } from './source-maps.ts';
 
@@ -147,6 +147,44 @@ export async function recordBoth(options: RecordBothOptions): Promise<{ a: strin
 	});
 }
 
+/**
+ * Runs both versions again, and returns the values of the expressions in some functions, for each run. The recordings
+ * themselves are deleted, because the values can be private.
+ *
+ * @param focus The text hashes of the functions.
+ */
+export async function observeBoth(
+	options: RecordBothOptions,
+	focus: readonly string[],
+): Promise<{ a: Observation[][]; b: Observation[][] }> {
+	const { runs = DEFAULT_RUNS, out } = options;
+	const observations = { a: [] as Observation[][], b: [] as Observation[][] };
+	const folder = path.join(out, 'explain');
+	try {
+		await withTools(
+			options,
+			async (tools) => {
+				for (let run = 1; run <= runs; run++) {
+					for (const mode of ['a', 'b'] as const) {
+						const url = options[mode];
+						const label = defaultLabel(url);
+						options.onProgress?.({ label, url: withoutCredentials(url), run, runs });
+						options.signal?.throwIfAborted();
+						await inNumberedFolder(folder, async (folder) => {
+							const recorder = await recordInBrowser(tools, options, { url, label, folder });
+							observations[mode].push(recorder.observations);
+						});
+					}
+				}
+			},
+			focus,
+		);
+	} finally {
+		await rm(folder, { recursive: true, force: true });
+	}
+	return observations;
+}
+
 export interface ProxyRecordingOptions extends Omit<RecordingOptions, 'browser' | 'scenario' | 'onProgress'> {
 	/** The address of an application, which is then also available at the address of the proxy. */
 	target?: string;
@@ -196,18 +234,20 @@ interface RecordingTools {
 	instrumenter: RecordingInstrumentService;
 	sourceMaps: SourceMapLoader;
 	runtimeCode: string;
+	focus?: readonly string[] | undefined;
 }
 
 /** Creates the tools for some recordings, and closes them afterwards. */
 async function withTools<Result>(
 	{ values = false }: RecordingOptions,
 	use: (tools: RecordingTools) => Promise<Result>,
+	focus?: readonly string[],
 ): Promise<Result> {
 	const runtimeCode = await bundleRuntime();
-	const instrumenter = createInstrumentService({ values });
+	const instrumenter = createInstrumentService({ values, focus });
 	const sourceMaps = new SourceMapLoader();
 	try {
-		return await use({ instrumenter, sourceMaps, runtimeCode });
+		return await use({ instrumenter, sourceMaps, runtimeCode, focus });
 	} finally {
 		sourceMaps.close();
 		await instrumenter.close();
@@ -268,7 +308,7 @@ interface RecordingTarget {
 
 /** Starts a proxy, and a recorder that gets its events. */
 async function startRecording(
-	{ instrumenter, sourceMaps, runtimeCode }: RecordingTools,
+	{ instrumenter, sourceMaps, runtimeCode, focus }: RecordingTools,
 	{ values = false, virtualClock = true, varyLatency = false, exclude }: RecordingOptions,
 	target: RecordingTarget,
 ): Promise<{ recorder: Recorder; proxy: ProxyHandle }> {
@@ -288,6 +328,7 @@ async function startRecording(
 		instrumenter,
 		sourceMaps,
 		toOriginalUrl,
+		focus,
 	});
 	try {
 		const proxy = await startProxy({
@@ -300,7 +341,7 @@ async function startRecording(
 			}),
 			instrumenter: recorder.instrumenter,
 			sink: recorder,
-			runtime: { code: runtimeCode, virtualClock, values },
+			runtime: { code: runtimeCode, virtualClock, values, ...(focus && { focus }) },
 		});
 		localOrigin = new RegExp(String.raw`http://(?:localhost|127\.0\.0\.1|\[::1\]):${proxy.port}(?!\d)`, 'g');
 		return { recorder, proxy };

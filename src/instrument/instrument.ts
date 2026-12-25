@@ -2,6 +2,7 @@ import type { FunctionKind, FunctionRecord, ScriptKind } from '../trace/types.ts
 import { findEvalUses, type EvalUses } from './eval-uses.ts';
 import { PROLOGUES, TEXTS, withId, withName } from './insertions.ts';
 import type { OffsetTable } from './offsets.ts';
+import { findProbes } from './probes.ts';
 import { setPositions, setShapeHashes, setTextHashes } from './records.ts';
 import { isInstrumented } from './strip.ts';
 import {
@@ -28,6 +29,17 @@ export interface InstrumentOptions {
 	baseId: number;
 	/** Pass return values to `__ftP()`. */
 	values?: boolean | undefined;
+	/** Also pass the values of expressions to `__ftT()`, in the functions with these text hashes. */
+	focus?: readonly string[] | undefined;
+}
+
+/** An expression whose values are recorded. */
+export interface Probe {
+	/** Index of its function in `InstrumentedScript.functions`. */
+	fn: number;
+	/** Offsets in the original source. */
+	start: number;
+	end: number;
 }
 
 export interface InstrumentedScript {
@@ -38,6 +50,8 @@ export interface InstrumentedScript {
 	offsets: OffsetTable;
 	/** Why some of the calls in the script can't be recorded. */
 	warnings: string[];
+	/** Only with the `focus` option. The code has their indexes. */
+	probes?: Probe[];
 }
 
 /** What `InstrumentedScript.warnings` says about `with`. */
@@ -74,7 +88,11 @@ export function instrument(source: string, program: Node, options: InstrumentOpt
 	if ((kind === 'script' || kind === 'module') && TAG_AT_THE_END.test(source)) {
 		throw new Error('The script ends with the start of a tag');
 	}
-	return new Instrumenter(source, options).run(program);
+	const script = new Instrumenter(source, options).run(program);
+	const { focus } = options;
+	// The hashes are only known afterwards, and few scripts have such a function.
+	if (!focus || !script.functions.some(({ textHash }) => focus.includes(textHash))) return script;
+	return new Instrumenter(source, options, script.functions).run(program);
 }
 
 /** Parameters of the functions that browsers create from handler attributes: `onclick`, `onerror`, and SVG handlers. */
@@ -137,10 +155,15 @@ class Instrumenter {
 	#evalUses: EvalUses | undefined;
 	/** Expressions whose value nothing uses. */
 	readonly #unused = new Set<Node>();
+	/** The functions, if they are already known, to find the ones that get probes. */
+	readonly #knownFunctions: readonly FunctionRecord[] | undefined;
+	readonly #probes: Probe[] = [];
+	readonly #probeIndexes = new Map<Node, number>();
 
-	constructor(source: string, options: InstrumentOptions) {
+	constructor(source: string, options: InstrumentOptions, knownFunctions?: readonly FunctionRecord[]) {
 		this.#source = source;
 		this.#options = options;
+		this.#knownFunctions = knownFunctions;
 	}
 
 	run(program: Node): InstrumentedScript {
@@ -149,7 +172,12 @@ class Instrumenter {
 		setPositions(this.#source, this.#functions);
 		setTextHashes(this.#source, this.#functions);
 		setShapeHashes(this.#source, this.#functions, this.#nodes);
-		return { ...this.#merge(), functions: this.#functions, warnings: [...this.#warnings] };
+		return {
+			...this.#merge(),
+			functions: this.#functions,
+			warnings: [...this.#warnings],
+			...(this.#knownFunctions && { probes: this.#probes }),
+		};
 	}
 
 	#visitProgram(program: Node): void {
@@ -210,7 +238,18 @@ class Instrumenter {
 		const position = { start, end: node.end, line: 0, column: 0 };
 		this.#functions.push({ index, name, kind, ...position, parent, arity, textHash: '', shapeHash: '' });
 		this.#nodes.push(node);
+		const { textHash } = this.#knownFunctions?.[index] ?? {};
+		if (textHash !== undefined && this.#options.focus?.includes(textHash)) this.#addProbes(node, index);
 		return index;
+	}
+
+	#addProbes(fn: Node, index: number): void {
+		for (const expression of findProbes(fn)) {
+			// An initializer with its own frame is also a part of the function around it.
+			if (this.#probeIndexes.has(expression)) continue;
+			this.#probeIndexes.set(expression, this.#probes.length);
+			this.#probes.push({ fn: index, start: expression.start, end: expression.end });
+		}
 	}
 
 	#id(scope: Scope): number {
@@ -351,6 +390,13 @@ class Instrumenter {
 	/** @param target What the value of the node is assigned to. Anonymous functions get their name from it. */
 	#visit(node: Node | null | undefined, scope: Scope, target?: Node | string): void {
 		if (!node) return;
+		const probe = this.#probeIndexes.get(node);
+		if (probe !== undefined) this.#open(node.start, withId(TEXTS.probe, this.#options.baseId + probe));
+		this.#visitWithoutProbe(node, scope, target);
+		if (probe !== undefined) this.#close(node.end, TEXTS.probeEnd);
+	}
+
+	#visitWithoutProbe(node: Node, scope: Scope, target: Node | string | undefined): void {
 		const endsAsync = scope.hasToken && canEndAsync(node);
 		if (endsAsync) this.#open(node.start, TEXTS.restoreAfter);
 		const readsEval = this.#evalUses?.names.has(node);

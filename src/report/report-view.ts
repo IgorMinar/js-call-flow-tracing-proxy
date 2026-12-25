@@ -1,5 +1,5 @@
 import { AuthoredPaths } from '../diff/authored-paths.ts';
-import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep } from '../diff/types.ts';
+import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep, ValueDifference } from '../diff/types.ts';
 import type { Recording } from '../trace/types.ts';
 import { type ExcerptLine, type ExcerptOptions, excerpt, findCalls, type SourceRange } from './excerpts.ts';
 import { RecordedSources, type SourceText, TOP_LEVEL } from './source-maps.ts';
@@ -33,6 +33,17 @@ export interface PlaceSource {
 export interface FindingSource extends PlaceSource {
 	/** The version that the code is from. */
 	side: 'a' | 'b';
+}
+
+export interface PrintableValues {
+	expression: string;
+	/** `file:line:column` */
+	place: string;
+	a: string;
+	b: string;
+	startsHere: boolean;
+	/** The lines of a test. */
+	test?: string[];
 }
 
 /** The path of a script file. The characters are harmless in a shell, which people copy the path to. */
@@ -116,6 +127,18 @@ export class ReportView {
 		const { original } = fn.location;
 		if (!original) return this.servedPlace(fn);
 		return { file: printable(authoredPath(original.source)), line: original.line, column: original.column };
+	}
+
+	/** An expression with other values in the other version, ready to print. */
+	valueDifference({ expression, in: fn, location, a, b, startsHere, test }: ValueDifference): PrintableValues {
+		return {
+			expression: printable(expression.replaceAll(/\s+/g, ' ')),
+			place: formatPlace(this.place({ ...fn, location })),
+			a: a.map((value) => printable(value)).join(' or '),
+			b: b.map((value) => printable(value)).join(' or '),
+			startsHere,
+			...(test === undefined ? {} : { test: test.split('\n').map(printableCode) }),
+		};
 	}
 
 	/** Where the function is in the script that the browser received. */

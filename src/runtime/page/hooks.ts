@@ -16,6 +16,7 @@ import {
 } from './intrinsics.ts';
 import type { Agent, Realm } from './agent.ts';
 import type { ExternalCause } from './stack.ts';
+import { createProbe } from './probes.ts';
 import { describeValue } from './values.ts';
 
 /** One call of an async function or a generator. It leaves the stack at each `await` or `yield`, and comes back. */
@@ -355,6 +356,7 @@ export function installHooks(agent: Agent, realm: Realm): void {
 			else token.value = id;
 			return value;
 		},
+		__ftT: createProbe(agent, realm),
 	};
 	for (const name in hooks) defineProperty(global, name, { value: hooks[name] });
 }

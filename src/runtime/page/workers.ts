@@ -200,6 +200,6 @@ export function createSyncReader(agent: Agent, { global }: Realm): (url: string)
 function serializeConfig({ script, ...config }: AgentConfig): string {
 	const json = serialize(config);
 	if (!script) return json;
-	const { message, functionCount } = script;
-	return `{...${json},script:{functionCount:${functionCount},message:${serialize(message)}}}`;
+	const { message, idCount } = script;
+	return `{...${json},script:{idCount:${idCount},message:${serialize(message)}}}`;
 }

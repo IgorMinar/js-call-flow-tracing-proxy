@@ -239,6 +239,10 @@ function defineHooks(
 			emit('value', typeof token === 'number' ? stack[token]! : token, value);
 			return value;
 		},
+		__ftT: (probe: number, value: unknown) => {
+			record('probe', probe, value);
+			return value;
+		},
 	};
 	for (const name in hooks) defineProperty(globalThis, name, { value: hooks[name] });
 

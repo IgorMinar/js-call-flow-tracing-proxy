@@ -1,5 +1,6 @@
 # Custom Dictionary Words
 aeiou
+callees
 CFFIXED
 codegen
 Consolas
@@ -34,6 +35,7 @@ shadowrootmode
 sharedworker
 srcdoc
 subresource
+testharness
 tsgolint
 webcompat
 worklets

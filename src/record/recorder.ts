@@ -1,6 +1,6 @@
 /** Turns what the runtime sends into a recording. */
 
-import { instrument } from '../instrument/instrument.ts';
+import { instrument, type Probe } from '../instrument/instrument.ts';
 import { hashText } from '../instrument/hash.ts';
 import { parseWithMeriyah } from '../instrument/parse-meriyah.ts';
 import type { RecordingInstrumentService } from '../instrument/service.ts';
@@ -8,7 +8,7 @@ import type { InstrumentRequest, InstrumentService, TraceConnection, TraceSink }
 import { TraceDecoder } from '../runtime/decode.ts';
 import { DYNAMIC_BASE, type ControlMessage, type RecorderMessage } from '../runtime/protocol.ts';
 import { RecordingWriter } from '../trace/recording.ts';
-import type { AgentInfo, RecordingInfo, ScriptRecord, TraceEvent, UncaughtError } from '../trace/types.ts';
+import type { AgentInfo, FunctionRecord, RecordingInfo, TraceEvent, UncaughtError } from '../trace/types.ts';
 import type { ScriptWithSource, SourceMapLoader } from './source-maps.ts';
 
 /** How long an agent may take to send its last events. */
@@ -32,6 +32,26 @@ export interface RecorderOptions {
 	sourceMaps: SourceMapLoader;
 	/** In reverse mode, the application has another address in the browser. This turns it back into its own. */
 	toOriginalUrl?: (text: string) => string;
+	/** The text hashes of the functions in which the values of expressions are recorded, too. */
+	focus?: readonly string[] | undefined;
+}
+
+/** A value that an expression had. */
+export interface Observation {
+	/** The text hash of the function. */
+	fn: string;
+	/** Offsets of the expression, from the start of the function. */
+	start: number;
+	end: number;
+	/** The value in words, such as `<button#save>`. */
+	value: string;
+}
+
+/** What the numbers of the probes in a script stand for. */
+interface ProbedScript {
+	baseId: number;
+	functions: FunctionRecord[];
+	probes: Probe[];
 }
 
 /**
@@ -66,25 +86,42 @@ export class Recorder implements TraceSink {
 	/** The first request for each script, by the script's `baseId`. */
 	readonly #requests = new Map<number, InstrumentRequest>();
 	readonly #dynamicScripts: DynamicScripts;
+	readonly #probedScripts: ProbedScript[] = [];
+	readonly #seen: { probe: number; value: string }[] = [];
 	#lastActivity = performance.now();
 	#isIncomplete = false;
 	#isStopped = false;
 
-	constructor({ folder, settings, instrumenter, sourceMaps, toOriginalUrl = (text) => text }: RecorderOptions) {
+	constructor({ folder, settings, instrumenter, sourceMaps, toOriginalUrl = (text) => text, focus }: RecorderOptions) {
 		this.#settings = settings;
 		this.#service = instrumenter;
 		this.#sourceMaps = sourceMaps;
 		this.#toOriginalUrl = toOriginalUrl;
-		this.#dynamicScripts = new DynamicScripts(settings.options.values);
+		this.#dynamicScripts = new DynamicScripts(settings.options.values, focus);
 		this.#writer = new RecordingWriter(folder, this.#info());
 		this.instrumenter = {
 			instrument: async (request) => {
 				const result = await instrumenter.instrument(request);
-				if (!this.#requests.has(result.baseId)) this.#requests.set(result.baseId, request);
+				if (!this.#requests.has(result.baseId)) {
+					this.#requests.set(result.baseId, request);
+					if (result.probes) this.#probedScripts.push({ ...result, probes: result.probes });
+				}
 				return result;
 			},
 			close: async () => {},
 		};
+	}
+
+	/** What the expressions in the focused functions were, in the order in which it happened first. */
+	get observations(): Observation[] {
+		const scripts = [...this.#probedScripts, ...this.#dynamicScripts.probed].sort((a, b) => a.baseId - b.baseId);
+		return this.#seen.flatMap(({ probe: id, value }) => {
+			const script = scripts.findLast(({ baseId }) => baseId <= id);
+			const probe = script?.probes[id - script.baseId];
+			const fn = probe && script?.functions[probe.fn];
+			if (!fn) return [];
+			return [{ fn: fn.textHash, start: probe.start - fn.start, end: probe.end - fn.start, value }];
+		});
 	}
 
 	/** How long ago the application last did something, in ms. */
@@ -109,6 +146,7 @@ export class Recorder implements TraceSink {
 			},
 			warn: (message) => this.warn(message),
 			reportError: (error) => this.#addError(error),
+			addValue: (probe, value) => this.#seen.push({ probe, value: this.#toOriginalUrl(value) }),
 			reportIncomplete,
 			reportActivity: () => (this.#lastActivity = performance.now()),
 			toOriginalUrl: this.#toOriginalUrl,
@@ -190,12 +228,13 @@ interface AgentCallbacks {
 	write: (event: TraceEvent) => void;
 	warn: (message: string) => void;
 	reportError: (error: ControlMessage & { type: 'error' }) => void;
+	addValue: (probe: number, value: string) => void;
 	reportIncomplete: (reason: string) => void;
 	reportActivity: () => void;
 	toOriginalUrl: (text: string) => string;
 }
 
-/** Function ids that an agent gave to a script which it created itself. */
+/** Ids of functions and probes that an agent gave to a script which it created itself. */
 interface DynamicBlock {
 	/** The first id in the agent. */
 	start: number;
@@ -282,12 +321,12 @@ class AgentRecorder implements TraceConnection {
 				this.#decoder.addStrings(message);
 				break;
 			case 'dynamic': {
-				const script = this.#dynamicScripts.add(message, this.info.url);
+				const { script, idCount } = this.#dynamicScripts.add(message, this.info.url);
 				if (script.skipped !== undefined) {
 					warn(`Code that ${this.info.url} created runs without instrumentation: ${script.skipped}`);
 				}
 				const start = message.baseId;
-				this.#blocks.push({ start, end: start + script.functions.length, offset: script.baseId - start });
+				this.#blocks.push({ start, end: start + idCount, offset: script.baseId - start });
 				break;
 			}
 			case 'warning':
@@ -295,6 +334,9 @@ class AgentRecorder implements TraceConnection {
 				break;
 			case 'error':
 				this.#callbacks.reportError(message);
+				break;
+			case 'seen':
+				this.#callbacks.addValue(this.#toRecordingId(message.probe), message.value);
 				break;
 			case 'incomplete':
 				reportIncomplete(message.reason);
@@ -309,40 +351,47 @@ class AgentRecorder implements TraceConnection {
 		if (event.type === 'caught' && event.error) {
 			return { type: 'caught', error: this.#callbacks.toOriginalUrl(event.error) };
 		}
-		// Every agent counts the functions of its own code from the same number, but a recording has all of them.
-		if (event.type !== 'enter' || event.fn < DYNAMIC_BASE) return event;
-		const { fn } = event;
+		return event.type === 'enter' ? { ...event, fn: this.#toRecordingId(event.fn) } : event;
+	}
+
+	/** Every agent counts the functions of its own code from the same number, but a recording has all of them. */
+	#toRecordingId(id: number): number {
+		if (id < DYNAMIC_BASE) return id;
 		// The latest code is usually the one that runs.
-		const block = this.#blocks.findLast(({ start, end }) => fn >= start && fn < end);
-		return block ? { ...event, fn: fn + block.offset } : event;
+		const block = this.#blocks.findLast(({ start, end }) => id >= start && id < end);
+		return block ? id + block.offset : id;
 	}
 }
 
 /** The scripts that pages created with `eval()` and similar. */
 class DynamicScripts {
+	/** The ones that have focused functions. */
+	readonly probed: ProbedScript[] = [];
 	readonly #values: boolean;
-	readonly #scripts = new Map<string, ScriptWithSource>();
+	readonly #focus: readonly string[] | undefined;
+	readonly #scripts = new Map<string, DynamicScript>();
 	#nextBaseId = DYNAMIC_BASE;
 
-	constructor(values: boolean) {
+	constructor(values: boolean, focus: readonly string[] | undefined) {
 		this.#values = values;
+		this.#focus = focus;
 	}
 
 	list(): ScriptWithSource[] {
-		return [...this.#scripts.values()];
+		return Array.from(this.#scripts.values(), ({ script }) => script);
 	}
 
 	/** Describes the functions of a script in the same way as the page did. */
-	add({ kind, source, isInline, skipped }: ControlMessage & { type: 'dynamic' }, url: string): ScriptRecord {
+	add({ kind, source, isInline, skipped }: ControlMessage & { type: 'dynamic' }, url: string): DynamicScript {
 		const key = `${kind} ${source}`;
 		const known = this.#scripts.get(key);
 		if (known) return known;
 
 		const baseId = this.#nextBaseId;
-		const functions =
-			skipped === undefined
-				? instrument(source, parseWithMeriyah(source, kind), { kind, baseId, values: this.#values }).functions
-				: [];
+		const options = { kind, baseId, values: this.#values, focus: this.#focus };
+		const { functions = [], probes = [] } =
+			skipped === undefined ? instrument(source, parseWithMeriyah(source, kind), options) : {};
+		if (probes.length > 0) this.probed.push({ baseId, functions, probes });
 		const script = {
 			id: 0,
 			baseId,
@@ -355,8 +404,15 @@ class DynamicScripts {
 			source,
 			...(skipped !== undefined && { skipped }),
 		};
-		this.#nextBaseId += functions.length;
-		this.#scripts.set(key, script);
-		return script;
+		const idCount = Math.max(functions.length, probes.length);
+		this.#nextBaseId += idCount;
+		this.#scripts.set(key, { script, idCount });
+		return { script, idCount };
 	}
+}
+
+interface DynamicScript {
+	script: ScriptWithSource;
+	/** How many ids it has for functions and probes. */
+	idCount: number;
 }

@@ -16,6 +16,7 @@ export const setPrototypeOf: <T extends object>(value: T, prototype: object) => 
 export const hasOwn: typeof Object.hasOwn = Object.hasOwn;
 export const isArray: typeof Array.isArray = Array.isArray;
 export const floor: typeof Math.floor = Math.floor;
+export const max: typeof Math.max = Math.max;
 export const min: typeof Math.min = Math.min;
 export const imul: typeof Math.imul = Math.imul;
 export const toJson: (value: string | number | boolean) => string = JSON.stringify;

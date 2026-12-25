@@ -1,3 +1,4 @@
+import type { Probe } from '../instrument/instrument.ts';
 import type { RecorderMessage, RuntimeConfig } from '../runtime/protocol.ts';
 import type { FunctionRecord, ScriptKind } from '../trace/types.ts';
 
@@ -18,6 +19,8 @@ export interface InstrumentResult {
 	skipped?: string;
 	/** Why some of the calls in the script can't be recorded. */
 	warnings?: string[];
+	/** The expressions whose values are recorded. */
+	probes?: Probe[];
 }
 
 /** Instruments scripts and remembers them for the recording. The same source and kind always give the same output. */

@@ -1,7 +1,7 @@
 /** The script of the instrumentation threads. `service.ts` starts it. */
 import { parentPort } from 'node:worker_threads';
 import type { FunctionRecord } from '../trace/types.ts';
-import { instrument, type InstrumentOptions } from './instrument.ts';
+import { instrument, type InstrumentOptions, type Probe } from './instrument.ts';
 import { parseWithMeriyah } from './parse-meriyah.ts';
 
 export interface InstrumentJob extends InstrumentOptions {
@@ -15,6 +15,7 @@ export interface InstrumentJobResult {
 	code?: string;
 	functions?: FunctionRecord[];
 	warnings?: string[];
+	probes?: Probe[] | undefined;
 	error?: string;
 }
 
@@ -32,8 +33,8 @@ function run({ source, onlyMeriyah, ...options }: InstrumentJob): InstrumentJobR
 	for (const parse of [onlyMeriyah ? undefined : parseWithOxc, parseWithMeriyah]) {
 		if (!parse) continue;
 		try {
-			const { code, functions, warnings } = instrument(source, parse(source, options.kind), options);
-			return { code, functions, warnings };
+			const { code, functions, warnings, probes } = instrument(source, parse(source, options.kind), options);
+			return { code, functions, warnings, probes };
 		} catch (reason) {
 			error = reason;
 		}

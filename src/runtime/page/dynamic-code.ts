@@ -2,16 +2,16 @@ import { instrument } from '../../instrument/instrument.ts';
 import { parseWithMeriyah } from '../../instrument/parse-meriyah.ts';
 import { strip } from '../../instrument/strip.ts';
 import type { ScriptKind } from '../../trace/types.ts';
-import { DYNAMIC_BASE, type ControlMessage } from '../protocol.ts';
+import { DYNAMIC_BASE, type ControlMessage, type RuntimeConfig } from '../protocol.ts';
 import type { EventLog } from './event-log.ts';
-import { mapClear, mapForEach, mapGet, mapSet } from './intrinsics.ts';
+import { mapClear, mapForEach, mapGet, mapSet, max } from './intrinsics.ts';
 import type { TurnSource } from './stack.ts';
 
 /** Code that the page instrumented for a worker, which has to tell the recorder about it. */
 export interface WorkerScript {
 	message: ControlMessage;
-	/** Number of function ids that the code uses, from `DYNAMIC_BASE` on. */
-	functionCount: number;
+	/** Number of ids that the code uses, from `DYNAMIC_BASE` on. */
+	idCount: number;
 }
 
 /** The result of `DynamicCode.instrumentWorker()`. */
@@ -46,7 +46,8 @@ const STATIC_IMPORT = /\bimport\b(?!\s*[(.])|\bexport\b[^;]*?\bfrom\b/;
 interface Entry {
 	code: string;
 	baseId: number;
-	functionCount: number;
+	/** How many ids the code uses for functions and probes, which are counted separately. */
+	idCount: number;
 	/** Undefined for code that the recorder already knows. */
 	message?: ControlMessage;
 	warnings?: string[];
@@ -54,7 +55,7 @@ interface Entry {
 
 /** @param config If it has the script of this worker, the recorder gets it first. */
 export function createDynamicCode(
-	config: { values: boolean; script?: WorkerScript },
+	config: Pick<RuntimeConfig, 'values' | 'focus'> & { script?: WorkerScript },
 	log: Pick<EventLog, 'announce' | 'quietly'>,
 ): DynamicCode {
 	const cache = new Map<ScriptKind, Map<string, Entry>>();
@@ -65,23 +66,23 @@ export function createDynamicCode(
 
 	if (config.script) {
 		log.announce(config.script.message);
-		nextId += config.script.functionCount;
+		nextId += config.script.idCount;
 	}
 
 	function createEntry(source: string, kind: ScriptKind, baseId: number, isInline = false): Entry {
 		// The parser uses built-in functions, which the application can have replaced with its own.
 		return log.quietly(() => {
 			// The proxy also instruments code that the application loads as text, for example with `fetch()`.
-			if (strip(source) !== source) return { code: source, baseId, functionCount: 0 };
+			if (strip(source) !== source) return { code: source, baseId, idCount: 0 };
 			const message = { type: 'dynamic', baseId, kind, source, ...(isInline && { isInline }) } as const;
 			try {
-				const options = { kind, baseId, values: config.values };
+				const options = { kind, baseId, values: config.values, focus: config.focus };
 				const program = parseWithMeriyah(source, kind);
-				const { code, functions, warnings } = instrument(source, program, options);
-				return { code, baseId, functionCount: functions.length, message, warnings };
+				const { code, functions, warnings, probes = [] } = instrument(source, program, options);
+				return { code, baseId, idCount: max(functions.length, probes.length), message, warnings };
 			} catch (error) {
 				const skipped = `${(error as Error | undefined)?.message}`;
-				return { code: source, baseId, functionCount: 0, message: { ...message, skipped } };
+				return { code: source, baseId, idCount: 0, message: { ...message, skipped } };
 			}
 		});
 	}
@@ -92,7 +93,7 @@ export function createDynamicCode(
 		if (known) return known;
 
 		const entry = createEntry(source, kind, nextId, isInline);
-		nextId += entry.functionCount;
+		nextId += entry.idCount;
 		if (entry.message) log.announce(entry.message);
 		for (let i = 0; i < (entry.warnings?.length ?? 0); i++) {
 			log.announce({ type: 'warning', message: `Code that the application created: ${entry.warnings![i]}` });
@@ -110,15 +111,15 @@ export function createDynamicCode(
 		instrument: (source, kind) => find(source, kind).code,
 		instrumentInline: (source, kind) => find(source, kind, true).code,
 		instrumentTimer(source, cause) {
-			const { code, baseId, functionCount } = find(source, 'script');
-			if (functionCount > 0) mapSet(timerCauses, baseId, cause);
+			const { code, baseId, idCount } = find(source, 'script');
+			if (idCount > 0) mapSet(timerCauses, baseId, cause);
 			return code;
 		},
 		causeOf: (fn) => (fn >= DYNAMIC_BASE ? mapGet(timerCauses, fn) : undefined),
 		instrumentWorker(source, kind) {
-			const { code, functionCount, message } = createEntry(source, kind, DYNAMIC_BASE);
+			const { code, idCount, message } = createEntry(source, kind, DYNAMIC_BASE);
 			const hasImports = kind === 'module' && log.quietly(() => STATIC_IMPORT.test(source));
-			return message ? { code, script: { message, functionCount }, hasImports } : { code, hasImports };
+			return message ? { code, script: { message, idCount }, hasImports } : { code, hasImports };
 		},
 	};
 }

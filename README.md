@@ -75,6 +75,35 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
 - `--transparent <pattern>` hides code, such as a library that only one version has. What it calls counts as called by its caller. The pattern is a part of the URL, or of the path in a source map: `--transparent node_modules/react`. If only one version loads a script, the report suggests a pattern for it, unless it would also hide code of the other version. For [Web Fragments](https://web-fragments.dev), use `--preset web-fragments`.
 - `--browser firefox`, `webkit` or `chrome` records another browser. `chrome` is the installed Google Chrome, always with a temporary profile.
 
+### Find the reason
+
+`--explain` goes one step further. If the versions diverge, it runs both again, and compares the values of the expressions in the functions around the first differences: variables, properties, conditions, and what calls returned.
+
+```sh
+js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --explain
+```
+
+```
+  values: they differ around it, the most likely reason comes first
+    `document.evaluate(p, document, null, 9, null).singleNodeValue` (/app.js:1:27)
+      a: <p>
+      b: null
+      starts here: what it's computed from is the same in both
+    `find('//p')` (/app.js:4:29)
+      a: <p>
+      b: null
+  test: the start of one for testharness.js, which can need more of the page
+    | test(() => {
+    | 	// A: <p>, B: null
+    | 	// The page needs a <p>
+    | 	assert_not_equals(document.evaluate("//p", document, null, 9, null).singleNodeValue, null);
+    | }, 'document.evaluate("//p", document, null, 9, null).singleNodeValue');
+```
+
+"Starts here" means that the inputs of the expression are the same in both versions, but its result isn't. That is usually the browser API, or the framework around it, that behaves differently. If the expression doesn't need anything from the application, the report has the start of a test for [testharness.js](https://web-platform-tests.org/writing-tests/testharness.html), which is what web-platform-tests use.
+
+The report then contains real values, such as texts and URLs. The recordings with the values are deleted right away.
+
 The exit code tells scripts and AI agents what happened:
 
 | Code | Meaning                                                    |
@@ -149,10 +178,10 @@ if (report.verdict !== 'equivalent') console.log(formatText(report, { recordings
 
 ## What to know before you use it
 
-- **A recording contains the application's source code**, word for word, and the URLs that it loaded. That includes personal data and tokens in inline scripts, in JSONP responses, in code that runs with `eval()`, in the query of a URL and in the messages of errors, also those that the application catches. Reports show parts of it. So only you can read the files, and Git ignores the folder `recordings`. Don't share recordings of an application that you don't own, or that has private code or data. Argument and return values aren't recorded, unless you ask for hashes of return values with `--values`.
+- **A recording contains the application's source code**, word for word, and the URLs that it loaded. That includes personal data and tokens in inline scripts, in JSONP responses, in code that runs with `eval()`, in the query of a URL and in the messages of errors, also those that the application catches. Reports show parts of it. So only you can read the files, and Git ignores the folder `recordings`. Don't share recordings of an application that you don't own, or that has private code or data. Argument and return values aren't recorded, unless you ask for hashes of return values with `--values`. With `--explain`, the report has real values from the functions around the first differences, also what users typed there.
 - **It never installs a certificate.** To read HTTPS, the proxy creates a certificate authority in memory for each run, and only a browser that was started for this run accepts it.
 - **The proxy only listens on your computer.** `compare` and `record` protect it with a random password. While the `proxy` command runs, every program and every user of your computer can use it, and can add something to the recording.
-- **It only sees calls of the application's own functions.** If only an argument is different, or a call of a built-in function such as `observer.disconnect()`, it only shows if other code runs because of that. For the same reason, a listener that is never added only shows if its event happens during the recording. So use a scenario that needs all the code you're interested in.
+- **It only sees calls of the application's own functions**, and `--explain` only looks for values once they diverge. If only an argument is different, or a call of a built-in function such as `observer.disconnect()`, it only shows if other code runs because of that. For the same reason, a listener that is never added only shows if its event happens during the recording. So use a scenario that needs all the code you're interested in.
 - **If one version is always slower, that can be a difference.** For example, only its requests time out, or only there does the user type the next letter before the results are shown. Then the application really takes another path. `--vary-latency` delays each response to `fetch()` and `XMLHttpRequest` by up to 300 ms, at random. Such a race then ends in both ways in both versions, so it's noise. It doesn't help with other races, for example between a click and a script that is still loading. It also hides other differences at the same place, so it's off by default. Use it for both versions: a note in the report says if only some of the recordings did.
 - **Compare versions that were built in the same way.** Another bundler, another minifier, or a development build next to a production build changes the functions themselves, so the report is full of differences that don't matter. Code that a bundler adds is hidden, and new file names and moved code are fine.
 - **The application runs slower**, and time stands still while a function runs, so that recordings repeat. If the application waits in a loop until some time has passed, use `--real-clock`.

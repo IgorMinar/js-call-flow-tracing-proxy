@@ -34,6 +34,7 @@ interface Metadata {
 
 interface Mode {
 	instrumented: boolean;
+	/** Also use the options that record values: `values`, and `focus` for all functions. */
 	values: boolean;
 }
 
@@ -230,7 +231,11 @@ class TestRun {
 		if (!this.#mode.instrumented) return source;
 		const instrumentWith = (parse: typeof parseWithOxc) => {
 			try {
-				return instrument(source, parse(source, kind), { kind, baseId: 0, values: this.#mode.values });
+				const program = parse(source, kind);
+				const options = { kind, baseId: 0, values: this.#mode.values };
+				const script = instrument(source, program, options);
+				if (!this.#mode.values) return script;
+				return instrument(source, program, { ...options, focus: script.functions.map(({ textHash }) => textHash) });
 			} catch (error) {
 				if (error instanceof SyntaxError) return undefined;
 				throw error;
@@ -248,6 +253,9 @@ class TestRun {
 			if (withOxc.code !== withMeriyah.code) this.#problems.add('the parsers lead to different code');
 			if (JSON.stringify(withOxc.functions) !== JSON.stringify(withMeriyah.functions)) {
 				this.#problems.add('the parsers lead to different function records');
+			}
+			if (JSON.stringify(withOxc.probes) !== JSON.stringify(withMeriyah.probes)) {
+				this.#problems.add('the parsers lead to different probes');
 			}
 		}
 		if (strip(result.code) !== source) this.#problems.add('strip() does not return the original');

@@ -222,6 +222,26 @@ figcaption {
 	margin-bottom: 0.3rem;
 	font-size: 0.85rem;
 }
+table.values {
+	width: 100%;
+	border-collapse: collapse;
+}
+table.values th,
+table.values td {
+	padding: 0.4rem 0.6rem;
+	border-bottom: 1px solid var(--line);
+	text-align: left;
+	vertical-align: top;
+	overflow-wrap: anywhere;
+}
+pre.test {
+	padding: 0.6rem;
+	border: 1px solid var(--line);
+	border-radius: 0.4rem;
+	background: var(--panel);
+	overflow-x: auto;
+	tab-size: 2;
+}
 .source {
 	padding: 0.4rem 0;
 	border: 1px solid var(--line);

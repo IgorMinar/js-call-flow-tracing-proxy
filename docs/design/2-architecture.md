@@ -58,6 +58,7 @@ function total(items) {
 | `__ftG(0, object)`          | the object that `eval` is read from, as in `window.eval(code)`                  |
 | `__ftI(0, url)`             | the URL in `import(url)`                                                        |
 | `__ftP(token, value)`       | only with the `values` option: notes the return value                           |
+| `__ftT(probe, value)`       | only with the `focus` option: notes the value of an expression                  |
 
 Function ids are numbers. The recorder gives each script a block of ids, starting at `baseId`. The block depends only on the script's text and kind, so the same script always gets the same instrumented code in a recording.
 
@@ -103,6 +104,14 @@ How often a loop repeats depends on time if it's a timer or has an `await` in it
 Noise is only what changes within a mode. We compared 16 small applications with themselves, in three browsers, five recordings per version. If all responses took a random time of up to 300 ms, none of the 48 comparisons diverged. If the versions always had different delays, because one was slower or because other responses came first, 20 of 96 did. All of them were in five applications that react to time: a request that times out, a spinner, a search that the user interrupts, updates that arrive before or after the first data, and a page that the first response decides. There, the calls really are different. With `--vary-latency`, the proxy delays the responses to `fetch()` and `XMLHttpRequest` at random in both modes, so that a race with such a response ends in both ways in both of them. It's an option, because a real difference in such a race then looks like noise too.
 
 The comparison needs functions that are the same in both modes. Another bundler or minifier changes too many of them: names, the order of modules, and code that moves from one function to another. That's a limit of this design.
+
+## Explaining
+
+With `compare --explain`, both versions run three more times after the comparison. `focusOf()` picks the functions to look at: for the first three findings, the function in which the versions diverge, its callers, and what it calls. Both the proxy and the page find them by the hash of their text, which is the same in both versions, and wrap their expressions with `__ftT()`.
+
+The page describes each value in words, such as `<button#save>`, with the browser's own getters, so it calls no code of the application. It reports each value of an expression once. These values never go into a recording, and the recordings of these runs are deleted.
+
+`addValues()` then compares them. A value counts if every run of one version has it, and none of the other. An expression comes first if everything that it's computed from is the same in both versions, because that's where they start to differ. It doesn't if it reads a property of an object of the application, because the difference then comes from the code that set the property.
 
 ## Rules for every part
 

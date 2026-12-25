@@ -104,6 +104,27 @@ export interface Finding {
 	contexts: number;
 	/** Index of an earlier finding that probably caused this one. That one has no such cause itself. */
 	consequenceOf?: number;
+	/**
+	 * Only with `--explain`: expressions around the difference that have other values in the other version, the most
+	 * likely reason first.
+	 */
+	values?: ValueDifference[];
+}
+
+/** An expression whose value depends on the version. */
+export interface ValueDifference {
+	/** Its text in the script that the browser received. */
+	expression: string;
+	/** The function that it's in. */
+	in: FunctionRef;
+	location: SourceLocation;
+	/** The values in words, such as `"text"`, `#document`, `<button#save>` or `click event`. */
+	a: string[];
+	b: string[];
+	/** Everything that it's computed from has the same values in both versions, so this is where they start to differ. */
+	startsHere: boolean;
+	/** The start of a test for testharness.js that shows the difference, if the expression doesn't need the application. */
+	test?: string;
 }
 
 export interface Reordering {

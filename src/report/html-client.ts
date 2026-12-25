@@ -180,6 +180,52 @@ export function renderReport(data: ReportData): void {
 		);
 	}
 
+	/** What `--explain` found. */
+	function valueTable(values: NonNullable<FindingData['values']>, level: 'h3' | 'h4'): Child[] {
+		const test = values.find((value) => value.test)?.test;
+		const code = (text: string): HTMLElement => el('code', {}, text);
+		return [
+			el(level, {}, 'Values that differ'),
+			el(
+				'table',
+				{ class: 'values' },
+				el(
+					'thead',
+					{},
+					el(
+						'tr',
+						{},
+						['Expression', badge('a'), badge('b')].map((name) => el('th', {}, name)),
+					),
+				),
+				el(
+					'tbody',
+					{},
+					values.map(({ expression, place: where, a, b, startsHere }) =>
+						el(
+							'tr',
+							{},
+							el(
+								'td',
+								{},
+								code(expression),
+								el('div', { class: 'muted' }, where),
+								startsHere && el('div', {}, 'It starts to differ here: what it is computed from is the same.'),
+							),
+							el('td', {}, code(a)),
+							el('td', {}, code(b)),
+						),
+					),
+				),
+			),
+			test && [
+				el(level, {}, 'Start of a test for testharness.js'),
+				el('p', { class: 'muted' }, 'It can need more of the page.'),
+				el('pre', { class: 'test' }, test.join('\n')),
+			],
+		];
+	}
+
 	function findingBody(finding: FindingData, level: 'h3' | 'h4'): Child[] {
 		const { changed, contexts, loop, counts } = finding;
 		const notes = [
@@ -212,6 +258,7 @@ export function renderReport(data: ReportData): void {
 					': ',
 					el('code', {}, finding.leadsTo.error),
 				),
+			finding.values && valueTable(finding.values, level),
 			finding.source && [el(level, {}, 'Source code'), sourceExcerpt(finding.source)],
 			el(level, {}, 'What to do next'),
 			el('p', {}, sentence(finding.next)),

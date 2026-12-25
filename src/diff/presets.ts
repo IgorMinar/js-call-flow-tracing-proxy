@@ -263,3 +263,12 @@ function findRuntimeTexts({ markers, names }: Part, functions: FunctionRecord[],
 			return { range: { start: group[0]!.start, end }, moved: group.slice(ordered.length) };
 		});
 }
+
+/**
+ * What a framework changes on purpose about values, as a function that turns its version of a value into the original.
+ * `--explain` uses it to compare them.
+ */
+export const PRESET_VALUES: Readonly<Record<keyof typeof PRESETS, (value: string) => string>> = {
+	// The document element, head and body of a fragment have other names.
+	'web-fragments': (value) => value.replace(/^<wf-(?=(?:html|head|body)\b)/, '<'),
+};

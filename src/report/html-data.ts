@@ -1,6 +1,14 @@
 /** What the HTML report contains, prepared so that the page only has to show it. */
 import type { DiffReport, Finding, FindingKind, FunctionRef, ModeSummary, PathStep, Verdict } from '../diff/types.ts';
-import { formatPlace, parseUrl, type PlaceSource, printable, printableCode, ReportView } from './report-view.ts';
+import {
+	formatPlace,
+	parseUrl,
+	type PlaceSource,
+	printable,
+	printableCode,
+	type PrintableValues,
+	ReportView,
+} from './report-view.ts';
 import {
 	describeCause,
 	describeCounts,
@@ -89,6 +97,7 @@ export interface FindingData {
 	error?: string;
 	/** An exception that it probably led to, and the index of the finding about it. */
 	leadsTo?: { finding: number; error: string };
+	values?: PrintableValues[];
 	source?: {
 		side: 'a' | 'b';
 		place: string;
@@ -203,6 +212,7 @@ export class ReportDataBuilder {
 		const loop = describeLoop(finding);
 		const counts = describeCounts(finding);
 		const { a, b } = sides(finding);
+		const values = finding.values?.map((value) => this.#view.valueDifference(value));
 		const excerpt = this.#view.findingExcerpt(finding, { before: 3, after: 6, width: 160 });
 		const range = excerpt?.source.ranges[0];
 		const position = excerpt && range && excerpt.source.text.positionAt(range.offset);
@@ -224,6 +234,7 @@ export class ReportDataBuilder {
 			...(loop === undefined ? {} : { loop }),
 			...(counts === undefined ? {} : { counts }),
 			contexts,
+			...(values ? { values } : {}),
 			...(consequenceOf === undefined ? {} : { consequenceOf }),
 			...(error === undefined ? {} : { error: printable(error, 1000) }),
 			...(leadsTo ? { leadsTo: { ...leadsTo, error: printable(leadsTo.error, 1000) } } : {}),

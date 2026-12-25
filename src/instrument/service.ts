@@ -8,6 +8,8 @@ import type { InstrumentJob, InstrumentJobResult } from './worker.ts';
 export interface InstrumentServiceOptions {
 	/** Also record return values. */
 	values?: boolean;
+	/** Also record the values of expressions, in the functions with these text hashes. */
+	focus?: readonly string[] | undefined;
 	/** Number of threads. By default, one for each processor core, but not more than 4. */
 	threads?: number;
 	/** The script of the threads, `worker.ts`, when a bundler puts it somewhere else. */
@@ -62,6 +64,7 @@ export function createInstrumentService(options: InstrumentServiceOptions = {}):
 
 class WorkerInstrumentService implements RecordingInstrumentService {
 	readonly #values: boolean;
+	readonly #focus: readonly string[] | undefined;
 	readonly #pool: WorkerPool<InstrumentJob, InstrumentJobResult>;
 	readonly #scriptsBySource = new Map<string, Script>();
 	readonly #scriptsByHash = new Map<string, Script>();
@@ -69,8 +72,14 @@ class WorkerInstrumentService implements RecordingInstrumentService {
 	#nextBaseId = 0;
 	#closed = false;
 
-	constructor({ values = false, threads = Math.min(4, availableParallelism()), workerUrl }: InstrumentServiceOptions) {
+	constructor({
+		values = false,
+		focus,
+		threads = Math.min(4, availableParallelism()),
+		workerUrl,
+	}: InstrumentServiceOptions) {
 		this.#values = values;
+		this.#focus = focus;
 		this.#pool = new WorkerPool(workerUrl ?? defaultWorkerUrl(), threads);
 	}
 
@@ -118,11 +127,11 @@ class WorkerInstrumentService implements RecordingInstrumentService {
 		}
 
 		const { baseId } = attempt;
-		const { code = source, functions = [], warnings = [], error } = outcome;
+		const { code = source, functions = [], warnings = [], probes, error } = outcome;
 		const skipped = error === undefined ? {} : { skipped: error };
 		const origin = inline ? { url, inline } : { url };
 		attempt.record ??= { id: 0, baseId, hash: script.hash, kind: attempt.kind, ...origin, functions, ...skipped };
-		return { code, baseId, functions, ...skipped, ...(warnings.length > 0 && { warnings }) };
+		return { code, baseId, functions, ...skipped, ...(warnings.length > 0 && { warnings }), ...(probes && { probes }) };
 	}
 
 	#script(source: string): Script {
@@ -141,12 +150,10 @@ class WorkerInstrumentService implements RecordingInstrumentService {
 			const baseId = this.#nextBaseId;
 			// The code contains the ids, so the block is needed before the functions are counted. No function is shorter
 			// than the `a=>` in `a=>b=>c`, and the script itself also has an id.
-			this.#nextBaseId += Math.ceil(source.length / 3) + 1;
-			attempt = {
-				kind,
-				baseId,
-				outcome: this.#run({ source, kind, baseId, values: this.#values, onlyMeriyah: false }),
-			};
+			// Probes have numbers in the same block, and there's at most one for each character: `a+b` has three.
+			this.#nextBaseId += (this.#focus ? source.length : Math.ceil(source.length / 3)) + 1;
+			const options = { values: this.#values, focus: this.#focus };
+			attempt = { kind, baseId, outcome: this.#run({ source, kind, baseId, ...options, onlyMeriyah: false }) };
 			attempts.set(kind, attempt);
 		}
 		return attempt;

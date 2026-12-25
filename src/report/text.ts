@@ -34,6 +34,13 @@
  *     one line for each caller. `~` starts a callback, which the lines below it scheduled
  *   source in a: file                                             (or `in b`)
  *   > 20 | lines of source code. `>` marks a line to look at, and `^` below it the exact place
+ *   values: the expressions around it with other values in B       (only with `--explain`, and when there are any)
+ *     `expression` (file:line:column)                             (the most likely reason first)
+ *       a: the values that only A has. Without any, all of A's    (several with `or` between them)
+ *       b: the same for B
+ *       starts here: when what it's computed from is the same     (only then)
+ *   test: the start of a test for testharness.js                  (only when one of the values doesn't need the application)
+ *     | lines of code
  *   next: what to look at
  *
  * left out: how many findings aren't shown, and how to see them   (only when there are any)
@@ -170,9 +177,27 @@ class TextReport {
 		if (source) {
 			this.#lines.push(`  source in ${source.source.side}: ${source.source.file}`, ...this.#excerpt(source.lines));
 		}
+		this.#values(finding);
 		this.#lines.push(
 			`  next: ${this.#sentence(nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding)))}`,
 		);
+	}
+
+	#values({ values = [] }: Finding): void {
+		if (values.length === 0) return;
+		this.#lines.push('  values: they differ around it, the most likely reason comes first');
+		const printed = values.map((value) => this.#view.valueDifference(value));
+		for (const { expression, place, a, b, startsHere } of printed) {
+			this.#lines.push(`    \`${expression}\` (${place})`, `      a: ${a}`, `      b: ${b}`);
+			if (startsHere) this.#lines.push("      starts here: what it's computed from is the same in both");
+		}
+		const test = printed.find(({ test }) => test)?.test;
+		if (test) {
+			this.#lines.push(
+				'  test: the start of one for testharness.js, which can need more of the page',
+				...test.map((line) => `    | ${line}`.trimEnd()),
+			);
+		}
 	}
 
 	#excerpt(lines: readonly { line: number; parts: string[] }[]): string[] {

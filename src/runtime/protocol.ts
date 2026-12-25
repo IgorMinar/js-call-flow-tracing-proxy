@@ -84,6 +84,8 @@ export type ControlMessage =
 			skipped?: string;
 	  }
 	| { type: 'warning'; message: string }
+	/** An expression had this value for the first time. The number is the one in the code, see the `focus` option. */
+	| { type: 'seen'; probe: number; value: string }
 	/** The application didn't catch an error. Without a script, `url` is empty and `line` is 0. */
 	| { type: 'error'; message: string; url: string; line: number }
 	/** The runtime dropped events, for example because the connection was lost. */
@@ -122,6 +124,8 @@ export interface RuntimeConfig {
 	path: string;
 	virtualClock: boolean;
 	values: boolean;
+	/** The text hashes of the functions in which the values of expressions are recorded, too. */
+	focus?: readonly string[];
 	/** Makes `Math.random()` return the same numbers in each recording. */
 	randomSeed?: number;
 	/** In a worker, the worker's kind. */

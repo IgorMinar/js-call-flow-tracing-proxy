@@ -124,7 +124,8 @@ describe('the guard', () => {
 			await import('data:text/javascript,').catch(nothing);
 			return log.join();
 		})()`;
-		const { code } = instrumentSource(source, 'script', { values: true });
+		const focus = instrumentSource(source, 'script').functions.map(({ textHash }) => textHash);
+		const { code } = instrumentSource(source, 'script', { values: true, focus });
 		expect(hookNames().filter((name) => !code.includes(`${name}(`))).toEqual([]);
 
 		const run = (code: string): unknown => {

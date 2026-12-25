@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_RUNS, defaultFolder, record, recordBoth, recordProxy } from '../record/record.ts';
+import { DEFAULT_RUNS, defaultFolder, observeBoth, record, recordBoth, recordProxy } from '../record/record.ts';
 import { buildCausalTree } from '../trace/causal.ts';
 import { buildExecutionTrees } from '../trace/execution.ts';
 import { printCausalTree, printExecutionTree } from '../trace/print.ts';
@@ -20,6 +20,9 @@ export interface Command extends CommandDefinition {
 	run: (args: ParsedArguments, terminal: Terminal) => Promise<number>;
 }
 
+/** Enough to tell which values change from run to run. */
+const EXPLAIN_RUNS = 3;
+
 const compareCommand: Command = {
 	name: 'compare',
 	parameters: ['<urlA>', '<urlB>'],
@@ -30,6 +33,11 @@ const compareCommand: Command = {
 		{ name: 'runs', value: '<n>', description: `How often to record each version. Default: ${DEFAULT_RUNS}` },
 		...BROWSER_OPTIONS,
 		{ name: 'out', value: '<folder>', description: 'Where the recordings go. Default: recordings/compare-<time>' },
+		{
+			name: 'explain',
+			description:
+				'When the versions diverge, run both again, and show the values that differ in the functions around the first differences. The report then contains real values of the application, such as texts and URLs.',
+		},
 		...CONTENT_OPTIONS,
 		...REPORT_OPTIONS,
 	],
@@ -43,9 +51,15 @@ const compareCommand: Command = {
 		const runs = args.getNumber('runs', { min: 1 });
 		const out = args.get('out') ?? defaultFolder(`compare-${formatLocalTime(new Date())}`);
 		const options = await readBrowserOptions(args, terminal);
-		const folders = await recordBoth({ ...options, a, b, out, ...(runs !== undefined && { runs }) });
+		const both = { ...options, a, b, out, ...(runs !== undefined && { runs }) };
+		const folders = await recordBoth(both);
 		terminal.stderr.write(`The recordings are in ${path.join(out, 'a')} and ${path.join(out, 'b')}\n`);
-		return report(folders.a, folders.b, reportOptions, terminal);
+		if (!args.has('explain')) return report(folders.a, folders.b, reportOptions, terminal);
+		const explainRuns = Math.min(runs ?? DEFAULT_RUNS, EXPLAIN_RUNS);
+		return report(folders.a, folders.b, reportOptions, terminal, (focus) => {
+			terminal.stderr.write('The versions diverge. Running them again to compare the values there\n');
+			return observeBoth({ ...both, runs: explainRuns }, focus);
+		});
 	},
 };
 

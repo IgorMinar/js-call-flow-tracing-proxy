@@ -3,12 +3,13 @@
 import { accessSync, constants, existsSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { compareWithTrees, type TransparentRule } from '../diff/compare.ts';
-import { PRESETS } from '../diff/presets.ts';
+import { PRESETS, PRESET_VALUES } from '../diff/presets.ts';
 import type { Verdict } from '../diff/types.ts';
 import { formatHtml } from '../report/html.ts';
 import { formatJson } from '../report/json.ts';
 import { enrichReport } from '../report/source-maps.ts';
 import { formatText } from '../report/text.ts';
+import { addValues, focusOf, type Observations } from '../report/explain.ts';
 import { readRecording } from '../trace/recording.ts';
 import { UsageError, type OptionDefinition, type ParsedArguments } from './arguments.ts';
 import type { Terminal } from './terminal.ts';
@@ -41,6 +42,8 @@ export interface ReportOptions {
 	htmlFile: string | undefined;
 	maxFindings: number | undefined;
 	transparent: TransparentRule | undefined;
+	/** Undoes what the framework of a preset changes about values. */
+	toOriginalValue: (value: string) => string;
 }
 
 /** Fails for wrong options, so read them before spending minutes on recordings. */
@@ -54,6 +57,8 @@ export function readReportOptions(args: ParsedArguments): ReportOptions {
 		htmlFile,
 		maxFindings: isUnlimited ? Infinity : args.getNumber('max-findings', { min: 1 }),
 		transparent: readTransparentRule(args),
+		toOriginalValue: (value) =>
+			args.getAll('preset').reduce((original, name) => PRESET_VALUES[name]?.(original) ?? original, value),
 	};
 }
 
@@ -83,12 +88,27 @@ function readTransparentRule(args: ParsedArguments): TransparentRule | undefined
 	return (script, fn, code) => rules.some((rule) => rule(script, fn, code));
 }
 
-/** Compares the recordings in these folders, prints the report, and returns the exit code. */
-export function report(a: readonly string[], b: readonly string[], options: ReportOptions, terminal: Terminal): number {
+/**
+ * Compares the recordings in these folders, prints the report, and returns the exit code.
+ *
+ * @param observe Runs the versions again, and returns the values in the functions with these text hashes.
+ */
+export async function report(
+	a: readonly string[],
+	b: readonly string[],
+	options: ReportOptions,
+	terminal: Terminal,
+	observe?: (focus: string[]) => Promise<Observations>,
+): Promise<number> {
 	const { format, htmlFile, maxFindings, transparent } = options;
 	const [recordingsA, recordingsB] = [a.map(readRecording), b.map(readRecording)];
 	const recordings = [...recordingsA, ...recordingsB];
 	const { report: result, trees } = compareWithTrees(recordingsA, recordingsB, { ...(transparent && { transparent }) });
+	const focus = observe ? focusOf(result, recordingsA, recordingsB) : [];
+	if (observe && focus.length > 0) {
+		const hashes = focus.flatMap(({ functions }) => functions.map(({ textHash }) => textHash));
+		addValues(result, focus, await observe(hashes), recordings, options.toOriginalValue);
+	}
 	enrichReport(result, recordings);
 
 	terminal.stdout.write(

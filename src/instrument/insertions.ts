@@ -101,6 +101,9 @@ export const TEXTS = {
 	/** Around returned expressions, with the `values` option. */
 	returnValue: '__ftP(__ft,',
 	returnValueEnd: ',__ftP)',
+	/** Around an expression whose value is recorded, with the `focus` option. `#` is the number of the probe. */
+	probe: '__ftT(#,',
+	probeEnd: ',__ftT)',
 	/** Around `a, b`, which would otherwise become two arguments of the hook around it. */
 	sequence: '(/*__ft*/',
 	sequenceEnd: '/*__ft*/)',
