@@ -31,6 +31,8 @@ const UNSAFE_METHODS = {
 	replaceWithHTMLUnsafe: 'itself',
 };
 
+const ATTRIBUTE_NODE = 2;
+
 /** Wraps everything that puts elements into a document, or that turns text into elements. */
 export function installMarkupChanges(
 	agent: Agent,
@@ -40,7 +42,7 @@ export function installMarkupChanges(
 	const { originals, log, eventRegistry } = agent;
 	const { global, trust } = realm;
 	const { dom, handlers } = parts;
-	const { Node, Element, Document, DocumentFragment, ShadowRoot, CharacterData, Range } = global;
+	const { Node, Element, Attr, NamedNodeMap, Document, DocumentFragment, ShadowRoot, CharacterData, Range } = global;
 	const { HTMLIFrameElement, HTMLScriptElement } = global;
 	const parentOf = getterOf(Node.prototype, 'parentNode')!;
 	const readyStateOf = getterOf(Document.prototype, 'readyState')!;
@@ -48,6 +50,7 @@ export function installMarkupChanges(
 	const lastOf = getterOf(Node.prototype, 'lastChild')!;
 	const previousOf = getterOf(Node.prototype, 'previousSibling')!;
 	const nextOf = getterOf(Node.prototype, 'nextSibling')!;
+	const ownerOf = getterOf(Attr.prototype, 'ownerElement')!;
 
 	/** Where HTML can go, with the names of `insertAdjacentHTML()`. The neighbors can be null. */
 	type Place = { parent: unknown; previous: unknown; next: unknown };
@@ -251,12 +254,35 @@ export function installMarkupChanges(
 				return args[0] ? apply(native, this, args) : setAttribute(native, this, args, 1);
 			},
 		}));
-		for (const name of ['setAttributeNode', 'setAttributeNodeNS']) {
-			replaceMethod(originals, Element.prototype, name, (native) => ({
-				setAttributeNode(this: unknown, ...args: unknown[]) {
-					const result: unknown = apply(native, this, args);
-					handlers.adopt(this as Element);
-					return result;
+		const adoptOwner = (attribute: unknown): void => {
+			const element: Element | null = ownerOf(attribute);
+			if (element) handlers.adopt(element);
+		};
+		const setters: [object, string[]][] = [
+			[Element.prototype, ['setAttributeNode', 'setAttributeNodeNS']],
+			[NamedNodeMap.prototype, ['setNamedItem', 'setNamedItemNS']],
+		];
+		for (const [owner, names] of setters) {
+			for (const name of names) {
+				replaceMethod(originals, owner, name, (native) => ({
+					setAttributeNode(this: unknown, ...args: unknown[]) {
+						const result: unknown = apply(native, this, args);
+						adoptOwner(args[0]);
+						return result;
+					},
+				}));
+			}
+		}
+		const valueSetters: [object, string][] = [
+			[Attr.prototype, 'value'],
+			[Node.prototype, 'nodeValue'],
+			[Node.prototype, 'textContent'],
+		];
+		for (const [owner, name] of valueSetters) {
+			replaceSetter(originals, owner, name, (native) => ({
+				set(this: unknown, value: unknown) {
+					apply(native, this, [value]);
+					if (dom.nodeType(this) === ATTRIBUTE_NODE) adoptOwner(this);
 				},
 			}));
 		}

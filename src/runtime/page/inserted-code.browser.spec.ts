@@ -87,6 +87,19 @@ const INSERTIONS: Record<string, string> = {
 		attribute.value = CODE;
 		document.body.setAttributeNode(attribute);
 		document.body.click();`,
+	'an event handler in a map of attributes': `
+		const attribute = document.createAttribute('onclick');
+		attribute.value = CODE;
+		document.body.attributes.setNamedItem(attribute);
+		document.body.click();`,
+	...Object.fromEntries(
+		['value', 'nodeValue', 'textContent'].map((property) => [
+			`the ${property} of an attribute node`,
+			`document.body.setAttribute('onclick', '');
+			document.body.getAttributeNode('onclick').${property} = CODE;
+			document.body.click();`,
+		]),
+	),
 	'an event handler in HTML next to an element': `
 		document.body.innerHTML = '<p></p>';
 		document.querySelector('p').insertAdjacentHTML('afterEnd', 'text<button onclick="' + CODE + '">');
