@@ -15,29 +15,34 @@ import type { CountRange } from './types.ts';
 export interface CallPair {
 	/** The label of the function, or 0 for what the page itself does. */
 	caller: number;
-	/** The `calledKey()` of the call or registration. */
+	/** One of the `calledKeys()` of the call or registration. */
 	called: number;
 }
 
-/** Stands for a callback that was canceled before it ran. No node of a causal tree has this type. */
+/** Stands for a callback that was canceled. No node of a causal tree has this type. */
 const CANCELED = 7;
 const CALLBACKS = 0x4000000;
 
-/** What a node calls, the same in all trees. */
-export function calledKey(tree: CausalTree, node: number): number {
-	return isCanceled(tree, node) ? (tree.label[node]! * 8 + CANCELED) * CALLBACKS : labelKey(tree, node);
+/**
+ * What a node stands for, the same in all trees: a call, a callback that ran, and a callback that was canceled. The
+ * callback of an interval or a listener can run before it's canceled, and one that never ran stands for nothing.
+ */
+function calledKeys(tree: CausalTree, node: number): number[] {
+	const keys = isCallback(tree, node) && tree.callback[node] === 0 ? [] : [labelKey(tree, node)];
+	const isCanceled = tree.state[node] === RegistrationState.Cancelled || tree.state[node] === RegistrationState.Stopped;
+	if (isCanceled) keys.push((tree.label[node]! * 8 + CANCELED) * CALLBACKS);
+	return keys;
 }
 
-/** The parts of a `calledKey()`. */
+function isCallback(tree: CausalTree, node: number): boolean {
+	return tree.type[node] === NodeType.Registration || tree.type[node] === NodeType.Event;
+}
+
+/** The parts of one of the `calledKeys()`. */
 export function parseCalledKey(called: number): { label: number; callback: number; isCanceled: boolean } {
 	const callback = called % CALLBACKS;
 	const node = Math.floor(called / CALLBACKS);
 	return { label: Math.floor(node / 8), callback, isCanceled: node % 8 === CANCELED };
-}
-
-/** Whether a callback was canceled before it ran for the first time. */
-export function isCanceled(tree: CausalTree, node: number): boolean {
-	return tree.state[node] === RegistrationState.Cancelled && tree.callback[node] === 0;
 }
 
 /** How often something happened in each recording. */
@@ -73,12 +78,11 @@ export class CallGraph {
 			counts.logical[mode][recording] = (counts.logical[mode][recording] ?? 0) + logical;
 			counts.total[mode][recording] = (counts.total[mode][recording] ?? 0) + total;
 		};
-		forEachCall(tree, (node, caller, logical, total) => {
+		forEachCall(tree, (_, caller, called, logical, total) => {
 			let calls = this.#pairs.get(caller);
 			if (!calls) this.#pairs.set(caller, (calls = new Map()));
-			const key = calledKey(tree, node);
-			let counts = calls.get(key);
-			if (!counts) calls.set(key, (counts = emptyCounts()));
+			let counts = calls.get(called);
+			if (!counts) calls.set(called, (counts = emptyCounts()));
 			add(counts, logical, total);
 		});
 		forEachRun(tree, (label, logical, total) => {
@@ -196,15 +200,21 @@ function withoutCause(differences: PairDifference[], inherited: PairDifference[]
 	return chosen;
 }
 
-/** The label of the function that a `calledKey()` calls or schedules. */
+/** The label of the function that is called or scheduled. */
 export function functionOf(called: number): number {
 	const { label, callback } = parseCalledKey(called);
 	return callback || label;
 }
 
-/** The pair for a node of a tree. */
+/** The pair for a call, or for a callback that ran. */
 export function pairOf(tree: CausalTree, node: number): CallPair {
-	return { caller: enclosingLabel(tree, tree.parent[node]!), called: calledKey(tree, node) };
+	return { caller: enclosingLabel(tree, tree.parent[node]!), called: labelKey(tree, node) };
+}
+
+/** The pairs for everything that a node stands for. */
+export function pairsOfNode(tree: CausalTree, node: number): CallPair[] {
+	const caller = enclosingLabel(tree, tree.parent[node]!);
+	return calledKeys(tree, node).map((called) => ({ caller, called }));
 }
 
 /** The label of the function or script that a node is in, or 0. */
@@ -218,8 +228,8 @@ export function enclosingLabel(tree: CausalTree, node: number): number {
 export function findCall(tree: CausalTree, pair: CallPair, count: number): number {
 	let found = -1;
 	let calls = 0;
-	forEachCall(tree, (node, caller, logical) => {
-		if (calls > count || caller !== pair.caller || calledKey(tree, node) !== pair.called) return;
+	forEachCall(tree, (node, caller, called, logical) => {
+		if (calls > count || caller !== pair.caller || called !== pair.called) return;
 		calls += logical;
 		found = node;
 	});
@@ -241,22 +251,21 @@ function forEachRun(tree: CausalTree, visit: (label: number, logical: number, to
 /** Calls `visit` for each call, callback, canceled callback and catch block, with the function that it's in. */
 function forEachCall(
 	tree: CausalTree,
-	visit: (node: number, caller: number, logical: number, total: number) => void,
+	visit: (node: number, caller: number, called: number, logical: number, total: number) => void,
 ): void {
 	const { logical, total } = weightsOf(tree);
 	const callers = new Int32Array(tree.size);
 	for (let node = 1; node < tree.size; node++) {
 		const parent = tree.parent[node]!;
 		callers[node] = isRun(tree, parent) ? tree.label[parent]! : callers[parent]!;
-		const type = tree.type[node];
-		if (type === NodeType.Firing) continue;
-		const isCallback = type === NodeType.Registration || type === NodeType.Event;
-		if (isCallback && tree.callback[node] === 0 && !isCanceled(tree, node)) continue;
+		if (tree.type[node] === NodeType.Firing) continue;
 		// The call of a callback is counted together with its registration.
 		const isCalledBack = tree.type[parent] === NodeType.Firing && tree.firstChild[parent] === node;
 		if (isCalledBack && tree.label[node] === tree.callback[tree.parent[parent]!]) continue;
-		const firings = isCallback ? Math.max(tree.iterations[node]!, 1) : 1;
-		visit(node, callers[node]!, logical[node]!, total[node]! * firings);
+		for (const called of calledKeys(tree, node)) {
+			const firings = isCallback(tree, node) && !parseCalledKey(called).isCanceled ? tree.iterations[node]! : 1;
+			visit(node, callers[node]!, called, logical[node]!, total[node]! * firings);
+		}
 	}
 }
 
@@ -268,8 +277,7 @@ function weightsOf(tree: CausalTree): Record<Weight, Float64Array> {
 		const parent = tree.parent[node]!;
 		const repeat = tree.repeat[node]!;
 		const isFiring = tree.type[node] === NodeType.Firing;
-		const isCallback = tree.type[node] === NodeType.Registration || tree.type[node] === NodeType.Event;
-		const iterations = isCallback ? 1 : tree.iterations[node]!;
+		const iterations = isCallback(tree, node) ? 1 : tree.iterations[node]!;
 		const isTimed = !isFiring || callbackLoop(tree, parent) === LoopKind.Timer;
 		logical[node] = logical[parent]! * repeat * (isTimed ? 1 : iterations);
 		total[node] = total[parent]! * repeat * iterations;

@@ -124,11 +124,9 @@ describe('formatText', () => {
 		expect(what({ kind: 'order', a, b: other })).toBe('A calls `parse` before `load`, but B `load` before `parse`');
 		expect(what({ kind: 'await', a, b: a, waitsIn: 'b' })).toBe('Only B waits for a promise before it calls `parse`');
 		const timeout = { type: 'async', cause: 'timeout' } as const;
-		expect(what({ kind: 'canceled', b: a, path: [timeout] })).toBe(
-			'A and B both schedule a setTimeout callback, but it is canceled only in B',
-		);
+		expect(what({ kind: 'canceled', b: a, path: [timeout] })).toBe('Only B cancels a setTimeout callback');
 		expect(what({ kind: 'canceled', a, path: [{ ...timeout, cause: 'on:click' }] })).toBe(
-			'A and B both add a click listener, but it is removed only in A',
+			'Only A removes a click listener',
 		);
 		expect(what({ kind: 'not-fired', b: a })).toBe('A and B both schedule `parse`, but it runs only in B');
 		expect(what({ kind: 'missing', a: named('(top level)') })).toBe('Only A runs the script /assets/app.js');

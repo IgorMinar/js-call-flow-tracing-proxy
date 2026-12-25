@@ -31,8 +31,11 @@ export const RegistrationState = {
 	None: 0,
 	/** The callback hadn't run when the recording ended. */
 	Pending: 1,
+	/** It was canceled before the callback ran. */
 	Cancelled: 2,
 	Fired: 3,
+	/** It was canceled after the callback ran, such as an interval or a listener. */
+	Stopped: 4,
 } as const;
 
 /** The kind of a cause that nobody traced. */
@@ -180,9 +183,17 @@ class AgentReader {
 			}
 			case 'cancel': {
 				const node = this.#registrations.get(event.reg);
-				if (node !== undefined && tree.state[node] === RegistrationState.Pending) {
+				if (node === undefined) break;
+				const isHiddenCode = this.#callDepth > 0 && this.#visibleDepth === 0;
+				if (isHiddenCode && tree.type[tree.parent[node]!] === NodeType.Hidden) {
+					// A framework that stops its own timer, for example, isn't the application's business.
+					tree.state[node] = RegistrationState.None;
+				} else if (tree.state[node] === RegistrationState.Pending) {
 					tree.state[node] = RegistrationState.Cancelled;
+				} else if (tree.state[node] === RegistrationState.Fired) {
+					tree.state[node] = RegistrationState.Stopped;
 				}
+				tree.lastEvent[node] = position;
 				break;
 			}
 			case 'turn':

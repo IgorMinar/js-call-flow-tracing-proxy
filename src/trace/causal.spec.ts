@@ -230,7 +230,7 @@ describe('causal tree', () => {
 		expect(print(run(...addTwice, '<', '.', ...ignored, ...removeTwice))).toBe(removed);
 		expect(print(run(...addTwice, '<', '.', ...click(2, '>onClick', '<'), ...removeTwice))).toBe(lines`
 			script app.js
-			 ~on:click
+			 ~on:click (canceled)
 			  onClick (app.js)
 			stop (app.js)
 		`);
@@ -392,11 +392,26 @@ describe('causal tree', () => {
 		const load = ['T script 0 0 1 0', '>app.js', '<', '.'];
 		const ownCode = writeTrace('>$probe', ...register, ...load);
 		expect(printTree(ownCode, { pending: true })).toBe('script app.js');
+		// The application dispatches the event for which the framework waits.
+		const waiting = ['>$wait', '+1 on:test', '<', 'T script 0 0 1 0', '>app.js', 'T on:test 1 0 2 9', '>$onTest', '-1'];
+		expect(printTree(writeTrace(...waiting, '<', '.', '<', '.'), { pending: true })).toBe('script app.js');
 		const calledByApplication = writeTrace('T script 0 0 1 0', '>app.js', '>$listen', ...register, '<', '.');
 		expect(printTree(calledByApplication, { pending: true })).toBe(lines`
 			script app.js
 			 ~on:test (canceled)
 			 ~on:click (never ran)
+		`);
+	});
+
+	it('shows which callbacks were canceled after they ran', () => {
+		const start = ['T script 0 0 1 0', '>app.js', '+1 interval', '+2 interval', '<', '.'];
+		const ticks = [1, 2].flatMap((id) => [`T interval ${id} 0 2 9`, '>tick', '<', '.']);
+		expect(printTree(writeTrace(...start, ...ticks, '-1'))).toBe(lines`
+			script app.js
+			 ~interval (canceled)
+			  tick (app.js)
+			 ~interval
+			  tick (app.js)
 		`);
 	});
 

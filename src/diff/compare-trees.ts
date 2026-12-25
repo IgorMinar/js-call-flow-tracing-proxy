@@ -14,12 +14,12 @@ import type { FunctionIndex } from '../trace/labels.ts';
 import type { FunctionRecord, Recording, ScriptRecord } from '../trace/types.ts';
 import {
 	CallGraph,
-	calledKey,
 	enclosingLabel,
 	findCall,
 	functionOf,
-	isCanceled,
 	pairOf,
+	pairsOfNode,
+	parseCalledKey,
 	type CallPair,
 	type PairDifference,
 } from './call-graph.ts';
@@ -28,7 +28,7 @@ import type { ComparedMode } from './findings.ts';
 import type { FunctionCatalog } from './functions.ts';
 import { NoiseModel, placeDifferences, siteOfNode, type PlacedDifference } from './noise.ts';
 import type { ScriptOrder } from './script-order.ts';
-import { callbackLoop, childBefore, diffTrees, isFolded, lastChildOf, LoopKind } from './tree-diff.ts';
+import { callbackLoop, childBefore, diffTrees, endOf, isFolded, labelKey, lastChildOf, LoopKind } from './tree-diff.ts';
 import type { DiffReport } from './types.ts';
 
 /** With this many recordings of each mode, a call that always happens 5 times in A and 6 times in B is no coincidence. */
@@ -325,10 +325,7 @@ function pairsOf(difference: PlacedDifference, treeA: CausalTree, treeB: CausalT
 		const skipped = difference.skipped === undefined ? [] : [pairOf(other, difference.skipped)];
 		return [pairOf(tree, caught), ...skipped];
 	}
-	const pairs: CallPair[] = [];
-	if (a !== -1 && (!isWaiting(treeA, a) || isCanceled(treeA, a))) pairs.push(pairOf(treeA, a));
-	if (b !== -1 && (!isWaiting(treeB, b) || isCanceled(treeB, b))) pairs.push(pairOf(treeB, b));
-	return pairs;
+	return [...(a === -1 ? [] : pairsOfNode(treeA, a)), ...(b === -1 ? [] : pairsOfNode(treeB, b))];
 }
 
 /**
@@ -393,13 +390,15 @@ function differenceForPair(pair: PairDifference, treeA: CausalTree, treeB: Causa
 	const parent = tree.parent[node]!;
 	const after = childBefore(tree, node);
 	const otherParent = findRun(other, tree, parent);
-	const otherAfter = after === -1 ? -1 : findChild(other, otherParent, calledKey(tree, after));
-	const position = after === -1 ? tree.firstEvent[parent]! : tree.lastEvent[after]!;
+	const otherAfter = after === -1 ? -1 : findChild(other, otherParent, labelKey(tree, after));
+	const { isCanceled } = parseCalledKey(pair.called);
+	const calledAt = after === -1 ? tree.firstEvent[parent]! : endOf(tree, after);
+	const position = isCanceled ? tree.lastEvent[node]! : calledAt;
 	const isSamePlace = other.path[otherParent] === tree.path[parent];
 	const otherPosition = isSamePlace
 		? otherAfter === -1
 			? other.firstEvent[otherParent]!
-			: other.lastEvent[otherAfter]!
+			: endOf(other, otherAfter)
 		: (position / tree.lastEvent[0]!) * other.lastEvent[0]!;
 	const loop = loopAround(tree, node);
 	const place = isMoreInA
@@ -409,7 +408,7 @@ function differenceForPair(pair: PairDifference, treeA: CausalTree, treeB: Causa
 	const isCaught = tree.type[node] === NodeType.Caught;
 	const shown = isCaught ? parent : node;
 	return {
-		operation: isCaught ? 'exception' : isCanceled(tree, node) ? 'canceled' : isMoreInA ? 'missing' : 'extra',
+		operation: isCaught ? 'exception' : isCanceled ? 'canceled' : isMoreInA ? 'missing' : 'extra',
 		a: isMoreInA ? shown : -1,
 		b: isMoreInA ? -1 : shown,
 		...(isCaught && { caught: node }),
@@ -436,7 +435,7 @@ function findRun(tree: CausalTree, other: CausalTree, node: number): number {
 
 function findChild(tree: CausalTree, parent: number, key: number): number {
 	let child = tree.firstChild[parent]!;
-	while (child !== -1 && calledKey(tree, child) !== key) child = tree.nextSibling[child]!;
+	while (child !== -1 && labelKey(tree, child) !== key) child = tree.nextSibling[child]!;
 	return child;
 }
 

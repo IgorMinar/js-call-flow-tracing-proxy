@@ -54,7 +54,7 @@ export interface CausalTree {
 	state: Uint8Array;
 	/** 1 for nodes that count when trees are compared, and 0 for registrations whose callback called nothing. */
 	isCompared: Uint8Array;
-	/** Positions in the order in which things were observed. */
+	/** Positions in the order in which things were observed. The last event of a registration is when it was canceled. */
 	firstEvent: Int32Array;
 	lastEvent: Int32Array;
 	/**
@@ -94,7 +94,7 @@ export function buildCausalTree(recording: Recording, options: CausalTreeOptions
 	const raw = buildRawTree(recording.agents, labels, functions);
 	const callback = findCallbacks(raw);
 	mergeExternalEvents(raw, callback, labels.text(UNKNOWN_CAUSE));
-	mergeHiddenListeners(raw, callback, labels);
+	settleHiddenRegistrations(raw, callback, labels);
 	liftChains(raw, callback);
 	const hashes = hashSubtrees(raw);
 	return numberNodes(raw, callback, hashes, labels);
@@ -140,11 +140,13 @@ function mergeExternalEvents(raw: RawTree, callback: Int32Array, unknownCause: n
 }
 
 /**
+ * Finds out what the registrations of transparent functions are for the application.
+ *
  * A transparent function that adds the same listener for the same event to several targets does it on behalf of one
  * `addEventListener()` call of the application. Web Fragments does this to redirect events. Usually only one of the
  * targets gets the event, so nobody knows which listener the others had.
  */
-function mergeHiddenListeners(raw: RawTree, callback: Int32Array, labels: LabelTable): void {
+function settleHiddenRegistrations(raw: RawTree, callback: Int32Array, labels: LabelTable): void {
 	/** For each transparent function, the outermost one that led to it. */
 	const outermost = new Int32Array(raw.size);
 	const groups = new Map<number, number[]>();
@@ -153,49 +155,53 @@ function mergeHiddenListeners(raw: RawTree, callback: Int32Array, labels: LabelT
 		if (raw.type[node] === NodeType.Hidden) outermost[node] = outermost[parent] || node;
 		if (raw.type[node] !== NodeType.Registration || outermost[parent] === 0) continue;
 		const cause = labels.labels[raw.label[node]!]!;
-		if (cause.type !== 'text' || !cause.text.startsWith('on:')) continue;
-		const key = pairKey(outermost[parent]!, raw.label[node]!);
+		const isListener = cause.type === 'text' && cause.text.startsWith('on:');
+		const key = isListener ? pairKey(outermost[parent]!, raw.label[node]!) : -node;
 		const group = groups.get(key);
 		if (group) group.push(node);
 		else groups.set(key, [node]);
 	}
 	for (const group of groups.values()) {
-		for (const { called, listeners } of groupByCallback(group, callback)) {
-			const [first, ...others] = listeners as [number, ...number[]];
-			const states = listeners.map((listener) => raw.state[listener]!);
+		for (const { called, registrations } of groupByCallback(group, callback)) {
+			const [first, ...others] = registrations as [number, ...number[]];
+			const states = registrations.map((registration) => raw.state[registration]!);
 			raw.state[first] = joinStates(states, called !== 0);
 			callback[first] = called;
-			for (const listener of others) {
-				moveChildren(raw, listener, first);
+			for (const other of others) {
+				moveChildren(raw, other, first);
+				raw.lastEvent[first] = Math.max(raw.lastEvent[first]!, raw.lastEvent[other]!);
 				// Without firings, this one is left out.
-				raw.state[listener] = RegistrationState.None;
+				raw.state[other] = RegistrationState.None;
 			}
 		}
 	}
 }
 
-/** Puts listeners together that have the same callback. If nobody knows it, it can be any of the others. */
-function groupByCallback(listeners: number[], callback: Int32Array): { called: number; listeners: number[] }[] {
-	const groups: { called: number; listeners: number[] }[] = [];
-	for (const listener of listeners) {
-		const called = callback[listener]!;
+/** Puts registrations together that have the same callback. If nobody knows it, it can be any of the others. */
+function groupByCallback(nodes: number[], callback: Int32Array): { called: number; registrations: number[] }[] {
+	const groups: { called: number; registrations: number[] }[] = [];
+	for (const node of nodes) {
+		const called = callback[node]!;
 		const group = groups.find((other) => other.called === called || other.called === 0 || called === 0);
 		if (group) {
 			group.called ||= called;
-			group.listeners.push(listener);
+			group.registrations.push(node);
 		} else {
-			groups.push({ called, listeners: [listener] });
+			groups.push({ called, registrations: [node] });
 		}
 	}
 	return groups;
 }
 
-/** The application's listener is only removed if it's removed from all targets. */
+/** What became of several listeners that stand for one. It's only removed if it's removed from all targets. */
 function joinStates(states: number[], hasCalled: boolean): number {
-	if (hasCalled) return RegistrationState.Fired;
-	if (states.includes(RegistrationState.Pending)) return RegistrationState.Pending;
-	// A listener that ran without calling the application is the framework's own, unless others with it still wait.
-	return states.includes(RegistrationState.Cancelled) ? RegistrationState.Cancelled : RegistrationState.None;
+	const { None, Pending, Cancelled, Fired, Stopped } = RegistrationState;
+	const has = (state: number): boolean => states.includes(state);
+	const isCanceled = (has(Cancelled) || has(Stopped)) && !has(Pending) && !has(Fired);
+	if (hasCalled) return isCanceled ? Stopped : Fired;
+	// They ran without calling the application, so they are the framework's own business.
+	if (!has(Pending) && !has(Cancelled)) return None;
+	return isCanceled ? Cancelled : Pending;
 }
 
 function pairKey(first: number, second: number): number {
@@ -397,8 +403,8 @@ function joinChildren(raw: RawTree, hashes: Hashes, lengths: Int32Array, first: 
 			continue;
 		}
 		const isCompared = hashes.isCompared[node] === 1;
-		// A registration that waits is kept, so that a report can say that its callback didn't run.
-		if (!isCompared && !isWaiting(raw, node)) continue;
+		// These are kept, so that a report can say that the callback didn't run, or that it was canceled.
+		if (!isCompared && !isWaiting(raw, node) && raw.state[node] !== RegistrationState.Stopped) continue;
 		const repeat = raw.repeat[node]!;
 		append(raw, result, {
 			first: node,

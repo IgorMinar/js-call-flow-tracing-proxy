@@ -108,7 +108,8 @@ class NodeTexts {
 			case NodeType.Registration: {
 				const cause = `~${this.#labelText(label[node]!)}`;
 				if (state[node] === RegistrationState.Pending) return `${cause} (never ran)`;
-				return state[node] === RegistrationState.Cancelled ? `${cause} (canceled)` : cause;
+				const isCanceled = state[node] === RegistrationState.Cancelled || state[node] === RegistrationState.Stopped;
+				return isCanceled ? `${cause} (canceled)` : cause;
 			}
 			case NodeType.Firing: {
 				const isOnlyOne = firstChild[parent[node]!] === node && nextSibling[node] === -1;

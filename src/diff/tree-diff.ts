@@ -174,8 +174,8 @@ class TreeDiff {
 			a,
 			b,
 			...place,
-			positionA: afterA === -1 ? this.#a.firstEvent[parentA]! : this.#a.lastEvent[afterA]!,
-			positionB: afterB === -1 ? this.#b.firstEvent[parentB]! : this.#b.lastEvent[afterB]!,
+			positionA: afterA === -1 ? this.#a.firstEvent[parentA]! : endOf(this.#a, afterA),
+			positionB: afterB === -1 ? this.#b.firstEvent[parentB]! : endOf(this.#b, afterB),
 		});
 	}
 
@@ -654,6 +654,11 @@ class TreeDiff {
 			loop: outermost(origin.loop, target.loop),
 		};
 	}
+}
+
+/** When a call returned. Registering a callback takes no time, even if it's canceled later. */
+export function endOf(tree: CausalTree, node: number): number {
+	return tree.type[node] === NodeType.Registration ? tree.firstEvent[node]! : tree.lastEvent[node]!;
 }
 
 /** The loop that says less about the program. */

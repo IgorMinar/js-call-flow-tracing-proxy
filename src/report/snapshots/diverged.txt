@@ -187,7 +187,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
   next: Open src/cart.ts:15:8, and look for a missing or additional await before the call of `Cart#render`.
 
 #10 canceled
-  what: A and B both schedule a setTimeout callback, but it is canceled only in A
+  what: Only A cancels a setTimeout callback
   in: onReady (shop.example/ (inline script):17:47)
   a: onReady (shop.example/ (inline script):17:47)
   seen: 5 of 5 recordings of A, 5 of 5 of B

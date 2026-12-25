@@ -24,8 +24,12 @@ function repeat(recording: Recording, count: number = 3): Recording[] {
 	return Array.from({ length: count }, () => recording);
 }
 
-/** Compares three equal recordings of each trace. The top level of `app.js` calls `main`, which does what is given. */
-function compareMain(a: string[], b: string[], options: WrittenRecordingOptions = {}): DiffReport {
+interface CompareMainOptions extends WrittenRecordingOptions {
+	recordings?: number;
+}
+
+/** Compares equal recordings of each trace. The top level of `app.js` calls `main`, which does what is given. */
+function compareMain(a: string[], b: string[], { recordings = 3, ...options }: CompareMainOptions = {}): DiffReport {
 	// Every function is in both scripts, because real scripts have the functions that aren't called too.
 	const names = [...a, ...b].flatMap((line) => Array.from(line.matchAll(/^>([^~\n]+)/gm), ([, name]) => name!));
 	const scripts = [{ functions: [...new Set(['main', ...names])] }];
@@ -45,7 +49,9 @@ function compareMain(a: string[], b: string[], options: WrittenRecordingOptions 
 			'.',
 			...rest(lines),
 		);
-	return compareRecordings(repeat(record(a)), repeat(record(b)), { transparent: isTransparent });
+	return compareRecordings(repeat(record(a), recordings), repeat(record(b), recordings), {
+		transparent: isTransparent,
+	});
 }
 
 /** The position of the first turn after the script. */
@@ -526,11 +532,87 @@ describe('compareRecordings', () => {
 		expect(report.findings[0]!.waitsIn).toBe('a');
 	});
 
-	it('finds a callback that is no longer canceled', () => {
-		const debounce = (isCanceled: boolean): string[] => ['+1 timeout', ...(isCanceled ? ['-1'] : []), ...call('load')];
-		const { findings } = compareMain(debounce(true), debounce(false));
-		expect(findings.map(findingText)).toEqual(['canceled in main, a: main']);
-		expect(findings[0]!.path.slice(0, 2).map(stepText)).toEqual(['~timeout', 'main']);
+	describe('callbacks that are no longer canceled', () => {
+		const run = (kind: string, name: string): string[] => [`T ${kind} 1 0 2 9`, ...call(name), '.'];
+
+		it('are found if they never ran', () => {
+			const debounce = (...cancel: string[]): string[] => ['+1 timeout', ...cancel, ...call('load')];
+			const { findings } = compareMain(debounce('-1'), debounce());
+			expect(findings.map(findingText)).toEqual(['canceled in main, a: main']);
+			expect(findings[0]!.path.slice(0, 2).map(stepText)).toEqual(['~timeout', 'main']);
+		});
+
+		it.each(['interval', 'on:click'])('are found if they ran before: %s', (kind) => {
+			const stop = (...cancel: string[]): string[] => ['T on:load 2 0 3 9', ...call('stop', ...cancel), '.'];
+			const lines = [`+1 ${kind}`, '+2 on:load', ...run(kind, 'tick'), ...run(kind, 'tick')];
+			const { verdict, findings } = compareMain([...lines, ...stop('-1')], [...lines, ...stop()]);
+			expect(verdict).toBe('diverged');
+			expect(findings.map(findingText)).toEqual(['canceled in main, a: main']);
+			expect(compareMain([...lines, ...stop('-1')], [...lines, ...stop('-1')]).verdict).toBe('equivalent');
+		});
+
+		it('are found if they are native functions', () => {
+			const lines = ['+1 interval', 'T interval 1 0 2 9', '.', '+2 on:load', 'T on:load 2 0 3 9'];
+			const [a, b] = [call('stop', '-1'), call('stop')].map((stop) => [...lines, ...stop, '.']);
+			expect(compareMain(a!, b!).findings.map(findingText)).toEqual(['canceled in main, a: main']);
+		});
+
+		it.each([
+			['', ['+1 on:click']],
+			[
+				' of the last target',
+				[...call('$addEventListener', '+3 on:click', '+1 on:click'), ...call('$removeOne', '-3')],
+			],
+		])('come after the reason why nobody canceled them%s', (_, add) => {
+			const lines = [...add, '+2 on:load', ...run('on:click', 'onClick'), 'T on:load 2 0 3 9'];
+			const close = (isClosing: boolean): string[] =>
+				call('onLoad', ...(isClosing ? [...call('close'), '-1'] : call('wait')));
+			const { findings } = compareMain([...lines, ...close(true), '.'], [...lines, ...close(false), '.']);
+			expect(findings.map(findingText)).toEqual(['replaced in onLoad, a: close, b: wait', 'canceled in main, a: main']);
+		});
+
+		it("don't change when the call after them happened", () => {
+			const main = (...calls: string[]): string[] => {
+				const start = ['+1 on:click', ...calls, '+2 on:load'];
+				return [...start, ...run('on:click', 'onClick'), 'T on:load 2 0 2 9'];
+			};
+			const { findings } = compareMain(
+				[...main(...call('load')), ...call('onLoad', ...call('show')), '-1', '.'],
+				[...main(), ...call('onLoad'), '-1', '.'],
+			);
+			expect(findings.map(findingText)).toEqual([
+				'missing in main after onClick, a: load',
+				'missing in onLoad, a: show',
+			]);
+		});
+
+		/** The application stops something when the page has loaded. */
+		const stop = (...lines: string[]): string[] => ['T on:load 9 0 3 9', ...call('stop', ...lines), '.'];
+
+		it.each<[string, string[]]>([
+			['never ran', []],
+			['ran before', run('on:click', 'onClick')],
+		])('are found if a framework adds a listener to several targets, and it %s', (_, ran) => {
+			const add = call('$addEventListener', '+1 on:click', '+2 on:click');
+			const verdictFor = (...remove: string[]): string => {
+				const a = ['+1 on:click', '+9 on:load', ...ran, ...stop('-1')];
+				const b = [...add, '+9 on:load', ...ran, ...stop(...call('$removeEventListener', ...remove))];
+				return compareMain(a, b, { recordings: 5 }).verdict;
+			};
+			expect(verdictFor('-1', '-2')).toBe('equivalent');
+			// The listener would still run for events of the target that the framework forgets.
+			expect([verdictFor('-1'), verdictFor('-2'), verdictFor()]).toEqual(['diverged', 'diverged', 'diverged']);
+		});
+
+		it.each<[string, string[]]>([
+			['stops itself', ['T interval 1 0 2 9', ...call('$tick', '-1'), '.', ...stop()]],
+			['is never needed', ['T await 0 0 2 9', ...call('$onResponse', '-1'), '.', ...stop()]],
+			['ends with it', ['T interval 1 0 2 9', ...call('$tick'), '.', ...stop(...call('$unmount', '-1'))]],
+		])("are ignored if a framework's own timer %s", (_, lines) => {
+			const a = [...call('$mount'), '+9 on:load', ...stop()];
+			const b = [...call('$mount', '+1 interval'), '+9 on:load', ...lines];
+			expect(compareMain(a, b, { recordings: 5 })).toMatchObject({ verdict: 'equivalent', findings: [] });
+		});
 	});
 
 	it('puts the own code of the application before its libraries', () => {

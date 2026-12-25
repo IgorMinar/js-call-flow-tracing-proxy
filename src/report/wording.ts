@@ -98,10 +98,10 @@ export function difference(finding: Finding): Phrase {
 			return fn
 				? phrase`A and B both schedule ${fn}, but it runs ${onlyIn(a, b)}`
 				: [`A and B both schedule a callback, but it runs ${onlyIn(a, b)}`];
-		case 'canceled':
-			return isListener(finding)
-				? [`A and B both add a ${callbackName(finding)}, but it is removed ${onlyIn(a, b)}`]
-				: [`A and B both schedule a ${callbackName(finding)}, but it is canceled ${onlyIn(a, b)}`];
+		case 'canceled': {
+			const side = a && !b ? 'A' : b && !a ? 'B' : 'one version';
+			return [`only ${side} ${cancelVerb(finding)}s a ${callbackName(finding)}`];
+		}
 	}
 }
 
@@ -128,9 +128,10 @@ function callbackName({ path }: Finding): string {
 	return first?.type === 'async' ? describeCause(first.cause) : 'callback';
 }
 
-function isListener({ path }: Finding): boolean {
+/** Listeners are removed, and everything else is canceled. */
+function cancelVerb({ path }: Finding): 'cancel' | 'remove' {
 	const [first] = path;
-	return first?.type === 'async' && first.cause.startsWith('on:');
+	return first?.type === 'async' && first.cause.startsWith('on:') ? 'remove' : 'cancel';
 }
 
 function continuation(fn: FunctionRef | undefined): Phrase {
@@ -199,11 +200,8 @@ export function sides(finding: Finding): { a: Phrase; b: Phrase } {
 			return a ? { a: catches, b: succeeds } : { a: succeeds, b: catches };
 		}
 		case 'canceled': {
-			const [starts, ends, ending] = isListener(finding)
-				? ['adds', 'removes', 'remove']
-				: ['schedules', 'cancels', 'cancel'];
-			const cancels = [`${starts} a ${callbackName(finding)}, and ${ends} it`];
-			const keeps = [`${starts} a ${callbackName(finding)}, and doesn't ${ending} it`];
+			const cancels = [`${cancelVerb(finding)}s a ${callbackName(finding)}`];
+			const keeps = [`doesn't ${cancelVerb(finding)} a ${callbackName(finding)}`];
 			return a ? { a: cancels, b: keeps } : { a: keeps, b: cancels };
 		}
 		case 'value':
@@ -268,7 +266,7 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 		case 'outcome':
 			return phrase`Turn on "Pause on caught exceptions" in the browser\'s debugger, and see which error ${placeName(finding.in)} catches.`;
 		case 'canceled':
-			return phrase`Open ${line}, and find out why only ${a ? 'A' : 'B'} ${isListener(finding) ? 'removes' : 'cancels'} the ${callbackName(finding)}.`;
+			return phrase`Open ${line}, and find out why only ${a ? 'A' : 'B'} ${cancelVerb(finding)}s the ${callbackName(finding)}.`;
 		case 'value':
 			return phrase`Set a breakpoint where ${fn ?? 'the function'} returns, and compare the values and what they were computed from.`;
 		case 'not-fired':
