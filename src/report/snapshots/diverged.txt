@@ -14,7 +14,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   after: Cart#total (src/cart.ts:18:6, served as /assets/app.js:1:254)
   a: renderInDocument (src/cart.ts:33:1, served as /assets/app.js:1:475)
   b: renderInShadow (src/cart.ts:37:1, served as /assets/app.js:1:397)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
     Cart#load (src/cart.ts:12:8, served as /assets/app.js:1:180)
@@ -34,7 +33,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: A and B both schedule `onRefresh`, but it runs only in A
   in: the script /assets/app.js
   a: onRefresh (src/main.ts:8:63, served as /assets/app.js:1:733)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     the script /assets/app.js
   source: src/main.ts
@@ -51,7 +49,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: Only A calls `trackView`
   in: Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
   a: trackView (src/analytics.ts:3:8, served as /assets/app.js:1:12)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   result of: #1, probably
   path, innermost first:
     Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
@@ -71,7 +68,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: Only B calls `reportReady`
   in: onReady (shop.example/ (inline script):17:47)
   b: reportReady (shop.example/ (inline script):14:1)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     onReady (shop.example/ (inline script):17:47)
     ~ readystatechange listener
@@ -89,7 +85,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   in: renderInShadow (src/cart.ts:37:1, served as /assets/app.js:1:397)
   b: formatPrice (src/cart.ts:41:14, served as /assets/app.js:1:543)
   error: TypeError: Cannot read properties of undefined (reading 'toFixed')
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     renderInShadow (src/cart.ts:37:1, served as /assets/app.js:1:397)
     Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
@@ -111,7 +106,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   after: Cart#total (src/cart.ts:18:6, served as /assets/app.js:1:254)
   a: formatPrice (src/cart.ts:41:14, served as /assets/app.js:1:543)
   b: formatPrice (src/cart.ts:41:14, served as /assets/app.js:1:543)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   places: 3
   path, innermost first:
     updateStock (src/main.ts:16:1, served as /assets/app.js:1:824)
@@ -131,7 +125,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   in: pollStock (src/main.ts:12:13, served as /assets/app.js:1:778)
   a: updateStock (src/main.ts:16:1, served as /assets/app.js:1:824)
   b: updateStock (src/main.ts:16:1, served as /assets/app.js:1:824)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   in loop: a timer or an animation that runs again and again
   counts: 4 times in A, 12 to 13 times in B
   path, innermost first:
@@ -153,7 +146,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   in: Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
   a: Cart#total (src/cart.ts:18:6, served as /assets/app.js:1:254)
   b: trackView (src/analytics.ts:3:8, served as /assets/app.js:1:12)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
     Cart#load (src/cart.ts:12:8, served as /assets/app.js:1:180)
@@ -173,7 +165,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   in: Cart#load (src/cart.ts:12:8, served as /assets/app.js:1:180)
   a: Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
   b: Cart#render (src/cart.ts:22:2, served as /assets/app.js:1:319)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     Cart#load (src/cart.ts:12:8, served as /assets/app.js:1:180)
     the script /assets/app.js
@@ -191,7 +182,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: Only A cancels a setTimeout callback
   in: onReady (shop.example/ (inline script):17:47)
   a: onReady (shop.example/ (inline script):17:47)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   in loop: a timer or an animation that runs again and again
   path, innermost first:
     ~ setTimeout callback

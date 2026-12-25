@@ -133,8 +133,7 @@ export function compareWithTrees(a: Recording[], b: Recording[], options: Compar
 				`${inLibraries === 1 ? "isn't" : "aren't"} listed, because the application's own code differs too.`,
 		);
 	}
-	const seen = { a: usedA.length, b: usedB.length };
-	const findings = createFindings(typical.a, typical.b, groups.slice(0, MAX_FINDINGS), seen, countsOf);
+	const findings = createFindings(typical.a, typical.b, groups.slice(0, MAX_FINDINGS), countsOf);
 	const reorderings = describeMoves(typical.a, typical.b, moved);
 	reorderings.push(...compareScriptOrder(modes.a.orders, modes.b.orders));
 	if (reorderings.length > MAX_REORDERINGS) {

@@ -282,8 +282,7 @@ export function divergedReport(): DiffReport {
 	const load = [call(app('load(')), call(app()), script(APP_URL)];
 	const render = [call(app('render(){')), ...load];
 	const formatPrice = app('i=e=>');
-	const seen = { a: 5, b: 5 };
-	const common = { seen, inLoop: false, contexts: 1 };
+	const common = { inLoop: false, contexts: 1 };
 	const timer = { inLoop: true, loop: 'timer' as const };
 
 	return {

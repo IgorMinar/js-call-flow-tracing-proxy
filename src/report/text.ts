@@ -24,7 +24,6 @@
  *   b: what B calls                                               (the same)
  *   error: the name and the message of an exception               (only for `outcome`)
  *   leads to: #N, and the exception that it is about              (only when the finding probably caused one)
- *   seen: in how many recordings
  *   in loop: what repeats this code                               (only when it's repeated)
  *   counts: how often each version makes the call                 (only in loops, or if one makes more calls)
  *   places: number of places with the same difference             (only when there are several)
@@ -143,7 +142,7 @@ class TextReport {
 	}
 
 	#finding(finding: Finding, index: number): void {
-		const { kind, a, b, after, error, seen, counts, contexts, consequenceOf } = finding;
+		const { kind, a, b, after, error, counts, contexts, consequenceOf } = finding;
 		const report = this.#report;
 		const later = errorAfter(report.findings, index);
 		this.#lines.push(
@@ -156,7 +155,6 @@ class TextReport {
 			...(b ? [`  b: ${this.#fn(b)}`] : []),
 			...(error === undefined ? [] : [`  error: ${printable(error, 1000)}`]),
 			...(later ? [`  leads to: #${later.finding + 1}, ${printable(later.error, 1000)}`] : []),
-			`  seen: ${seen.a} of ${report.a.recordings} recordings of A, ${seen.b} of ${report.b.recordings} of B`,
 		);
 		const loop = describeLoop(finding);
 		if (loop) this.#lines.push(`  in loop: ${loop}`);

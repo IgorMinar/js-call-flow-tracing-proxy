@@ -168,7 +168,12 @@ export function renderReport(data: ReportData): void {
 	}
 
 	function findingBody(finding: FindingData, level: 'h3' | 'h4'): Child[] {
-		const { a, b } = data.modes;
+		const { contexts, loop, counts } = finding;
+		const notes = [
+			contexts > 1 && `The same difference shows up in ${contexts} places.`,
+			loop !== undefined && `It's in ${loop}.`,
+			counts && `In all, the call happens ${counts.a} in A, and ${counts.b} in B.`,
+		].filter(Boolean);
 		return [
 			el(
 				'p',
@@ -195,14 +200,7 @@ export function renderReport(data: ReportData): void {
 				el('p', {}, el('a', { href: `#finding-${finding.consequenceOf + 1}` }, `Go to #${finding.consequenceOf + 1}`)),
 			el(level, {}, 'How the code got there'),
 			path(finding.path),
-			el(
-				'p',
-				{ class: 'muted' },
-				`Seen in ${finding.seen.a} of ${count(a.recordings, 'recording')} of A, and in ${finding.seen.b} of ${b.recordings} of B.`,
-				finding.contexts > 1 && ` The same difference shows up in ${finding.contexts} places.`,
-				finding.loop !== undefined && ` It's in ${finding.loop}.`,
-				finding.counts && ` In all, the call happens ${finding.counts.a} in A, and ${finding.counts.b} in B.`,
-			),
+			notes.length > 0 && el('p', { class: 'muted' }, notes.join(' ')),
 		];
 	}
 

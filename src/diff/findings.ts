@@ -58,15 +58,11 @@ export function groupDifferences(
 	return [...groups.values()];
 }
 
-/**
- * Creates one finding for each group. `seen` says in how many recordings of each mode the differences show up, and
- * `countsOf` how often a call happened in them.
- */
+/** Creates one finding for each group. `countsOf` says how often a call happened in the recordings of each mode. */
 export function createFindings(
 	a: ComparedMode,
 	b: ComparedMode,
 	groups: PlacedDifference[][],
-	seen: Finding['seen'],
 	countsOf: (pair: CallPair) => NonNullable<Finding['counts']>,
 ): Finding[] {
 	const representatives = groups.map((group) => group[0]!);
@@ -79,7 +75,6 @@ export function createFindings(
 		const difference = representatives[index]!;
 		const finding: Finding = {
 			...describeDifference(a, b, difference),
-			seen: { ...seen },
 			inLoop: difference.loop !== LoopKind.None,
 			contexts: new Set(group.map(({ signature }) => signature)).size,
 		};

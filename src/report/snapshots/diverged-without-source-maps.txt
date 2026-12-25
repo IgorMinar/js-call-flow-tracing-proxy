@@ -14,7 +14,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   after: r#total (/assets/app.js:1:254)
   a: r#render > function 2 (/assets/app.js:1:475)
   b: r#render > function 1 (/assets/app.js:1:397)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     r#render (/assets/app.js:1:319)
     r#load (/assets/app.js:1:180)
@@ -28,7 +27,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: A and B both schedule `function 1`, but it runs only in A
   in: the script /assets/app.js
   a: function 1 (/assets/app.js:1:733)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     the script /assets/app.js
   source: /assets/app.js
@@ -40,7 +38,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: Only A calls `t`
   in: r#render (/assets/app.js:1:319)
   a: t (/assets/app.js:1:12)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   result of: #1, probably
   path, innermost first:
     r#render (/assets/app.js:1:319)
@@ -55,7 +52,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: Only B calls `reportReady`
   in: onReady (shop.example/ (inline script):17:47)
   b: reportReady (shop.example/ (inline script):14:1)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     onReady (shop.example/ (inline script):17:47)
     ~ readystatechange listener
@@ -73,7 +69,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   in: r#render > function 1 (/assets/app.js:1:397)
   b: i (/assets/app.js:1:543)
   error: TypeError: Cannot read properties of undefined (reading 'toFixed')
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     r#render > function 1 (/assets/app.js:1:397)
     r#render (/assets/app.js:1:319)
@@ -90,7 +85,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   after: r#total (/assets/app.js:1:254)
   a: i (/assets/app.js:1:543)
   b: i (/assets/app.js:1:543)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   places: 3
   path, innermost first:
     o (/assets/app.js:1:824)
@@ -107,7 +101,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   in: function 2 (/assets/app.js:1:778)
   a: o (/assets/app.js:1:824)
   b: o (/assets/app.js:1:824)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   in loop: a timer or an animation that runs again and again
   counts: 4 times in A, 12 to 13 times in B
   path, innermost first:
@@ -124,7 +117,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   in: r#render (/assets/app.js:1:319)
   a: r#total (/assets/app.js:1:254)
   b: t (/assets/app.js:1:12)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     r#render (/assets/app.js:1:319)
     r#load (/assets/app.js:1:180)
@@ -139,7 +131,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   in: r#load (/assets/app.js:1:180)
   a: r#render (/assets/app.js:1:319)
   b: r#render (/assets/app.js:1:319)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     r#load (/assets/app.js:1:180)
     the script /assets/app.js
@@ -152,7 +143,6 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: Only A cancels a setTimeout callback
   in: onReady (shop.example/ (inline script):17:47)
   a: onReady (shop.example/ (inline script):17:47)
-  seen: 5 of 5 recordings of A, 5 of 5 of B
   in loop: a timer or an animation that runs again and again
   path, innermost first:
     ~ setTimeout callback

@@ -165,7 +165,6 @@ describe('compareRecordings', () => {
 			const { findings } = compareMain(a, b);
 			expect(findings[0]!.path.map(stepText)).toEqual(['onData', '~then', 'main', '(top level)', 'script app.js']);
 			expect(findings[0]).toMatchObject({
-				seen: { a: 3, b: 3 },
 				contexts: 1,
 				a: { name: 'show', location: { url: 'https://example.test/app.js', line: 4, column: 1 } },
 			});

@@ -64,8 +64,6 @@ export interface Finding {
 	a?: FunctionRef;
 	b?: FunctionRef;
 	path: PathStep[];
-	/** In how many recordings of each mode this difference shows up. */
-	seen: { a: number; b: number };
 	/** Inside a polling, animation or event loop, where the number of repeats isn't compared. */
 	inLoop: boolean;
 	/** What repeats the code: a callback such as an event listener, a loop around an `await`, or a timer. */

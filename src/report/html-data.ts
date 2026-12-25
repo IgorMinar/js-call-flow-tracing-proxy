@@ -76,7 +76,6 @@ export interface FindingData {
 	hasPlace: { a: boolean; b: boolean };
 	path: PathData;
 	next: RichText;
-	seen: { a: number; b: number };
 	/** What repeats the code around it. */
 	loop?: string;
 	/** How often each version makes the call. */
@@ -195,7 +194,7 @@ export class ReportDataBuilder {
 	#finding(finding: Finding, index: number): FindingData {
 		const withFiles = index < FINDINGS_WITH_FILES;
 		const embed = { withFiles };
-		const { kind, after, seen, counts, contexts, consequenceOf, error } = finding;
+		const { kind, after, counts, contexts, consequenceOf, error } = finding;
 		const leadsTo = errorAfter(this.#report.findings, index);
 		const loop = describeLoop(finding);
 		const { a, b } = sides(finding);
@@ -216,7 +215,6 @@ export class ReportDataBuilder {
 			hasPlace: { a: finding.a !== undefined, b: finding.b !== undefined },
 			path: this.#path(finding.path, embed),
 			next: this.#text(nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding)), embed),
-			seen,
 			...(loop === undefined ? {} : { loop }),
 			...(counts ? { counts: { a: times(counts.a), b: times(counts.b) } } : {}),
 			contexts,
