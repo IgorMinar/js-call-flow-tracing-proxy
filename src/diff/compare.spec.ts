@@ -605,6 +605,50 @@ describe('compareRecordings', () => {
 		expect(compareMain([...start, ...again], [...startWithoutAwait, ...again]).verdict).toBe('equivalent');
 	});
 
+	it('looks for the reason in what happened while a function waited', () => {
+		const start = ['>start~1', ...call('load'), '+1 on:load', '|1', '<'];
+		const onLoad = (...calls: string[]): string[] => ['T on:load 1 0 2 9', ...call('onLoad', ...calls), '.'];
+		const goOn = [...resume, ...call('finish'), '<~1', '.'];
+		// `finish` is missing because `start` still waits for `show`.
+		const { findings } = compareMain([...start, ...onLoad(...call('show')), ...goOn], [...start, ...onLoad()]);
+		expect(findings.map(findingText)).toEqual([
+			'missing in onLoad, a: show',
+			'missing in start after onLoad, a: finish',
+		]);
+		// Here `start` didn't wait in B, so that's where the versions diverge.
+		const [enter, ...rest] = [...start, ...onLoad(...call('show')), ...goOn];
+		const stopped = compareMain([enter!, ...rest], [enter!, ...call('load'), '+1 on:load', '<~1', ...onLoad()]);
+		expect(stopped.findings.map(findingText)).toEqual([
+			'missing in start after onLoad, a: finish',
+			'missing in onLoad, a: show',
+		]);
+	});
+
+	it('looks for the reason in what happened before a callback should have run', () => {
+		const load = (...calls: string[]): string[] => ['T on:load 2 0 2 9', ...call('onLoad', ...calls), '.'];
+		const { findings } = compareMain(
+			['+1 timeout', '+2 on:load', ...load(...call('show')), 'T timeout 1 0 3 9', ...call('hide'), '.'],
+			['+1 timeout', '+2 on:load', ...load()],
+		);
+		expect(findings.map(findingText)).toEqual(['missing in onLoad, a: show', 'not-fired in main, a: hide']);
+	});
+
+	it('does not take a function that ran less often for the reason', () => {
+		// In B, `frame` happens to run first. `open` never gets to `show` there, because `second` doesn't call it.
+		const second = (...calls: string[]): string[] => ['T on:load 1 0 2 9', ...call('second', ...calls), '.'];
+		const frame = (...calls: string[]): string[] => ['T raf 2 0 3 9', ...call('frame', ...calls), '.'];
+		const start = ['+1 on:load', '+2 raf', ...call('open')];
+		const { findings } = compareMain(
+			[...start, ...second(...call('open', ...call('show'))), ...frame(...call('draw'))],
+			[...start, ...frame(), ...second()],
+		);
+		expect(findings.map(findingText)).toEqual([
+			'missing in second, a: open',
+			'missing in open, a: show',
+			'missing in frame, a: draw',
+		]);
+	});
+
 	describe('callbacks that are no longer canceled', () => {
 		const run = (kind: string, name: string): string[] => [`T ${kind} 1 0 2 9`, ...call(name), '.'];
 

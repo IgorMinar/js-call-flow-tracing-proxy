@@ -62,6 +62,8 @@ export interface CausalTree {
 	 * around an `await` have it from their first iteration.
 	 */
 	isAfterAwait: Uint8Array;
+	/** 1 for a call that left the stack to wait for something, such as an async function at its first `await`. */
+	hasWaited: Uint8Array;
 	/** The hash of everything in the subtree except values, in two halves. */
 	structure1: Int32Array;
 	structure2: Int32Array;
@@ -606,6 +608,7 @@ function numberNodes(raw: RawTree, callback: Int32Array, hashes: Hashes, labels:
 		state: pickBytes(raw.state),
 		isCompared: pickBytes(hashes.isCompared),
 		isAfterAwait: pickBytes(hashes.isAfterAwait),
+		hasWaited: pickBytes(raw.hasWaited),
 		firstEvent: pick(raw.firstEvent),
 		lastEvent: pick(raw.lastEvent),
 		structure1: pick(hashes.structure1),

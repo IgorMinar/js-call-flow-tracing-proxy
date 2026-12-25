@@ -169,15 +169,23 @@ class TreeDiff {
 		a: number,
 		b: number,
 		place: Pick<Difference, 'parentA' | 'parentB' | 'afterA' | 'afterB' | 'loop' | 'waitsIn'>,
+		hasWaited: boolean = false,
 	): void {
 		const { parentA, parentB, afterA, afterB } = place;
+		// The callback of a registration can run much later, and so can what comes after an `await`. Then something that
+		// happened in the meantime can be the reason for the difference.
+		const position = (tree: CausalTree, node: number, parent: number, after: number): number => {
+			if (operation === 'not-fired' && tree.callback[node]) return tree.firstEvent[tree.firstChild[node]!]!;
+			if (hasWaited && node !== -1) return tree.firstEvent[node]!;
+			return after === -1 ? tree.firstEvent[parent]! : endOf(tree, after);
+		};
 		this.#differences.push({
 			operation,
 			a,
 			b,
 			...place,
-			positionA: afterA === -1 ? this.#a.firstEvent[parentA]! : endOf(this.#a, afterA),
-			positionB: afterB === -1 ? this.#b.firstEvent[parentB]! : endOf(this.#b, afterB),
+			positionA: position(this.#a, a, parentA, afterA),
+			positionB: position(this.#b, b, parentB, afterB),
 		});
 	}
 
@@ -435,11 +443,14 @@ class TreeDiff {
 		place: Pick<Difference, 'parentA' | 'parentB' | 'afterA' | 'afterB' | 'loop'>,
 	): void {
 		if (onlyA.length === 0 && onlyB.length === 0) return;
+		const hasWaited =
+			(onlyA.length === 0 ? this.#a.hasWaited[place.parentA] : this.#a.isAfterAwait[onlyA[0]!]) === 1 &&
+			(onlyB.length === 0 ? this.#b.hasWaited[place.parentB] : this.#b.isAfterAwait[onlyB[0]!]) === 1;
 		const waitingA = onlyB.length > 0 ? waitingBetween(this.#a, place.parentA, place.afterA, endA) : [];
 		const waitingB = onlyA.length > 0 ? waitingBetween(this.#b, place.parentB, place.afterB, endB) : [];
 		const missing = onlyA.filter((node) => {
 			if (this.#a.type[node] === NodeType.Caught) {
-				this.#add('exception', node, -1, place);
+				this.#add('exception', node, -1, place, hasWaited);
 				return false;
 			}
 			const waiting = takeWaiting(this.#a, node, this.#b, waitingB);
@@ -448,7 +459,7 @@ class TreeDiff {
 		});
 		const extra = onlyB.filter((node) => {
 			if (this.#b.type[node] === NodeType.Caught) {
-				this.#add('exception', -1, node, place);
+				this.#add('exception', -1, node, place, hasWaited);
 				return false;
 			}
 			const waiting = takeWaiting(this.#b, node, this.#a, waitingA);
@@ -458,7 +469,7 @@ class TreeDiff {
 		for (let index = 0; index < Math.max(missing.length, extra.length); index++) {
 			const a = missing[index] ?? -1;
 			const b = extra[index] ?? -1;
-			this.#add(a === -1 ? 'extra' : b === -1 ? 'missing' : 'replaced', a, b, place);
+			this.#add(a === -1 ? 'extra' : b === -1 ? 'missing' : 'replaced', a, b, place, hasWaited);
 		}
 	}
 

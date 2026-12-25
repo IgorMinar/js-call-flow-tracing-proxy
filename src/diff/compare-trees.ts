@@ -413,14 +413,14 @@ function differenceForPair(
 	const otherParent = findRun(other, tree, parent);
 	const otherAfter = after === -1 ? -1 : findChild(other, otherParent, labelKey(tree, after));
 	const { isCanceled } = parseCalledKey(pair.called);
-	const calledAt = after === -1 ? tree.firstEvent[parent]! : endOf(tree, after);
-	const position = isCanceled ? tree.lastEvent[node]! : calledAt;
+	const position = isCanceled ? tree.lastEvent[node]! : tree.firstEvent[node]!;
+	// If the other mode never gets to this place, there's probably an earlier reason for that. So it comes last there.
 	const isSamePlace = other.path[otherParent] === tree.path[parent];
 	const otherPosition = isSamePlace
 		? otherAfter === -1
 			? other.firstEvent[otherParent]!
 			: endOf(other, otherAfter)
-		: (position / tree.lastEvent[0]!) * other.lastEvent[0]!;
+		: other.lastEvent[0]! + position;
 	const loop = loopAround(tree, node);
 	const signature = `pair:${siteOfNode(tree, parent, node)}`;
 	const [parentA, parentB] = isMoreInA ? [parent, otherParent] : [otherParent, parent];

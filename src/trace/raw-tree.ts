@@ -51,6 +51,8 @@ export class RawTree {
 	firstChild: Int32Array = new Int32Array(1024).fill(-1);
 	lastChild: Int32Array = new Int32Array(1024).fill(-1);
 	nextSibling: Int32Array = new Int32Array(1024).fill(-1);
+	/** 1 for a call that left the stack to wait for something, such as an async function at its first `await`. */
+	hasWaited: Uint8Array = new Uint8Array(1024);
 	/** How often an async function returned to the stack from the event loop. */
 	resumptions: Int32Array = new Int32Array(1024);
 	/** The parent's `resumptions` when this node was added. */
@@ -102,6 +104,7 @@ export class RawTree {
 		};
 		this.type = bytes(this.type);
 		this.state = bytes(this.state);
+		this.hasWaited = bytes(this.hasWaited);
 		this.label = numbers(this.label, 0);
 		this.parent = numbers(this.parent, -1);
 		this.firstChild = numbers(this.firstChild, -1);
@@ -163,7 +166,9 @@ class AgentReader {
 			}
 			case 'suspend': {
 				const node = this.#leave(event.activation);
-				if (node !== -1) tree.lastEvent[node] = position;
+				if (node === -1) break;
+				tree.lastEvent[node] = position;
+				tree.hasWaited[node] = 1;
 				break;
 			}
 			case 'resume':
@@ -354,5 +359,6 @@ export function buildRawTree(agents: AgentTrace[], labels: LabelTable, functions
 		const reader = new AgentReader(tree, labels, functions);
 		for (const event of events) reader.add(event, position++);
 	}
+	tree.lastEvent[0] = position;
 	return tree;
 }
