@@ -342,6 +342,32 @@ describeInBrowsers('code that the application inserts', (open) => {
 		});
 	});
 
+	it('keeps the structure of a document in an iframe', async () => {
+		const script = `
+			const html = '<!-- 1 -->\\n<!doctype html>\\n<html lang=en>\\n<!-- 2 -->\\n<head class=a>\\n<title></title>';
+			const structureOf = (document) => new XMLSerializer().serializeToString(document);
+			const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+			const result = [structureOf(new DOMParser().parseFromString(html, 'text/html'))];
+			for (const [name, value] of Object.entries({ srcdoc: html, src: url })) {
+				const frame = document.createElement('iframe');
+				frame[name] = value;
+				frame.onload = () => {
+					result.push(structureOf(frame.contentDocument));
+					if (result.length < 3) return;
+					document.documentElement.dataset.result = JSON.stringify(result);
+					${DONE}
+				};
+				document.body.append(frame);
+			}
+		`;
+		const { page, finish } = await open({
+			files: { '/index.html': `<!doctype html><body><script>${script}</script>` },
+		});
+		await finish();
+		const [expected, ...actual] = JSON.parse((await page.locator('html').getAttribute('data-result'))!);
+		expect(actual).toEqual([expected, expected]);
+	});
+
 	it('only runs scripts when the browser would', async () => {
 		const { page, finish, problems } = await open({
 			files: pageWith(

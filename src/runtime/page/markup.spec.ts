@@ -113,10 +113,15 @@ describe('a changed document', () => {
 });
 
 describe('prependScript', () => {
-	it('keeps the doctype first', () => {
-		expect(prependScript('<!-- x --><!DOCTYPE html><p>', 'a()', 'n')).toBe(
-			'<!-- x --><!DOCTYPE html><script nonce="n">a()</script><p>',
-		);
-		expect(prependScript('<p>', 'a()', '')).toBe('<script>a()</script><p>');
+	it.each([
+		['', '<p>'],
+		['<!-- x --><!DOCTYPE html>', '<p>'],
+		['<!doctype html>\n<HTML lang=">">\n<!-- <p> -->\n<head class=a>', '\n<title></title>'],
+		['<html>\n', '<header>'],
+		['<!-->', '<p><!-- x -->'],
+		['<?xml version="1.0"?>\n<!doctype html></p><!x><html>', '<body>'],
+	])('keeps the start of a document: %s', (start, content) => {
+		expect(prependScript(start + content, 'a()', 'n')).toBe(`${start}<script nonce="n">a()</script>${content}`);
+		expect(prependScript(start + content, 'a()', '')).toBe(`${start}<script>a()</script>${content}`);
 	});
 });

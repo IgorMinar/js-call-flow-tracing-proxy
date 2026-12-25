@@ -146,10 +146,19 @@ function changeFrameAttributes(attributes: string, change: MarkupChanges['change
 	});
 }
 
-/** Puts a script in front of everything else in a document. */
+/** White space, comments, what browsers read as a comment, such as `<?xml ...>`, and end tags that they ignore. */
+const SPACE =
+	'(?:[\\t\\n\\f\\r ]|<!--(?:-?>|[^]*?--!?>)|<(?:\\?|!(?!--|doctype)|/(?!(?:head|body|html|br)[\\s/>]))[^>]*>)*';
+/** What a document can have before the first element in its `<head>`. After a script, browsers would ignore these tags. */
+const DOCUMENT_START = new RegExp(
+	`^${SPACE}(?:<!doctype[^>]*>${SPACE})?` +
+		`(?:<html(?=[\\s/>])${ATTRIBUTES}>${SPACE})?(?:<head(?=[\\s/>])${ATTRIBUTES}>)?`,
+	'i',
+);
+
+/** Puts a script in front of the content of a document. */
 export function prependScript(html: string, code: string, nonce: string): string {
 	const attribute = nonce && ` nonce="${nonce}"`;
-	// A doctype only counts at the start.
-	const start = /^(?:\s|<!--[^]*?-->)*<!doctype[^>]*>/i.exec(html)?.[0] ?? '';
+	const [start] = DOCUMENT_START.exec(html)!;
 	return `${start}<script${attribute}>${code}</script>${html.slice(start.length)}`;
 }
