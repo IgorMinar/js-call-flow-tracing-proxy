@@ -178,6 +178,23 @@ describe('The command line in chromium', () => {
 		expect(stderr).not.toContain('playwright install');
 	});
 
+	it('refuses versions of Node.js that it does not work with, before it loads anything else', async () => {
+		const code = `
+			import { registerHooks } from 'node:module';
+			Object.defineProperty(process, 'versions', { value: { ...process.versions, node: '18.20.8' } });
+			registerHooks({
+				resolve(specifier, context, next) {
+					// Some of them end the process in such a version.
+					if (!/^(node|file|\\.{0,2}\\/|data):?/.test(specifier)) throw new Error('loaded ' + specifier);
+					return next(specifier, context);
+				},
+			});`;
+		const env = { ...process.env, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(code)}` };
+		const { exitCode, stderr } = await start({ env }, '--help').result;
+		expect(stderr).toMatch(/^Error: \S+ needs Node\.js \^22.*, and this is 18\.20\.8\n$/);
+		expect(exitCode).toBe(2);
+	});
+
 	it('stops on Ctrl+C, and leaves nothing unfinished', { timeout: TIMEOUT }, async () => {
 		const app = await startWidgets();
 		const out = inFolder('canceled');
