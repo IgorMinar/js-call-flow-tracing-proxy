@@ -1,5 +1,6 @@
 // cspell:ignore ACAA ADAA
 
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -233,6 +234,19 @@ it.each([130, 143, 129])('exits with %i when the system or the user cancels it',
 	expect(await runCommandLine(['record', 'http://localhost:1', '--out', out], terminal)).toBe(code);
 	expect(stderr.setEncoding('utf8').read()).toContain('Canceled.\n');
 	expect(existsSync(out)).toBe(false);
+});
+
+it('says why the proxy recorded nothing when the user ends it', async () => {
+	const [stdout, stderr] = [new PassThrough(), new PassThrough()];
+	const controller = new AbortController();
+	const out = path.join(folder, 'recordings');
+	const output = text(stderr);
+	const exitCode = runCommandLine(['proxy', '--out', out], { stdout, stderr, signal: controller.signal });
+	await once(stderr, 'data');
+	controller.abort(new Interruption(130));
+	expect(await exitCode).toBe(2);
+	stderr.end();
+	expect(await output).toMatch(/\nError: Nothing was recorded, because no page was opened through the proxy\n$/);
 });
 
 it('has the name of the command in package.json', () => {

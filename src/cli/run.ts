@@ -50,7 +50,7 @@ export async function runCommandLine(args: readonly string[], terminal: Terminal
 	try {
 		return await command.run(parseArguments(command, rest), terminal);
 	} catch (error) {
-		if (signal.aborted) {
+		if (signal.aborted && !command.endsWithSignal) {
 			stderr.write('Canceled.\n');
 			return signal.reason instanceof Interruption ? signal.reason.exitCode : 130;
 		}

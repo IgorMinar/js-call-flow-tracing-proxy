@@ -13,6 +13,8 @@ import { readReportOptions, report, REPORT_OPTIONS } from './report-options.ts';
 import { writeLines, type Terminal } from './terminal.ts';
 
 export interface Command extends CommandDefinition {
+	/** Ctrl+C is how the user ends it, so an error after that isn't a cancellation. */
+	endsWithSignal?: boolean;
 	/** Returns the exit code. */
 	run: (args: ParsedArguments, terminal: Terminal) => Promise<number>;
 }
@@ -139,6 +141,7 @@ const proxyCommand: Command = {
 		...CONTENT_OPTIONS,
 	],
 	examples: ['proxy', 'proxy http://localhost:3000 --port 3001'],
+	endsWithSignal: true,
 	async run(args, terminal) {
 		const [target] = args.positionals;
 		const port = args.getNumber('port', { min: 1, max: 65_535 });
