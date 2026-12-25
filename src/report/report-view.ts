@@ -3,7 +3,7 @@ import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep } from '..
 import type { Recording } from '../trace/types.ts';
 import { type ExcerptLine, type ExcerptOptions, excerpt, findCalls, type SourceRange } from './excerpts.ts';
 import { RecordedSources, type SourceText, TOP_LEVEL } from './source-maps.ts';
-import type { Phrase } from './wording.ts';
+import { describeFinding, type Phrase } from './wording.ts';
 
 /** A position in a file, in the words of the report. */
 export interface Place {
@@ -45,6 +45,8 @@ export class ReportView {
 	readonly #recordings: readonly Recording[];
 	readonly #origins: Set<string>;
 	readonly #filesWithoutLabel: Map<string, string[]> = new Map();
+	/** What each part of the findings' sentences stands for, by the text of the sentence. */
+	#sentences: Map<string, Set<string>[]> | undefined;
 
 	constructor(report: DiffReport, recordings: readonly Recording[]) {
 		this.sources = new RecordedSources(recordings);
@@ -57,6 +59,40 @@ export class ReportView {
 	name(fn: FunctionRef): string | undefined {
 		if (this.isTopLevel(fn)) return `the script ${this.place(fn).file}`;
 		return printable(fn.location.original?.name ?? fn.name) || undefined;
+	}
+
+	/**
+	 * What a finding says. Two functions can have the same name, above all in minified code. If another finding would say
+	 * the same because of that, this also says where they are.
+	 */
+	describe(finding: Finding): Phrase {
+		this.#sentences ??= this.#findAmbiguousNames();
+		const sentence = describeFinding(finding);
+		const names = this.#sentences.get(this.#textOf(sentence));
+		return sentence.flatMap((part, index) => {
+			const isAmbiguous = names?.[index] !== undefined && names[index].size > 1;
+			return isAmbiguous ? [part, ` (${this.#placeOf(part)})`] : [part];
+		});
+	}
+
+	/** Collects the places that each part of a sentence stands for in all findings with the same sentence. */
+	#findAmbiguousNames(): Map<string, Set<string>[]> {
+		const sentences = new Map<string, Set<string>[]>();
+		for (const sentence of this.#report.findings.map(describeFinding)) {
+			const text = this.#textOf(sentence);
+			let places = sentences.get(text);
+			if (!places) sentences.set(text, (places = sentence.map(() => new Set())));
+			for (const [index, part] of sentence.entries()) places[index]!.add(this.#placeOf(part));
+		}
+		return sentences;
+	}
+
+	#textOf(sentence: Phrase): string {
+		return sentence.map((part) => (typeof part === 'string' ? part : `\`${this.name(part)}\``)).join('');
+	}
+
+	#placeOf(part: Phrase[0]): string {
+		return typeof part === 'string' ? '' : formatPlace(this.place(part));
 	}
 
 	/** True for the top level of a script, which runs like a function but isn't one. */

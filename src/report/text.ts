@@ -56,7 +56,6 @@ import {
 	count,
 	describeCause,
 	describeCounts,
-	describeFinding,
 	describeLoop,
 	describeRepeat,
 	errorAfter,
@@ -150,7 +149,7 @@ class TextReport {
 		this.#lines.push(
 			'',
 			`#${index + 1} ${kind}${index === 0 && report.verdict === 'diverged' ? ', start here' : ''}`,
-			`  what: ${this.#sentence(describeFinding(finding))}`,
+			`  what: ${this.#sentence(this.#view.describe(finding))}`,
 			`  in: ${this.#step(finding.in)}`,
 			...(changed ? [`  changed: the code isn't the same in ${side === 'a' ? 'B' : 'A'}: ${this.#fn(changed)}`] : []),
 			...(after ? [`  after: ${this.#fn(after)}`] : []),

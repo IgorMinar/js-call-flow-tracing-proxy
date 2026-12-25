@@ -4,7 +4,6 @@ import { formatPlace, parseUrl, type PlaceSource, printable, printableCode, Repo
 import {
 	describeCause,
 	describeCounts,
-	describeFinding,
 	describeLoop,
 	describeRepeat,
 	errorAfter,
@@ -213,7 +212,7 @@ export class ReportDataBuilder {
 				: undefined;
 		return {
 			kind,
-			title: this.#text(describeFinding(finding), embed),
+			title: this.#text(this.#view.describe(finding), embed),
 			scope: this.#text(scopeOf(finding), embed),
 			...(changed ? { changed: { side: finding.side === 'a' ? 'b' : 'a', fn: this.#fn(changed, embed) } } : {}),
 			...(after ? { after: this.#fn(after, embed) } : {}),

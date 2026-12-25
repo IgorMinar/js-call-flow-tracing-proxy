@@ -266,6 +266,16 @@ describe('formatText', () => {
 			expect(line('counts', { ...finding, counts })).toBe(text);
 			expect(line('next', { ...finding, counts })).toContain(`, and ${advice}`);
 		});
+
+		it('and says which functions it means if another finding has the same sentence', () => {
+			const at = (column: number): FunctionRef => ({ ...parse, location: { ...parse.location, column } });
+			const [first] = reportWith({ kind: 'replaced', in: call(load), a: load, b: at(1) }).findings;
+			const text = formatText({ ...divergedReport(), findings: [first!, { ...first!, b: at(2) }] });
+			expect(text.match(/^ {2}what: .*/gm)).toEqual([
+				'  what: In `load`, A calls `load`, but B calls `parse` (/assets/app.js:1:1)',
+				'  what: In `load`, A calls `load`, but B calls `parse` (/assets/app.js:1:2)',
+			]);
+		});
 	});
 
 	it('says how each version runs a function, if one of them schedules it', () => {
