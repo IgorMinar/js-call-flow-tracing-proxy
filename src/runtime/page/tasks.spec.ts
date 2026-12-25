@@ -31,20 +31,20 @@ describe('createTaskCounter()', () => {
 		const { counter, checkpoint } = start();
 		counter.begin('task');
 		checkpoint();
-		expect(counter.begin('frame', { frameTime: 16, registeredIn: 1 })).toBe(true);
+		expect(counter.begin('frame', { realm: 0, frameTime: 16, registeredIn: 1 })).toBe(true);
 		checkpoint();
-		// The times of an iframe can differ a little.
-		expect(counter.begin('frame', { frameTime: 16.9, registeredIn: 1 })).toBe(false);
+		// The time of an iframe can differ by much, on a slow computer.
+		expect(counter.begin('frame', { realm: 1, frameTime: 4.2, registeredIn: 1 })).toBe(false);
 		checkpoint();
 		expect(counter.begin('frame')).toBe(false);
 	});
 
 	it('starts a task for the next frame, even if it starts right away', () => {
 		const { counter, checkpoint } = start();
-		counter.begin('frame', { frameTime: 16, registeredIn: 0 });
+		counter.begin('frame', { realm: 0, frameTime: 16, registeredIn: 0 });
 		const registeredIn = counter.current();
 		checkpoint();
-		expect(counter.begin('frame', { frameTime: 17, registeredIn })).toBe(true);
+		expect(counter.begin('frame', { realm: 0, frameTime: 17, registeredIn })).toBe(true);
 	});
 
 	it('goes back to the task of an event for its other listeners', () => {

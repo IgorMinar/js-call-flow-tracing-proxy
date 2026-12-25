@@ -1,4 +1,4 @@
-import type { Callable } from './intrinsics.ts';
+import { mapClear, mapGet, mapSet, type Callable } from './intrinsics.ts';
 
 /** How the browser runs a callback. It decides whether the callback belongs to the current task. */
 export type Phase =
@@ -11,6 +11,8 @@ export type Phase =
 
 /** What is known about a `requestAnimationFrame()` callback. */
 export interface FrameCallback {
+	/** The document that it belongs to. */
+	realm: number;
 	/** When its frame started, in the agent's time. */
 	frameTime: number;
 	/** The task that registered it. */
@@ -48,10 +50,10 @@ export interface TaskObserver {
 const MAX_IDLE_MICROTASKS = 12;
 
 /**
- * `requestAnimationFrame()` gives a parent document and an iframe the same time, but relative to different origins.
- * Browsers round both the time and the origin.
+ * All callbacks of a document get the same time in a frame. An iframe should get the time of its parent, relative to
+ * another origin. But in Chromium, it's up to 13 ms off on a slow computer. At 60 Hz, the next frame starts after 16.7 ms.
  */
-const FRAME_TIME_TOLERANCE = 2;
+const MAX_DIFFERENCE_BETWEEN_DOCUMENTS = 15;
 
 /**
  * Finds out which callbacks ran in the same task. Browsers don't tell that to a page, but a task ends when no microtask
@@ -65,6 +67,8 @@ export function createTaskCounter(queueMicrotask: (callback: Callable) => void, 
 	let hadCheckpoint = false;
 	let frameTask = -1;
 	let lastFrameTime = -1;
+	/** The time that each document got in the current frame. */
+	const frameTimes = new Map<number, number>();
 	let idleMicrotasks = 0;
 	let isSentinelQueued = false;
 
@@ -97,8 +101,12 @@ export function createTaskCounter(queueMicrotask: (callback: Callable) => void, 
 			if (isNew) task++;
 			hadCheckpoint = false;
 			if (phase === 'frame') {
+				if (frameTask !== task) mapClear(frameTimes);
 				frameTask = task;
-				if (callback) lastFrameTime = callback.frameTime;
+				if (callback) {
+					lastFrameTime = callback.frameTime;
+					mapSet(frameTimes, callback.realm, callback.frameTime);
+				}
 			}
 			open();
 			return isNew;
@@ -115,8 +123,12 @@ export function createTaskCounter(queueMicrotask: (callback: Callable) => void, 
 			if (!callback) return true;
 			// A callback can't run in the frame that registered it, even if the next frame starts right away.
 			if (callback.registeredIn === task) return false;
+			const time = mapGet(frameTimes, callback.realm);
+			if (time !== undefined) return time === callback.frameTime;
 			const difference = callback.frameTime - lastFrameTime;
-			if (difference <= FRAME_TIME_TOLERANCE && difference >= -FRAME_TIME_TOLERANCE) return true;
+			if (difference <= MAX_DIFFERENCE_BETWEEN_DOCUMENTS && difference >= -MAX_DIFFERENCE_BETWEEN_DOCUMENTS) {
+				return true;
+			}
 		}
 		// Without a checkpoint in between, it's still the same task. A module and its imports run like that.
 		return isOpen && !hadCheckpoint;

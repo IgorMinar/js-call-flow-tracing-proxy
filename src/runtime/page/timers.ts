@@ -139,7 +139,7 @@ export function installTimers(agent: Agent, realm: Realm): void {
 				const prepare = () => {
 					if (clock) callbackArgs[0] = clock.frameTime(tasks.current()) - realm.clockOffset;
 				};
-				return { frameCallback: { frameTime, registeredIn }, prepare };
+				return { frameCallback: { realm: realm.id, frameTime, registeredIn }, prepare };
 			};
 		},
 	});
