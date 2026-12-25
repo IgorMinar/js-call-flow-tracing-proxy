@@ -178,6 +178,16 @@ export function renderReport(data: ReportData): void {
 				finding.after === undefined ? ':' : [', after both versions called ', sentence([finding.after], true), ':'],
 			),
 			el('div', { class: 'sides' }, side('a', finding.a, finding.hasPlace.a), side('b', finding.b, finding.hasPlace.b)),
+			finding.error !== undefined && el('p', {}, 'The error is ', el('code', {}, finding.error)),
+			finding.leadsTo &&
+				el(
+					'p',
+					{},
+					'It probably leads to an error, ',
+					el('a', { href: `#finding-${finding.leadsTo.finding + 1}` }, `#${finding.leadsTo.finding + 1}`),
+					': ',
+					el('code', {}, finding.leadsTo.error),
+				),
 			finding.source && [el(level, {}, 'Source code'), sourceExcerpt(finding.source)],
 			el(level, {}, 'What to do next'),
 			el('p', {}, sentence(finding.next)),

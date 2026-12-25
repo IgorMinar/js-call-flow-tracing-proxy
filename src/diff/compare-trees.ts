@@ -110,8 +110,16 @@ export function compareTrees(
 	const { typical: typicalB, statistics: statisticsB } = collect('b', treesB);
 	const treeA = treesA.keep(typicalA);
 	const treeB = treesB.keep(typicalB);
-	const modeA = { tree: treeA, describer: new NodeDescriber(treeA, catalog.sources[0]!) };
-	const modeB = { tree: treeB, describer: new NodeDescriber(treeB, catalog.sources[1]!) };
+	const modeA = {
+		tree: treeA,
+		describer: new NodeDescriber(treeA, catalog.sources[0]!),
+		recording: a[typicalA]!,
+	};
+	const modeB = {
+		tree: treeB,
+		describer: new NodeDescriber(treeB, catalog.sources[1]!),
+		recording: b[typicalB]!,
+	};
 
 	const compare = (x: CausalTree, y: CausalTree): PlacedDifference[] =>
 		placeDifferences(x, y, diffTrees(x, y, { values }));

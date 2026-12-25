@@ -209,6 +209,17 @@ describe.each([
 		expect(problems).toEqual([]);
 	});
 
+	it('names the error that a difference led to, and links to it', async () => {
+		const report = divergedReport();
+		const outcome = report.findings.find(({ kind }) => kind === 'outcome')!;
+		report.findings = [report.findings[0]!, { ...outcome, error: 'TypeError: <b>x</b> is null', consequenceOf: 0 }];
+		const page = await open(report);
+		await page.getByText('It probably leads to an error, #2: TypeError: <b>x</b> is null').waitFor();
+		await page.getByRole('link', { name: '#2', exact: true }).click();
+		await page.locator('#finding-2').getByText('The error is TypeError: <b>x</b> is null').waitFor();
+		expect(problems).toEqual([]);
+	});
+
 	it('opens the execution trees at the difference', async () => {
 		const page = await open(divergedReport());
 		await page.getByText('Show the calls of both versions').click();

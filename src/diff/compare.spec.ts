@@ -140,6 +140,14 @@ describe('compareRecordings', () => {
 			expect(report.findings.map(findingText)).toEqual(expected);
 		});
 
+		it('has the error that was caught, which is not compared', () => {
+			const caught = (error: string): string[] => [...load, `!${error}`, ...show];
+			const [finding] = compareMain([...load, ...show], caught('TypeError: x is null')).findings;
+			expect(finding).toMatchObject({ kind: 'outcome', error: 'TypeError: x is null' });
+			expect(compareMain(caught(''), [...load, ...show]).findings[0]).not.toHaveProperty('error');
+			expect(compareMain(caught('No. 1'), caught('No. 2')).verdict).toBe('equivalent');
+		});
+
 		it('has different return values, if both modes recorded them', () => {
 			const returning = (value: string): string[] => ['>main', '>load', `<=${value}`, '>show', '<', '<'];
 			const values = { values: true };

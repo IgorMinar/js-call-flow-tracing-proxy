@@ -88,6 +88,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: `renderInShadow` catches an error from `formatPrice` only in B
   in: renderInShadow (src/cart.ts:37:1, served as /assets/app.js:1:397)
   b: formatPrice (src/cart.ts:41:14, served as /assets/app.js:1:543)
+  error: TypeError: Cannot read properties of undefined (reading 'toFixed')
   seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     renderInShadow (src/cart.ts:37:1, served as /assets/app.js:1:397)
@@ -102,7 +103,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
     39 | }
     40 |
     41 | export const formatPrice = (price: number): string =>
-  next: Turn on "Pause on caught exceptions" in the browser's debugger, and see which error `renderInShadow` catches.
+  next: Open src/cart.ts:38:49, and find out why the error only happens in B.
 
 #6 value
   what: `formatPrice` returns different values

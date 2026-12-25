@@ -135,6 +135,15 @@ function actions({ scheduledAs }: Finding, a: FunctionRef, b: FunctionRef): { a:
 	return { a: act(a, scheduledAs?.a), b: act(b, scheduledAs?.b) };
 }
 
+/** The first error that a finding probably led to, and the index of the finding about it. */
+export function errorAfter(
+	findings: readonly Finding[],
+	index: number,
+): { finding: number; error: string } | undefined {
+	const finding = findings.findIndex(({ consequenceOf, error }) => consequenceOf === index && error !== undefined);
+	return finding === -1 ? undefined : { finding, error: findings[finding]!.error! };
+}
+
 /** The function that an error came from, if it isn't the one that caught it. */
 function throwerOf({ in: place, a, b }: Finding): FunctionRef | undefined {
 	const thrower = a ?? b;
@@ -293,6 +302,8 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 		case 'await':
 			return phrase`Open ${line}, and look for a missing or additional await before the call of ${fn ?? 'the function'}.`;
 		case 'outcome':
+			if (finding.error !== undefined)
+				return phrase`Open ${line}, and find out why the error only happens in ${a ? 'A' : 'B'}.`;
 			return phrase`Turn on "Pause on caught exceptions" in the browser\'s debugger, and see which error ${placeName(finding.in)} catches.`;
 		case 'canceled':
 			return phrase`Open ${line}, and find out why only ${a ? 'A' : 'B'} ${cancelVerb(finding)}s the ${callbackName(finding)}.`;

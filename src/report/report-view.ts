@@ -140,8 +140,10 @@ export class ReportView {
 		const callee = finding.a ?? finding.b;
 		const calls = caller && this.#differentCalls(finding, caller);
 		if (calls) return calls;
-		// The start of a script says nothing, and a callback is usually written where it's scheduled.
-		const prefersCallee = !caller || finding.kind === 'not-fired' || this.isTopLevel(caller);
+		// The start of a script says nothing, a callback is usually written where it's scheduled, and an error happens in
+		// the function that it comes from.
+		const { kind } = finding;
+		const prefersCallee = !caller || kind === 'not-fired' || kind === 'outcome' || this.isTopLevel(caller);
 		const fn = prefersCallee ? (callee ?? caller) : caller;
 		return fn && this.source(fn);
 	}

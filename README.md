@@ -96,7 +96,7 @@ These make two versions diverge, if they show up in every recording:
 - A function calls something that it doesn't call in the other version, or in another order.
 - A callback, such as a timer or a listener, doesn't run anymore, or isn't canceled anymore.
 - A function doesn't wait anymore, because an `await` is missing.
-- A `catch` block runs in only one version.
+- A `catch` block runs in only one version. The report has the error that it caught.
 
 These don't:
 

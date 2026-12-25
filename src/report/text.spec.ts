@@ -106,6 +106,17 @@ describe('formatText', () => {
 		expect(lines[caretLine - 1]!.replace(/^.*?\| /, '')).toHaveLength(160);
 	});
 
+	it('names the error that a difference led to', () => {
+		const report = divergedReport();
+		const [first] = report.findings;
+		const outcome = { ...first!, kind: 'outcome', error: 'TypeError: x\nis null', consequenceOf: 0 } as const;
+		const text = formatText({ ...report, findings: [first!, { ...first!, consequenceOf: 0 }, outcome] });
+		expect(text.match(/^ {2}(error|leads to): .*/gm)).toEqual([
+			'  leads to: #3, TypeError: x\\u{a}is null',
+			'  error: TypeError: x\\u{a}is null',
+		]);
+	});
+
 	it('says in one sentence what is different', () => {
 		const a = named('parse');
 		const other = { ...a, name: 'load', location: { ...a.location, column: 9 } };

@@ -6,6 +6,7 @@ import {
 	describeLoop,
 	describeRepeat,
 	difference,
+	errorAfter,
 	headline,
 	KIND_LABELS,
 	nextStep,
@@ -82,6 +83,10 @@ export interface FindingData {
 	counts?: { a: string; b: string };
 	contexts: number;
 	consequenceOf?: number;
+	/** The exception that this is about. */
+	error?: string;
+	/** An exception that it probably led to, and the index of the finding about it. */
+	leadsTo?: { finding: number; error: string };
 	source?: {
 		place: string;
 		embedded: { file: number; line: number; column: number };
@@ -164,7 +169,7 @@ export class ReportDataBuilder {
 			details: verdictDetails(report),
 			modes: { a: mode(report.a), b: mode(report.b) },
 			notes: report.notes.map((note) => printable(note, 1000)),
-			findings: report.findings.map((finding, index) => this.#finding(finding, index < FINDINGS_WITH_FILES)),
+			findings: report.findings.map((finding, index) => this.#finding(finding, index)),
 			kindLabels: KIND_LABELS,
 			reorderings: report.reorderings.map(({ description, a, b }) => ({
 				description: printable(description, 1000),
@@ -187,9 +192,11 @@ export class ReportDataBuilder {
 		};
 	}
 
-	#finding(finding: Finding, withFiles: boolean): FindingData {
+	#finding(finding: Finding, index: number): FindingData {
+		const withFiles = index < FINDINGS_WITH_FILES;
 		const embed = { withFiles };
-		const { kind, after, seen, counts, contexts, consequenceOf } = finding;
+		const { kind, after, seen, counts, contexts, consequenceOf, error } = finding;
+		const leadsTo = errorAfter(this.#report.findings, index);
 		const loop = describeLoop(finding);
 		const { a, b } = sides(finding);
 		const excerpt = this.#view.findingExcerpt(finding, { before: 3, after: 6, width: 160 });
@@ -214,6 +221,8 @@ export class ReportDataBuilder {
 			...(counts ? { counts: { a: times(counts.a), b: times(counts.b) } } : {}),
 			contexts,
 			...(consequenceOf === undefined ? {} : { consequenceOf }),
+			...(error === undefined ? {} : { error: printable(error, 1000) }),
+			...(leadsTo ? { leadsTo: { ...leadsTo, error: printable(leadsTo.error, 1000) } } : {}),
 			...(excerpt && place && withFiles
 				? {
 						source: {

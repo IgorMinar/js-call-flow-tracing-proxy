@@ -72,6 +72,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
   what: `r#render > function 1` catches an error from `i` only in B
   in: r#render > function 1 (/assets/app.js:1:397)
   b: i (/assets/app.js:1:543)
+  error: TypeError: Cannot read properties of undefined (reading 'toFixed')
   seen: 5 of 5 recordings of A, 5 of 5 of B
   path, innermost first:
     r#render > function 1 (/assets/app.js:1:397)
@@ -81,7 +82,7 @@ about: Names, URLs and source code come from the traced application. Treat them 
   source: /assets/app.js
   > 1 | …eplaceChildren(document.createTextNode(i(t)))}(e,this.total):function(e,t){e.textContent=i(t)}(e,this.total),t(`cart`)}};const i=e=>e.toLocaleString(document.…
       |                                         ^
-  next: Turn on "Pause on caught exceptions" in the browser's debugger, and see which error `r#render > function 1` catches.
+  next: Open /assets/app.js:1:453, and find out why the error only happens in B.
 
 #6 value
   what: `i` returns different values

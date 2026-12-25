@@ -22,6 +22,8 @@
  *   after: the last call that both versions made there            (only when there's one)
  *   a: what A calls                                               (only when it calls something)
  *   b: what B calls                                               (the same)
+ *   error: the name and the message of an exception               (only for `outcome`)
+ *   leads to: #N, and the exception that it is about              (only when the finding probably caused one)
  *   seen: in how many recordings
  *   in loop: what repeats this code                               (only when it's repeated)
  *   counts: how often each version makes the call                 (only in loops, or if one makes more calls)
@@ -55,6 +57,7 @@ import {
 	describeLoop,
 	describeRepeat,
 	difference,
+	errorAfter,
 	headline,
 	nextStep,
 	type Phrase,
@@ -140,8 +143,9 @@ class TextReport {
 	}
 
 	#finding(finding: Finding, index: number): void {
-		const { kind, a, b, after, seen, counts, contexts, consequenceOf } = finding;
+		const { kind, a, b, after, error, seen, counts, contexts, consequenceOf } = finding;
 		const report = this.#report;
+		const later = errorAfter(report.findings, index);
 		this.#lines.push(
 			'',
 			`#${index + 1} ${kind}${index === 0 && report.verdict === 'diverged' ? ', start here' : ''}`,
@@ -150,6 +154,8 @@ class TextReport {
 			...(after ? [`  after: ${this.#fn(after)}`] : []),
 			...(a ? [`  a: ${this.#fn(a)}`] : []),
 			...(b ? [`  b: ${this.#fn(b)}`] : []),
+			...(error === undefined ? [] : [`  error: ${printable(error, 1000)}`]),
+			...(later ? [`  leads to: #${later.finding + 1}, ${printable(later.error, 1000)}`] : []),
 			`  seen: ${seen.a} of ${report.a.recordings} recordings of A, ${seen.b} of ${report.b.recordings} of B`,
 		);
 		const loop = describeLoop(finding);

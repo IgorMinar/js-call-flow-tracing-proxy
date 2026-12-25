@@ -1,6 +1,7 @@
 /** Turns the differences between two trees into the findings of a report. */
 
 import { NodeType, type CausalTree } from '../trace/causal.ts';
+import type { Recording } from '../trace/types.ts';
 import { calleeOf, enclosingLabel, pairOf, type CallPair } from './call-graph.ts';
 import type { NodeDescriber } from './describe.ts';
 import type { PlacedDifference } from './noise.ts';
@@ -29,6 +30,8 @@ const LOOPS: Record<LoopKind, Finding['loop']> = {
 export interface ComparedMode {
 	tree: CausalTree;
 	describer: NodeDescriber;
+	/** The recording that the tree is from. */
+	recording: Recording;
 }
 
 /**
@@ -67,6 +70,11 @@ export function createFindings(
 	countsOf: (pair: CallPair) => NonNullable<Finding['counts']>,
 ): Finding[] {
 	const representatives = groups.map((group) => group[0]!);
+	const errorsA = readErrors(a, representatives.filter(isInA));
+	const errorsB = readErrors(
+		b,
+		representatives.filter((difference) => !isInA(difference)),
+	);
 	return groups.map((group, index) => {
 		const difference = representatives[index]!;
 		const finding: Finding = {
@@ -75,6 +83,8 @@ export function createFindings(
 			inLoop: difference.loop !== LoopKind.None,
 			contexts: new Set(group.map(({ signature }) => signature)).size,
 		};
+		const error = (isInA(difference) ? errorsA : errorsB).get(difference);
+		if (error) finding.error = error;
 		const loop = LOOPS[difference.loop];
 		if (loop) finding.loop = loop;
 		const counts = loop || difference.isCounted ? countsFor(a.tree, b.tree, difference, countsOf) : undefined;
@@ -87,6 +97,29 @@ export function createFindings(
 		if (cause !== -1) finding.consequenceOf = cause;
 		return finding;
 	});
+}
+
+/** A difference is described from the side of A, unless it only exists in B. */
+function isInA({ a }: PlacedDifference): boolean {
+	return a !== -1;
+}
+
+/** What was thrown before the catch blocks that only ran in this mode, as far as the recording says so. */
+function readErrors({ tree, recording }: ComparedMode, differences: PlacedDifference[]): Map<PlacedDifference, string> {
+	const byPosition = new Map<number, PlacedDifference>();
+	for (const difference of differences) {
+		if (difference.caught !== undefined) byPosition.set(tree.firstEvent[difference.caught]!, difference);
+	}
+	const errors = new Map<PlacedDifference, string>();
+	if (byPosition.size === 0) return errors;
+	let position = 0;
+	for (const { events } of recording.agents) {
+		for (const event of events) {
+			const difference = byPosition.get(position++);
+			if (difference && event.type === 'caught' && event.error) errors.set(difference, event.error);
+		}
+	}
+	return errors;
 }
 
 /** How often the call of a finding about a single call happened. */
@@ -121,11 +154,9 @@ type Description = Pick<Finding, 'kind' | 'in' | 'after' | 'a' | 'b' | 'path' | 
 
 function describeDifference(a: ComparedMode, b: ComparedMode, difference: PlacedDifference): Description {
 	const { operation, a: nodeA, b: nodeB } = difference;
-	// It's described from the side of A, unless it only exists in B.
-	const [mode, node, parent, after] =
-		nodeA === -1
-			? [b, nodeB, difference.parentB, difference.afterB]
-			: [a, nodeA, difference.parentA, difference.afterA];
+	const [mode, node, parent, after] = isInA(difference)
+		? [a, nodeA, difference.parentA, difference.afterA]
+		: [b, nodeB, difference.parentB, difference.afterB];
 	const { tree, describer } = mode;
 	const { caught } = difference;
 	// An exception is described where it was caught.

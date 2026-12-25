@@ -333,6 +333,7 @@ export function divergedReport(): DiffReport {
 				kind: 'outcome',
 				in: call(app('function(e,t){e.replaceChildren')),
 				b: formatPrice,
+				error: "TypeError: Cannot read properties of undefined (reading 'toFixed')",
 				path: [call(app('function(e,t){e.replaceChildren')), ...render],
 			},
 			{
