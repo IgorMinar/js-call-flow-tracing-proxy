@@ -32,21 +32,34 @@ const MODULE_WRAPPER = /\(\w+ ?= ?\{ ?exports: ?\{ ?\} ?\}\)\.exports, ?\w+\)/;
 const MODULE_FUNCTION =
 	/^(?:"[^"]*"|'[^']*')?\((?:exports|__unused_rolldown_module\w*)\w*(?:, ?(?:module|__unused\w*)\w*)?\) ?(?:=> ?)?\{/;
 
+/**
+ * How the polyfill starts that Vite adds to the entry of an application for browsers without `modulepreload`. It's longer
+ * than all other helpers.
+ */
+const PRELOAD_POLYFILL =
+	/^function[^{]*\{\s*(?:const|let|var) ([\w$]+) ?= ?document\.createElement\(["'`]link["'`]\)\.relList[,;]\s*if ?\(!?\(?\1 ?&& ?\1\.supports ?&& ?\1\.supports\(["'`]modulepreload["'`]\)/;
+
 const MAX_HELPER_LENGTH = 400;
 
 export function isBundlerHelper({ functions }: ScriptRecord, fn: FunctionRecord, source: string): boolean {
 	if (fn.kind === 'toplevel') return false;
-	const start = source.slice(fn.start, Math.min(fn.end, fn.start + MAX_HELPER_LENGTH));
-	if (MODULE_FUNCTION.test(start)) return true;
-	// Helpers return other functions, which have no name of their own.
+	const startOf = ({ start, end }: FunctionRecord): string =>
+		source.slice(start, Math.min(end, start + MAX_HELPER_LENGTH));
+	if (MODULE_FUNCTION.test(startOf(fn))) return true;
+	// Helpers contain other functions, which have no name of their own.
+	const around: FunctionRecord[] = [];
 	for (
 		let outer: FunctionRecord | undefined = fn;
 		outer && outer.kind !== 'toplevel';
 		outer = functions[outer.parent]
 	) {
+		around.push(outer);
+	}
+	if (around.some((outer) => PRELOAD_POLYFILL.test(startOf(outer)))) return true;
+	for (const outer of around) {
 		if (NAMES.test(outer.name)) return true;
 		if (outer.end - outer.start > MAX_HELPER_LENGTH) return false;
-		const text = source.slice(outer.start, outer.end);
+		const text = startOf(outer);
 		if (TEXTS.test(text) || MODULE_WRAPPER.test(text)) return true;
 	}
 	return false;

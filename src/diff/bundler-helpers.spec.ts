@@ -1,4 +1,5 @@
-import { rolldown } from 'rolldown';
+import { rolldown, type Plugin } from 'rolldown';
+import { viteModulePreloadPolyfillPlugin } from 'rolldown/experimental';
 import { describe, expect, it } from 'vitest';
 import { describeScript } from '../trace/testing/function-table.ts';
 import { isBundlerHelper } from './bundler-helpers.ts';
@@ -14,26 +15,35 @@ function split(source: string): { helpers: string[]; others: string[] } {
 	return { helpers: helpers.map(textOf), others: others.map(textOf) };
 }
 
+/** Bundles the module `app`. */
+async function bundle(
+	modules: Record<string, string>,
+	{ plugin, minify = false }: BundleOptions = {},
+): Promise<string> {
+	const files: Plugin = {
+		name: 'files',
+		resolveId: (id) => (id in modules ? `\0${id}` : null),
+		load: (id) => modules[id.slice(1)] ?? null,
+	};
+	const build = await rolldown({ input: 'app', plugins: [plugin, files] });
+	const { output } = await build.generate({ minify });
+	await build.close();
+	return output[0].code;
+}
+
+interface BundleOptions {
+	plugin?: Plugin;
+	minify?: boolean;
+}
+
 describe('isBundlerHelper', () => {
 	it('recognizes what Rolldown adds around CommonJS modules', async () => {
-		const modules: Record<string, string> = {
+		const code = await bundle({
 			app: `import { add } from 'math'; import * as text from 'text'; console.log(add(1, 2), text);`,
 			math: `exports.add = function add(a, b) { return a + b + "own"; };`,
 			text: `module.exports = { upper: (value) => value.toUpperCase() + "own" };`,
-		};
-		const bundle = await rolldown({
-			input: 'app',
-			plugins: [
-				{
-					name: 'modules',
-					resolveId: (id) => (id in modules ? `\0${id}` : null),
-					load: (id) => modules[id.slice(1)] ?? null,
-				},
-			],
 		});
-		const { output } = await bundle.generate();
-		await bundle.close();
-		const { helpers, others } = split(output[0].code);
+		const { helpers, others } = split(code);
 		// The functions around the two modules contain them.
 		const wrappers = helpers.filter((text) => text.includes('own'));
 		expect(wrappers).toHaveLength(2);
@@ -53,12 +63,26 @@ describe('isBundlerHelper', () => {
 		expect(split('var __publicField = (obj, key, value) => { obj[key] = value; };').others).toEqual([]);
 	});
 
+	it.each([false, true])('recognizes the polyfill that Vite adds for modulepreload (minified: %s)', async (minify) => {
+		const plugin = viteModulePreloadPolyfillPlugin({}) as Plugin;
+		const app = `import 'vite/modulepreload-polyfill'; addEventListener('load', () => console.log('own'));`;
+		const { helpers, others } = split(await bundle({ app }, { plugin, minify }));
+		expect(helpers[0]).toMatch(/^function/);
+		// The callback of the MutationObserver, the function that loads a module, and the callback in it.
+		expect(helpers.length).toBeGreaterThanOrEqual(4);
+		expect(others).toEqual([expect.stringContaining('own')]);
+	});
+
 	it('leaves the application alone', () => {
 		const own = `
 			const assertUser = (user) => { if (!user) throw new TypeError('No user'); };
 			const exportAll = (exports) => exports.map((name) => name);
 			class Store { #items = new Set(); has(item) { return this.#items.has(item) || this.add(item); } add(item) {} }
-			function require(name) { return name; }`;
+			function require(name) { return name; }
+			function preload(url) {
+				const { relList } = document.createElement('link');
+				if (relList && relList.supports && relList.supports('modulepreload')) return add(url);
+			}`;
 		expect(split(own).helpers).toEqual([]);
 	});
 });
