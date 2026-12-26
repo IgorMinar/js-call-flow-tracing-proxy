@@ -7,6 +7,7 @@ Consolas
 cyrb
 doneprint
 fencedframe
+frameattached
 importmap
 instrumenter
 jridgewell
@@ -27,6 +28,7 @@ noembed
 noopener
 noreferrer
 nosniff
+pageshow
 quasis
 requestfailed
 requestfinished

@@ -85,10 +85,10 @@ export class QuietDetector {
 		this.#getIdleTime = getIdleTime;
 	}
 
-	/** Returns false if the application was still busy after ten seconds. */
-	async wait(): Promise<boolean> {
+	/** Returns false if the application was still busy at the end, which is after ten seconds by default. */
+	async wait(maxWait: number = MAX_WAIT): Promise<boolean> {
 		const start = performance.now();
-		while (performance.now() - start < MAX_WAIT) {
+		while (performance.now() - start < maxWait) {
 			await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL));
 			const now = performance.now();
 			const isWaiting = [...this.#network.openSince].some((startTime) => now - startTime < MAX_REQUEST_TIME);

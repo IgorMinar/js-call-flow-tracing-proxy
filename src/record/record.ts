@@ -13,6 +13,7 @@ import { hostWithoutBrackets, isLoopback } from '../proxy/upstream.ts';
 import { bundleRuntime } from '../runtime/bundle.ts';
 import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
 import { startBrowser, type BrowserName, type RunningBrowser } from './browsers.ts';
+import { withPauses } from './pauses.ts';
 import { Recorder, type Observation } from './recorder.ts';
 import { describeScenarioError, QuietDetector, type Scenario } from './scenario.ts';
 import { SourceMapLoader } from './source-maps.ts';
@@ -149,17 +150,20 @@ export async function recordBoth(options: RecordBothOptions): Promise<{ a: strin
 
 /**
  * Runs both versions again, and returns the values of the expressions in some functions, for each run. The recordings
- * themselves are deleted, because the values can be private.
+ * themselves are deleted, because the values can be private. The user of the scenario waits before each step this time.
  *
  * @param focus The text hashes of the functions.
+ * @param inspect Gets the folders of the recordings before they are deleted.
  */
 export async function observeBoth(
 	options: RecordBothOptions,
 	focus: readonly string[],
+	inspect: (folders: { a: string[]; b: string[] }) => void = () => {},
 ): Promise<{ a: Observation[][]; b: Observation[][] }> {
 	const { runs = DEFAULT_RUNS, out } = options;
 	const observations = { a: [] as Observation[][], b: [] as Observation[][] };
 	const folder = path.join(out, 'explain');
+	const folders = { a: [] as string[], b: [] as string[] };
 	try {
 		await withTools(
 			options,
@@ -170,15 +174,17 @@ export async function observeBoth(
 						const label = defaultLabel(url);
 						options.onProgress?.({ label, url: withoutCredentials(url), run, runs });
 						options.signal?.throwIfAborted();
-						await inNumberedFolder(folder, async (folder) => {
-							const recorder = await recordInBrowser(tools, options, { url, label, folder });
+						const recorded = await inNumberedFolder(folder, async (folder) => {
+							const recorder = await recordInBrowser(tools, options, { url, label, folder, hasPauses: true });
 							observations[mode].push(recorder.observations);
 						});
+						folders[mode].push(recorded);
 					}
 				}
 			},
 			focus,
 		);
+		inspect(folders);
 	} finally {
 		await rm(folder, { recursive: true, force: true });
 	}
@@ -378,7 +384,7 @@ async function recordOnce(
 async function recordInBrowser(
 	tools: RecordingTools,
 	options: RecordingOptions,
-	{ url, label, folder }: { url: string; label: string; folder: string },
+	{ url, label, folder, hasPauses = false }: { url: string; label: string; folder: string; hasPauses?: boolean },
 ): Promise<Recorder> {
 	const { browser: browserName = 'chromium', scenario, signal } = options;
 	const address = parseAddress(url);
@@ -408,7 +414,7 @@ async function recordInBrowser(
 			signal?.throwIfAborted();
 			recorder.browser = browser.description;
 			await Promise.race([
-				useApplication(address.href, { browser, proxy, recorder, scenario }),
+				useApplication(address.href, { browser, proxy, recorder, scenario, hasPauses }),
 				// Without these, a recording could end early and look like a complete one.
 				browser.failure,
 				canceled.promise,
@@ -432,10 +438,18 @@ interface ApplicationUse {
 	proxy: ProxyHandle;
 	recorder: Recorder;
 	scenario: Scenario | undefined;
+	/** Whether the user waits before each step. */
+	hasPauses: boolean;
 }
 
+/** How long a user waits at most, for an application that is never quiet. */
+const MAX_PAUSE = 1000;
+
 /** Opens the application, uses it, and waits for the last events. */
-async function useApplication(url: string, { browser, proxy, recorder, scenario }: ApplicationUse): Promise<void> {
+async function useApplication(
+	url: string,
+	{ browser, proxy, recorder, scenario, hasPauses }: ApplicationUse,
+): Promise<void> {
 	const quiet = new QuietDetector(proxy.network, () => recorder.idleTime);
 	const waitUntilQuiet = async (): Promise<void> => {
 		if (await quiet.wait()) return;
@@ -446,7 +460,7 @@ async function useApplication(url: string, { browser, proxy, recorder, scenario 
 	await waitUntilQuiet();
 	if (scenario) {
 		try {
-			await scenario(page);
+			await (hasPauses ? withPauses(scenario, () => quiet.wait(MAX_PAUSE)) : scenario)(page);
 		} catch (error) {
 			// What the application did until then can show why.
 			recorder.scenarioError = describeScenarioError(error);

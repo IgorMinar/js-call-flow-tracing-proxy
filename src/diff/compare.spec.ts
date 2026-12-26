@@ -8,7 +8,7 @@ import {
 	type WrittenRecordingOptions,
 } from '../trace/testing/written-recording.ts';
 import type { Recording } from '../trace/types.ts';
-import { compareRecordings, compareWithTrees } from './compare.ts';
+import { compareRecordings, compareThoroughly, compareWithTrees } from './compare.ts';
 import type { DiffReport, Finding, PathStep } from './types.ts';
 
 function stepText(step: PathStep): string {
@@ -679,6 +679,9 @@ describe('compareRecordings', () => {
 			const few = compareRecordings(a.slice(0, 3), b.slice(0, 3));
 			expect(few).toMatchObject({ verdict: 'inconclusive', findings: [] });
 			expect(few.notes).toEqual([expect.stringContaining('Record each version at least 5 times to find out.')]);
+			// It's not gone either.
+			const thorough = compareThoroughly(a.slice(0, 3), b.slice(0, 3)).findings;
+			expect(thorough.map(findingText)).toEqual(['count in onClick after render, a: save, b: save, in a loop']);
 			const { verdict, findings } = compareRecordings(a, b);
 			expect(verdict).toBe('diverged');
 			expect(findings.map(findingText)).toEqual(['count in onClick after render, a: save, b: save, in a loop']);
@@ -1150,6 +1153,18 @@ describe('compareRecordings', () => {
 		expect(inLibrary.findings.map(findingText)).toEqual(['replaced in render, a: fast, b: slow']);
 	});
 
+	it('says that a listener came after its event', () => {
+		const ran = ['+1 on:load', ...call('load'), 'T on:load 1 0 2 9', ...call('show'), '.'];
+		const late = ['+1 on:load', '?1', ...call('load')];
+		const { findings } = compareMain(ran, late);
+		expect(findings.map(findingText)).toEqual(['not-fired in main, a: show']);
+		expect(findings[0]!.tooLate).toEqual({ in: 'b', event: 'load' });
+		expect(compareMain(late, ran).findings[0]!.tooLate).toEqual({ in: 'a', event: 'load' });
+		expect(compareMain(ran, late.toSpliced(1, 1)).findings[0]!.tooLate).toBeUndefined();
+		// It's no difference by itself.
+		expect(compareMain(late, late.toSpliced(1, 1)).verdict).toBe('equivalent');
+	});
+
 	describe('a script that only one mode loads', () => {
 		const url = 'https://example.test/shell.js';
 		const app = { functions: ['navigate', 'dispatch', 'update', 'show', 'save'] };
@@ -1189,6 +1204,10 @@ describe('compareRecordings', () => {
 				'extra in navigate, b: onNavigate',
 			]);
 			expect(findings.map(({ consequenceOf }) => consequenceOf)).toEqual([undefined, undefined, 1]);
+			expect(findings.map(({ doubt }) => doubt)).toEqual([undefined, 'extra-code', 'extra-code']);
+			// The other version may have failed to load it.
+			const missing = compareRecordings(repeat(inShell(...onNavigate)), repeat(alone())).findings;
+			expect(missing.map(({ doubt }) => doubt)).toEqual([undefined, undefined, undefined]);
 		});
 
 		it('does not hide what the code does itself at the same place', () => {
@@ -1214,6 +1233,7 @@ describe('compareRecordings', () => {
 				'missing in update, a: show',
 				'extra in the page, b: (top level)',
 			]);
+			expect(findings.map(({ doubt }) => doubt)).toEqual([undefined, undefined, 'extra-code']);
 			expect(findings.map(({ consequenceOf }) => consequenceOf)).toEqual([undefined, undefined, undefined]);
 		});
 	});

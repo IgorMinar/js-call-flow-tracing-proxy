@@ -67,7 +67,7 @@ export function createFindings(
 	b: ComparedMode,
 	groups: PlacedDifference[][],
 	trees: ComparedTrees,
-): Finding[] {
+): { finding: Finding; difference: PlacedDifference }[] {
 	const representatives = groups.map((group) => group[0]!);
 	const scopes = findScopes(representatives, trees);
 	const errorsA = readErrors(a, representatives.filter(isInA));
@@ -101,7 +101,7 @@ export function createFindings(
 		else if (scope) finding.scope = scope;
 		const cause = causes[index]!;
 		if (cause !== -1) finding.consequenceOf = order.indexOf(cause);
-		return finding;
+		return { finding, difference };
 	});
 }
 
@@ -202,6 +202,14 @@ function describeDifference(a: ComparedMode, b: ComparedMode, difference: Placed
 		const callback = describer.functionWith(findCanceledCallback(tree, other.tree, node));
 		if (callback) description[side] = callback;
 		return description;
+	}
+	if (operation === 'not-fired') {
+		const [name, waiting, registration] =
+			a.tree.callback[nodeA] === 0 ? (['a', a, nodeA] as const) : (['b', b, nodeB] as const);
+		const cause = causeOf(waiting, registration);
+		if (cause && waiting.tree.isLate[registration] === 1) {
+			description.tooLate = { in: name, event: cause.replace(/^on:/, '') };
+		}
 	}
 	// For `not-fired`, the registration whose callback didn't run has no function.
 	const fnA = nodeA === -1 ? undefined : a.describer.functionOf(nodeA);

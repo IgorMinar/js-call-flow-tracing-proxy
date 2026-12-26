@@ -6,6 +6,7 @@ import { AuthoredPaths } from './authored-paths.ts';
 import { isBundlerHelper } from './bundler-helpers.ts';
 import { functionOf, type PairDifference } from './call-graph.ts';
 import { compareTrees, MANY_RECORDINGS, type ModeStatistics } from './compare-trees.ts';
+import { orderByDoubt } from './doubt.ts';
 import { createFindings, groupDifferences, type ComparedMode } from './findings.ts';
 import { matchFunctions, type FunctionCatalog } from './functions.ts';
 import type { PlacedDifference } from './noise.ts';
@@ -76,8 +77,21 @@ export interface Comparison {
 	trees: { a: Iterable<OutlineLine>; b: Iterable<OutlineLine> };
 }
 
+/**
+ * The same as `compareRecordings()`, but lists everything that can be a difference, also what a few recordings can't
+ * prove. This is for showing that something isn't different anymore.
+ */
+export function compareThoroughly(a: Recording[], b: Recording[], options: CompareOptions = {}): DiffReport {
+	return compareWithTrees(a, b, options, true).report;
+}
+
 /** The same as `compareRecordings()`, together with what a detailed report needs to show the surroundings. */
-export function compareWithTrees(a: Recording[], b: Recording[], options: CompareOptions = {}): Comparison {
+export function compareWithTrees(
+	a: Recording[],
+	b: Recording[],
+	options: CompareOptions = {},
+	isThorough: boolean = false,
+): Comparison {
 	if (a.length === 0 || b.length === 0) throw new Error('A comparison needs at least one recording of each version');
 	const notes: string[] = [];
 	/** The notes that say why there is no clear answer. */
@@ -102,6 +116,7 @@ export function compareWithTrees(a: Recording[], b: Recording[], options: Compar
 		values,
 		isLibrary: (script, fn) => authoredPaths.isLibrary(script, fn),
 		maxNoisePlaces: MAX_NOISE_PLACES,
+		isThorough,
 	});
 	const { typical, noise, real, moved, uncertain, repeats, trees, inLibraries, modes, calls } = comparison;
 	if (modes.a.calls === 0 || modes.b.calls === 0) {
@@ -133,7 +148,11 @@ export function compareWithTrees(a: Recording[], b: Recording[], options: Compar
 				`${inLibraries === 1 ? "isn't" : "aren't"} listed, because the application's own code differs too.`,
 		);
 	}
-	const findings = createFindings(typical.a, typical.b, groups.slice(0, MAX_FINDINGS), trees);
+	const created = createFindings(typical.a, typical.b, groups.slice(0, MAX_FINDINGS), trees);
+	for (const { finding, difference } of created) {
+		if (difference.operation === 'extra' && comparison.isExtraCall(difference)) finding.doubt = 'extra-code';
+	}
+	const findings = orderByDoubt(created.map(({ finding }) => finding));
 	const reorderings = describeMoves(typical.a, typical.b, moved);
 	reorderings.push(...compareScriptOrder(modes.a.orders, modes.b.orders));
 	if (reorderings.length > MAX_REORDERINGS) {
@@ -177,14 +196,22 @@ export function compareWithTrees(a: Recording[], b: Recording[], options: Compar
 		unmatched: findUnmatched(usedA, usedB, catalog),
 		transparent: hidden.scripts(),
 	};
-	const [first] = real;
-	const markA = first && (first.a === -1 ? first.parentA : first.a);
-	const markB = first && (first.b === -1 ? first.parentB : first.b);
+	/** The order of the findings can still change after this. */
+	const first = (): PlacedDifference | undefined =>
+		created.find(({ finding }) => finding === report.findings[0])?.difference ?? real[0];
+	const markA = (): number | undefined => {
+		const difference = first();
+		return difference && (difference.a === -1 ? difference.parentA : difference.a);
+	};
+	const markB = (): number | undefined => {
+		const difference = first();
+		return difference && (difference.b === -1 ? difference.parentB : difference.b);
+	};
 	return {
 		report,
 		trees: {
-			a: { [Symbol.iterator]: () => outline(typical.a, markA) },
-			b: { [Symbol.iterator]: () => outline(typical.b, markB) },
+			a: { [Symbol.iterator]: () => outline(typical.a, markA()) },
+			b: { [Symbol.iterator]: () => outline(typical.b, markB()) },
 		},
 	};
 }

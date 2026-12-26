@@ -102,6 +102,16 @@ export interface Finding {
 	error?: string;
 	/** How many places in the tree show the same difference. */
 	contexts: number;
+	/**
+	 * Only for `not-fired`: the listener didn't run in `in`, because its event had already happened there when it was
+	 * added.
+	 */
+	tooLate?: { in: 'a' | 'b'; event: string };
+	/**
+	 * Why it's probably no bug: only B loads this code, such as a framework around the application (`extra-code`), or the
+	 * difference is gone when the user waits before each step (`timing`, only with `--explain` and a scenario).
+	 */
+	doubt?: 'extra-code' | 'timing';
 	/** Index of an earlier finding that probably caused this one. That one has no such cause itself. */
 	consequenceOf?: number;
 	/**
@@ -164,7 +174,7 @@ export interface DiffReport {
 	b: ModeSummary;
 	/**
 	 * Real differences. The first one is the best place to start: the earliest one in the application's own code, or
-	 * else in a library. The ones that are probably a result of another one come last.
+	 * else in a library. The ones with a `doubt` come later, and the ones that are probably a result of another one last.
 	 */
 	findings: Finding[];
 	reorderings: Reordering[];

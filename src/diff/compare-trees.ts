@@ -65,6 +65,8 @@ export interface TreeComparison {
 	typical: { a: ComparedMode; b: ComparedMode };
 	/** The most important one comes first. */
 	real: PlacedDifference[];
+	/** Whether a call is only there because one mode loads another script, whose function it is. */
+	isExtraCall: (difference: PlacedDifference) => boolean;
 	moved: PlacedDifference[];
 	noise: DiffReport['noise'];
 	/** Differences in the application's code that can be a coincidence, because there are only a few recordings. */
@@ -85,6 +87,8 @@ export interface TreeComparisonOptions {
 	/** Whether a function is from a package, and not from the application itself. */
 	isLibrary: (script: ScriptRecord, fn: FunctionRecord) => boolean;
 	/** Nobody reads more than this, and they can take a lot of memory. */
+	/** Lists everything that can be a difference, also what is usually left out: small ones, and those in libraries. */
+	isThorough: boolean;
 	maxNoisePlaces: number;
 }
 
@@ -93,7 +97,7 @@ export function compareTrees(
 	a: Recording[],
 	b: Recording[],
 	catalog: FunctionCatalog,
-	{ values, isLibrary, maxNoisePlaces }: TreeComparisonOptions,
+	{ values, isLibrary, maxNoisePlaces, isThorough }: TreeComparisonOptions,
 ): TreeComparison {
 	const treesA = new TreeStore(a, catalog, 0);
 	const treesB = new TreeStore(b, catalog, a.length);
@@ -166,7 +170,7 @@ export function compareTrees(
 	const allClearPairs = graph.clearDifferences();
 	const clearPairs = allClearPairs.filter((pair) => !isRare(pair));
 	const smallPairs = graph.smallDifferences().filter((pair) => !isInLibrary(pair));
-	const hasMany = Math.min(a.length, b.length) >= MANY_RECORDINGS;
+	const hasMany = isThorough || Math.min(a.length, b.length) >= MANY_RECORDINGS;
 	const certainPairs = hasMany ? [...clearPairs, ...smallPairs] : clearPairs;
 	const certainKeys = new Set(certainPairs.map(keyOf));
 	const isCertain = (tree: CausalTree, node: number): boolean => certainKeys.has(keyOf(pairOf(tree, node)));
@@ -229,7 +233,7 @@ export function compareTrees(
 		.map((difference) => withThrower(difference, treeA, treeB, isLibraryLabel));
 	const ofLibraries = others.filter((difference) => rank(difference) === CodeRank.Library);
 	real.push(...others.filter((difference) => rank(difference) < CodeRank.Library));
-	const hasOwn = real.some((difference) => rank(difference) < CodeRank.Script);
+	const hasOwn = !isThorough && real.some((difference) => rank(difference) < CodeRank.Script);
 	if (!hasOwn) real.push(...ofLibraries);
 	const left = real.filter(
 		(difference) => !hasOwn || difference.loop === LoopKind.None || rank(difference) < CodeRank.Library,
@@ -242,6 +246,7 @@ export function compareTrees(
 	return {
 		typical: { a: modeA, b: modeB },
 		real: rankDifferences(joinNestedListeners(left, treeA, treeB), rank),
+		isExtraCall,
 		moved,
 		noise: places.list(),
 		uncertain: hasMany ? 0 : smallPairs.length,
