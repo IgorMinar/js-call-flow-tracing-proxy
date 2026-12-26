@@ -74,6 +74,20 @@ describe('isBundlerHelper', () => {
 		expect(split('var __publicField = (obj, key, value) => { obj[key] = value; };').others).toEqual([]);
 	});
 
+	it.each(['t||={}', 't||(t={})'])('recognizes how esbuild copies objects, also when it is minified (%s)', (start) => {
+		// cspell:disable
+		const minified = `
+			var a=Object.defineProperty,b=Object.getOwnPropertySymbols,c=Object.prototype.hasOwnProperty,d=Object.prototype.propertyIsEnumerable,
+			f=(e,t,n)=>t in e?a(e,t,{enumerable:!0,configurable:!0,writable:!0,value:n}):e[t]=n,
+			$=(e,t)=>{for(var n in ${start})c.call(t,n)&&f(e,n,t[n]);if(b)for(var n of b(t))d.call(t,n)&&f(e,n,t[n]);return e},
+			g=(e,t)=>{var n={};for(var r in e)c.call(e,r)&&t.indexOf(r)<0&&(n[r]=e[r]);if(e!=null&&b)for(var r of b(e))t.indexOf(r)<0&&d.call(e,r)&&(n[r]=e[r]);return n};`;
+		// cspell:enable
+		expect(split(minified)).toEqual({
+			helpers: [expect.any(String), expect.any(String), expect.any(String)],
+			others: [],
+		});
+	});
+
 	it.each([false, true])('recognizes the polyfill that Vite adds for modulepreload (minified: %s)', async (minify) => {
 		const plugin = viteModulePreloadPolyfillPlugin({}) as Plugin;
 		const app = `import 'vite/modulepreload-polyfill'; addEventListener('load', () => console.log('own'));`;
@@ -90,6 +104,8 @@ describe('isBundlerHelper', () => {
 			const exportAll = (exports) => exports.map((name) => name);
 			const run = (task) => { let result; if (task) result = task(0); return task && (result = task()); };
 			const share = (key) => Object.defineProperty(window, key, { get: stores[key], enumerable: true });
+			const copy = (from, to) => { for (const key in from) if (hasOwn.call(from, key)) to[key] = from[key]; return to; };
+			const others = (list, names) => list.filter((name) => hasOwn.call(list, name) && names.indexOf(name) < 0);
 			class Store { #items = new Set(); has(item) { return this.#items.has(item) || this.add(item); } add(item) {} }
 			function require(name) { return name; }
 			function preload(url) {

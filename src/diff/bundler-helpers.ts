@@ -25,6 +25,10 @@ const NAMES = new RegExp(
 const TEXTS =
 	/Cannot add the same private member more than once|["'`](?:read from|write to) private field["'`]|["'`]access private method["'`]|\.has\(\w+\) ?\|\| ?\w+\(["'`]Cannot ["'`]|enumerable: ?(?:!0|true), ?configurable: ?(?:!0|true), ?writable: ?(?:!0|true), ?value(?:: ?\w+)? ?\}\) ?: ?\w+\[|^\(?(\w+)\)? ?=> ?\{\s*throw TypeError\(\1\);?\s*\}$|typeof (\w+) ?!=(?:=)? ?["'`]symbol["'`] ?\? ?\2 ?\+/;
 
+/** What a minifier keeps of the helpers for `{ ...object }` and `const { name, ...others } = object`. */
+const COPIES =
+	/\bfor ?\((?:var|let) ([\w$]+) in ([\w$]+) ?(?:\|\|= ?\{ ?\}|\|\| ?\(\2 ?= ?\{ ?\}\))\)\s*[\w$.]+\.call\(\2, ?\1\) ?&&|\.call\(([\w$]+), ?([\w$]+)\) ?&& ?([\w$]+)\.indexOf\(\4\) ?< ?0 ?&& ?\(([\w$]+)\[\4\] ?= ?\3\[\4\]\)/;
+
 /** Creates the namespace object of a module, with a getter for each export. */
 const NAMESPACE =
 	/\bfor ?\((?:var|let|const) ([\w$]+) in ([\w$]+)\)[^;]*\{\s*get: ?\2\[\1\],\s*enumerable: ?(?:!0|true)\s*\}/;
@@ -67,7 +71,7 @@ export function isBundlerHelper({ functions }: ScriptRecord, fn: FunctionRecord,
 		if (NAMES.test(outer.name)) return true;
 		if (outer.end - outer.start > MAX_HELPER_LENGTH) return false;
 		const text = startOf(outer);
-		if ([TEXTS, NAMESPACE, LAZY_MODULE, MODULE_WRAPPER].some((helper) => helper.test(text))) return true;
+		if ([TEXTS, COPIES, NAMESPACE, LAZY_MODULE, MODULE_WRAPPER].some((helper) => helper.test(text))) return true;
 	}
 	return false;
 }
