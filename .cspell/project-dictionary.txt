@@ -9,6 +9,7 @@ describedby
 doneprint
 fencedframe
 frameattached
+frontends
 importmap
 instrumenter
 jridgewell

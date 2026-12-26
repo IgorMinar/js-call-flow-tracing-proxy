@@ -1,8 +1,18 @@
 {
 	"name": "callamity",
-	"version": "0.0.0",
-	"private": true,
+	"version": "0.1.0",
 	"description": "Records how a web application executes, and finds the place where two versions of it diverge.",
+	"keywords": [
+		"debugging",
+		"tracing",
+		"javascript",
+		"call-graph",
+		"diff",
+		"web-fragments",
+		"micro-frontends"
+	],
+	"homepage": "https://github.com/IgorMinar/callamity#readme",
+	"bugs": "https://github.com/IgorMinar/callamity/issues",
 	"license": "MIT",
 	"author": "Igor Minar <i@igor.dev> (https://igor.dev)",
 	"repository": {
