@@ -1,11 +1,11 @@
-# <img src="docs/logo.svg" alt="" width="36" height="36"> Callamity
+# <img src="https://raw.githubusercontent.com/IgorMinar/callamity/main/docs/logo.svg" alt="" width="36" height="36"> Callamity
 
 Records how a web application executes, and finds the place where two versions of it diverge.
 
 Does your application behave differently with a new framework, after an upgrade, or after a refactoring? This tool records every function call in both versions, and points to the place to look at first. It records each version several times, and leaves out what also changes between two recordings of the same version, such as the order of two responses.
 
 ```sh
-callamity compare http://localhost:3000 http://localhost:4000
+npx callamity compare http://localhost:3000 http://localhost:4000
 ```
 
 ```
@@ -25,32 +25,26 @@ summary: A and B executions start to diverge in `Widget#start`: only A calls `Wi
   next: Open /app.js:32:8, and find out why B doesn't call `Widget#finish` there.
 ```
 
+With `--html report.html`, you get the same as a page, with the source code around each difference:
+
+![A report. Its summary says where the two versions start to diverge. Below, the first difference is shown like a diff in the source code.](https://raw.githubusercontent.com/IgorMinar/callamity/main/docs/report.png)
+
 It needs no changes to the application. A proxy instruments the JavaScript on its way to the browser, so it also works on production code that is delivered over HTTPS and protected with a Content Security Policy. It works in Chromium, Firefox and WebKit.
 
 ## Install
 
-> [!NOTE]
-> The first version isn't on npm yet, and its commands can still change.
-
-Until then, build the package yourself. You need pnpm 12, and a current Node.js 22, 24 or 26:
+You need a current Node.js 22, 24 or 26. Install the package in the project of your application, start both versions of the application, and compare them:
 
 ```sh
-git clone https://github.com/IgorMinar/callamity.git
-cd callamity
-pnpm install
-pnpm pack        # creates callamity-0.0.0.tgz
-```
-
-Install it in the project of your application, and run it there:
-
-```sh
-npm install --save-dev ../callamity/callamity-0.0.0.tgz
+npm install --save-dev callamity
 npx callamity compare http://localhost:3000 http://localhost:4000
 ```
 
 - With pnpm, use `pnpm add --save-dev` and `pnpm exec`. In the root of a workspace, `pnpm add` also needs `--workspace-root`.
 - If the browser is missing, the error message has the command that installs it. With `--browser chrome`, it uses the Google Chrome that you already have.
-- After a change of the tool, run `pnpm pack` and the install command again.
+- Before version 1.0, a new minor version can change commands, options and the format of reports. The [release notes](https://github.com/IgorMinar/callamity/blob/main/CHANGELOG.md) say what changed.
+
+To compare an application with and without Web Fragments, see [Test compatibility with Web Fragments](#test-compatibility-with-web-fragments).
 
 The other examples leave out `npx`.
 
@@ -196,6 +190,45 @@ callamity compare http://localhost:3000 http://localhost:4000 --explain --issues
 `issues.md` then has a bug report for each likely bug: what each version does, the values that differ, the start of a test, the source code, and how the code got there. The HTML report has a button that copies the same text for any finding that isn't a result of another one.
 
 Read it before you publish it, because it contains code, URLs and values of the application. The tool can't know what is intended, and it doesn't look for the reason inside of a framework. The test comes from the recordings, and never ran.
+
+## Test compatibility with Web Fragments
+
+An application should do the same in a [web fragment](https://web-fragments.dev) as on its own. To check yours, start it twice:
+
+- **native:** the application on its own, without an app shell
+- **web fragment:** the same build of the application, as a fragment in your app shell
+
+Then compare the two at the same path:
+
+```sh
+npx callamity compare http://localhost:3000/shop http://localhost:4000/shop \
+  --label-a native --label-b "web fragment (wf)" --preset web-fragments \
+  --scenario shop.mjs --explain \
+  --title "Shop + Web Fragments" --html report.html --issues issues.md
+```
+
+`--preset web-fragments` hides the code of Web Fragments itself, so that the report is about your application. The scenario uses the application like a user, because many differences only show after a click or a navigation. The same one works for both versions, because Playwright also finds elements in the shadow root of a fragment:
+
+```js
+// shop.mjs
+export default async (page) => {
+	await page.getByRole('link', { name: 'Shoes' }).click();
+	await page.getByRole('heading', { name: 'Shoes' }).waitFor();
+};
+```
+
+If the versions are equivalent, your application made the same calls in the fragment. Otherwise, open `report.html` and start with #1. The code of your app shell only runs in one version, so it's under "Likely not bugs". To hide it, use the `--transparent` option that the report suggests.
+
+### Report an issue to Web Fragments
+
+Each likely bug in the report can be a bug in Web Fragments. To report one:
+
+1. Try the latest version of `web-fragments`, and look for the name of the API in the [open issues](https://github.com/web-fragments/web-fragments/issues), for example `document.evaluate`.
+2. Copy the bug report: use the button "Copy as an issue" below the difference, or take it from `issues.md`.
+3. Read it, and remove what shouldn't be public. It contains code, URLs and values of your application. For the same reason, don't attach `report.html` or the recordings of a private application.
+4. [Open a new issue](https://github.com/web-fragments/web-fragments/issues/new/choose), paste the report, and add your version of `web-fragments`. A link to a small application that shows the problem helps the most.
+
+If you aren't sure whether it's a bug, ask in the [discussions](https://github.com/web-fragments/web-fragments/discussions). Every report helps, thank you! 💛
 
 ## Record now, compare later
 
