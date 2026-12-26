@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DiffReport, Finding } from '../diff/types.ts';
+import type { DiffReport, Finding, FunctionRef } from '../diff/types.ts';
 import { formatIssues } from './issue.ts';
 import { enrichReport } from './source-maps.ts';
 import { divergedReport, equivalentReport, SHOP } from './test-fixtures.ts';
@@ -36,6 +36,28 @@ describe('formatIssues()', () => {
 		expect(issue).toContain('\n## Source code\n\n`src/cart.ts`, in A:\n\n```\n');
 		expect(issue).toContain('\n1. `Cart#render` (`src/cart.ts:22:2`)\n');
 		expect(issue).toContain('\n## Environment\n');
+	});
+
+	it('says why only one version makes the call', () => {
+		const location = { script: 'x', url: 'https://shop.example/x.js', line: 3, column: 4 };
+		const issue = issuesFor({
+			reason: { kind: 'condition', expression: 'a &&\n b', location, a: ['true'], b: ['<p>'] },
+		});
+		expect(issue).toContain('\nDecided by `a && b` (`/x.js:3:4`): `true` in A, `<p>` in B.\n');
+	});
+
+	it('says what runs instead of a function that was replaced', () => {
+		const location = { script: 'x', url: 'https://shop.example/x.js', line: 3, column: 4 };
+		const reason = { kind: 'callee', expression: 'shop.push', location, missingIn: 'b' } as const;
+		const report = enrichReport(divergedReport(), recordings);
+		const { consequenceOf: _, ...missing } = report.findings.find(({ kind }) => kind === 'missing')!;
+		const issueWith = (instead?: FunctionRef): string => {
+			const finding: Finding = { ...missing, reason: { ...reason, ...(instead && { instead }) } };
+			return formatIssues({ ...report, findings: [finding] }, recordings);
+		};
+		expect(issueWith()).toContain('- **B** (`shop.example`) calls another function instead.\n');
+		expect(issueWith({ name: 'track', location })).toContain('- **B** (`shop.example`) calls `track` instead.\n');
+		expect(issueWith(missing.a)).toContain('- **B** (`shop.example`) calls another `trackView`.\n');
 	});
 
 	it('explains a listener that came too late, with a test', () => {

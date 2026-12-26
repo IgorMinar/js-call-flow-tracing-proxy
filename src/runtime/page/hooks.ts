@@ -359,6 +359,8 @@ export function installHooks(agent: Agent, realm: Realm): void {
 		},
 		__ftT: probes.see,
 		__ftTC: probes.startCall,
+		__ftL: probes.look,
+		__ftM: probes.lookAtMethod,
 	};
 	for (const name in hooks) defineProperty(global, name, { value: hooks[name] });
 }

@@ -23,6 +23,7 @@ import type { Recording } from './trace/types.ts';
 export type { CompareOptions, RecordedCode, TransparentRule } from './diff/compare.ts';
 export { webFragments } from './diff/presets.ts';
 export type {
+	CallReason,
 	CountRange,
 	DiffReport,
 	Finding,

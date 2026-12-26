@@ -62,6 +62,14 @@ describe('TraceDecoder', () => {
 				0,
 				Op.Repeat,
 				9,
+				Op.Seen,
+				21,
+				3,
+				0,
+				Op.Seen,
+				21,
+				0,
+				7,
 			),
 		);
 		expect(events).toEqual([
@@ -82,6 +90,8 @@ describe('TraceDecoder', () => {
 			{ type: 'turn-end' },
 			{ type: 'turn', kind: 'timeout', reg: 0, realm: 1, task: 13, time: 346 },
 			{ type: 'repeat', count: 9 },
+			{ type: 'seen', probe: 21, value: 'number#5' },
+			{ type: 'seen', probe: 21, fn: 7 },
 		]);
 		expect(Object.keys(Op)).toHaveLength(OP_LENGTH.length - 1);
 	});

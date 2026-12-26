@@ -2,18 +2,26 @@
  * The focused pass: looks for the values that made two versions diverge.
  *
  * A comparison says in which function that happened. `focusOf()` picks the functions around the first differences, the
- * application runs again while the values of their expressions are recorded, and `addValues()` adds the ones that
- * differ to the report.
+ * application runs again while the values of their expressions are recorded, and `explain()` adds the ones that differ
+ * to the report. It also adds which condition or function made the difference, if that's certain.
  */
 import { AuthoredPaths } from '../diff/authored-paths.ts';
 import type { DiffReport, Finding, FunctionRef, StepDifference, ValueDifference } from '../diff/types.ts';
+import { parseWithMeriyah } from '../instrument/parse-meriyah.ts';
+import type { Node } from '../instrument/syntax.ts';
+import type { ObservedCall } from '../record/observed-calls.ts';
+import type { Observations } from '../record/record.ts';
 import type { Observation } from '../record/recorder.ts';
-import type { Recording } from '../trace/types.ts';
+import type { Recording, ScriptKind } from '../trace/types.ts';
+import { findReason, type Target } from './reason.ts';
+import { leadsTo } from './value-flow.ts';
 import { RecordedSources } from './source-maps.ts';
 import { draftTest, type ObservedExpression } from './test-draft.ts';
 
 /** The first differences usually have the same cause as the later ones. */
 const MAX_FINDINGS = 3;
+/** For how many findings to look for the reason of a call. That only needs the function that makes it. */
+const MAX_REASONS = 10;
 /** How many functions to look at on the way from a difference to the script or event that led to it. */
 const MAX_CALLERS = 5;
 const MAX_DIFFERENCES = 8;
@@ -33,7 +41,12 @@ interface FocusedFunction {
 }
 
 /** The findings to explain, with the functions that can have the reason. */
-export type Focus = { finding: Finding; functions: FocusedFunction[] }[];
+export type Focus = {
+	finding: Finding;
+	functions: FocusedFunction[];
+	/** The report doesn't show the values of this one. */
+	isOnlyForReason?: boolean;
+}[];
 
 /** Picks the functions around the first findings: the callers, and what the innermost one calls. */
 export function focusOf(report: DiffReport, a: readonly Recording[], b: readonly Recording[]): Focus {
@@ -47,10 +60,10 @@ export function focusOf(report: DiffReport, a: readonly Recording[], b: readonly
 		known.add(record.textHash);
 		return [{ fn, textHash: record.textHash, start: record.start }];
 	};
-	return report.findings
-		.filter(({ consequenceOf }) => consequenceOf === undefined)
-		.slice(0, MAX_FINDINGS)
-		.map((finding) => {
+	const main = report.findings.filter(({ consequenceOf }) => consequenceOf === undefined).slice(0, MAX_FINDINGS);
+	const others = findingsWithReason(report).filter((finding) => !main.includes(finding));
+	return main
+		.map((finding): Focus[number] => {
 			const callers = [finding.in, ...finding.path].flatMap((step) => (step.type === 'call' ? [step.fn] : []));
 			const others = [finding.changed, finding.after, finding.a, finding.b].flatMap((fn) => fn ?? []);
 			const functions = [...callers.slice(0, MAX_CALLERS + 1), ...others].flatMap(focusOn);
@@ -59,7 +72,25 @@ export function focusOf(report: DiffReport, a: readonly Recording[], b: readonly
 				innermost === undefined ? [] : [a[0], b[0]].flatMap((run) => (run ? calleesOf(innermost, run) : []));
 			return { finding, functions: [...functions, ...callees.flatMap(focusOn).slice(0, MAX_CALLEES)] };
 		})
+		.concat(
+			others.map((finding) => ({
+				finding,
+				functions: finding.in.type === 'call' ? focusOn(finding.in.fn) : [],
+				isOnlyForReason: true,
+			})),
+		)
 		.filter(({ functions }) => functions.length > 0);
+}
+
+/** The first findings about a call that one version makes and the other one doesn't. */
+function findingsWithReason({ findings }: DiffReport): Finding[] {
+	return findings
+		.filter(({ kind, in: caller, changed, consequenceOf, doubt }) => {
+			// With other code in the function, the conditions aren't the same ones.
+			if (caller.type !== 'call' || changed || consequenceOf !== undefined || doubt) return false;
+			return kind === 'missing' || kind === 'extra' || kind === 'replaced';
+		})
+		.slice(0, MAX_REASONS);
 }
 
 /** The functions that a function calls, directly or through others. */
@@ -107,14 +138,8 @@ function calleesOf(textHash: string, { scripts, agents }: Recording): FunctionRe
 		});
 }
 
-/** What was observed in each recording of a version. */
-export interface Observations {
-	a: Observation[][];
-	b: Observation[][];
-}
-
-/** Adds the values that differ to the findings, and a test to start with. */
-export function addValues(
+/** Adds what the focused runs say about the findings. */
+export function explain(
 	report: DiffReport,
 	focus: Focus,
 	observations: Observations,
@@ -122,16 +147,27 @@ export function addValues(
 	/** What a framework changes on purpose. */
 	toOriginalValue: (value: string) => string = (value) => value,
 ): void {
+	addValues(report, focus, observations, recordings, toOriginalValue);
+	addReasons(report, observations, recordings, toOriginalValue);
+	if (report.findings.some(({ values, reason }) => values ?? reason)) return;
+	report.notes.push(
+		'The versions ran again to compare the values in the functions around the first differences, but none of them ' +
+			'always differ. The reason can be in another function, or in what the values are used for.',
+	);
+}
+
+/** Adds the values that differ to the findings, and a test to start with. */
+function addValues(
+	report: DiffReport,
+	focus: Focus,
+	observations: Observations,
+	recordings: readonly Recording[],
+	toOriginalValue: (value: string) => string,
+): void {
 	const sources = new RecordedSources(recordings);
 	const authoredPaths = new AuthoredPaths(recordings);
 	const normalize = (runs: Observation[][], url: string): Observation[][] => {
-		const withoutAddress = withoutOrigin(url);
-		const known = new Map<string, string>();
-		const normalizeValue = (value: string): string => {
-			const normalized = known.get(value) ?? toOriginalValue(withoutAddress(value));
-			known.set(value, normalized);
-			return normalized;
-		};
+		const normalizeValue = createNormalizer(url, toOriginalValue);
 		return runs.map((run) =>
 			run.map(({ value, steps, ...observation }) => ({
 				...observation,
@@ -143,8 +179,8 @@ export function addValues(
 	const a = normalize(observations.a, report.a.url);
 	const b = normalize(observations.b, report.b.url);
 	const ownFunctions = namesOfFunctions(recordings);
-	let found = 0;
-	for (const { finding, functions } of focus) {
+	for (const { finding, functions, isOnlyForReason } of focus) {
+		if (isOnlyForReason) continue;
 		const differences = functions
 			.flatMap(({ fn, textHash, start }) => {
 				const source = sources.served(fn.location.script);
@@ -205,13 +241,122 @@ export function addValues(
 			.map(({ difference }) => difference)
 			.slice(0, MAX_DIFFERENCES);
 		if (values.length > 0) finding.values = values;
-		found += values.length;
 	}
-	if (found > 0) return;
-	report.notes.push(
-		'The versions ran again to compare the values in the functions around the first differences, but none of them ' +
-			'always differ. The reason can be in another function, or in what the values are used for.',
-	);
+}
+
+/** Adds why only one version makes a call, for the findings where that's certain. */
+function addReasons(
+	report: DiffReport,
+	{ calls }: Observations,
+	recordings: readonly Recording[],
+	toOriginalValue: (value: string) => string,
+): void {
+	const sources = new RecordedSources(recordings);
+	const normalize = {
+		a: createNormalizer(report.a.url, toOriginalValue),
+		b: createNormalizer(report.b.url, toOriginalValue),
+	};
+	const programs = new Map<string, Node>();
+	for (const finding of findingsWithReason(report)) {
+		if (finding.in.type !== 'call') continue;
+		const { script: hash } = finding.in.fn.location;
+		const [fn, script, source] = [sources.record(finding.in.fn), sources.script(hash), sources.served(hash)];
+		if (!fn || !script || !source) continue;
+		// The page only knows the text of a function, so nobody can tell apart what two equal ones did.
+		if (script.functions.filter(({ textHash }) => textHash === fn.textHash).length > 1) continue;
+		const program = programs.get(hash) ?? parse(source.content, script.kind);
+		if (!program) continue;
+		programs.set(hash, program);
+
+		// The function can also run for other reasons, and those calls say nothing about this finding.
+		const callers = callersOf(finding, sources);
+		const callsOf = (runs: ObservedCall[][]): ObservedCall[][] =>
+			runs.map((run) => run.filter((call) => call.fn === fn.textHash && isCalledThrough(callers, call.callers)));
+		const observed = { a: callsOf(calls.a), b: callsOf(calls.b) };
+		for (const side of ['a', 'b'] as const) {
+			const target = targetOf(finding, side, sources);
+			if (!target) continue;
+			const other = side === 'a' ? 'b' : 'a';
+			const found = findReason({ fn, program, target }, observed[side], observed[other]);
+			if (!found) continue;
+
+			const { start, end } = found;
+			const { original: _, ...location } = { ...finding.in.fn.location, ...source.positionAt(start) };
+			const original = sources.originalPosition(location);
+			const what = {
+				expression: source.content.slice(start, end),
+				location: { ...location, ...(original && { original }) },
+			};
+			if (found.kind === 'callee') {
+				finding.reason = { kind: 'callee', ...what, missingIn: other };
+				if (found.instead) finding.reason.instead = found.instead;
+				break;
+			}
+			const values = { a: found.withTarget, b: found.withoutTarget };
+			if (side === 'b') [values.a, values.b] = [values.b, values.a];
+			const [a, b] = [unique(values.a.map(normalize.a)), unique(values.b.map(normalize.b))];
+			// Without the address of the version, the values can be the same.
+			if (a.some((value) => b.includes(value))) continue;
+			finding.reason = { kind: 'condition', ...what, a: a.slice(0, MAX_VALUES), b: b.slice(0, MAX_VALUES) };
+			for (const value of finding.values ?? []) {
+				if (value.location.script !== hash) continue;
+				const offset = source.offsetAt(value.location.line, value.location.column);
+				if (leadsTo(program, fn, offset, found)) value.leadsToReason = true;
+			}
+			break;
+		}
+	}
+}
+
+/** The text hashes of the functions that lead to a finding, innermost first, up to the last callback. */
+function callersOf({ path }: Finding, sources: RecordedSources): string[] {
+	const callers: string[] = [];
+	// If the function schedules a callback, that's the first step.
+	const start = path.findIndex(({ type }) => type === 'call') + 1;
+	for (const step of path.slice(start, start + MAX_CALLERS)) {
+		const record = step.type === 'call' ? sources.record(step.fn) : undefined;
+		if (!record) break;
+		callers.push(record.textHash);
+	}
+	return callers;
+}
+
+/** Whether these functions are on the stack in this order. Others can be between them, because the comparison hides some. */
+function isCalledThrough(callers: readonly string[], stack: readonly string[]): boolean {
+	let index = 0;
+	for (const fn of stack) if (fn === callers[index]) index++;
+	return index === callers.length;
+}
+
+/** What only this version does in the finding. */
+function targetOf(finding: Finding, side: 'a' | 'b', sources: RecordedSources): Target | undefined {
+	const { kind, path } = finding;
+	if ((kind === 'missing' && side === 'b') || (kind === 'extra' && side === 'a')) return undefined;
+	const [first] = path;
+	const scheduled = kind === 'replaced' || first?.type !== 'async' ? finding.scheduledAs?.[side] : first.cause;
+	if (scheduled !== undefined) return { scheduled };
+	const record = finding[side] && sources.record(finding[side]);
+	return record && { textHash: record.textHash };
+}
+
+function parse(source: string, kind: ScriptKind): Node | undefined {
+	try {
+		return parseWithMeriyah(source, kind);
+	} catch {
+		// Without a reason, the report is still useful.
+		return undefined;
+	}
+}
+
+/** Removes what differs between the versions although it means the same. */
+function createNormalizer(url: string, toOriginalValue: (value: string) => string): (value: string) => string {
+	const withoutAddress = withoutOrigin(url);
+	const known = new Map<string, string>();
+	return (value) => {
+		const normalized = known.get(value) ?? toOriginalValue(withoutAddress(value));
+		known.set(value, normalized);
+		return normalized;
+	};
 }
 
 /**
@@ -361,7 +506,11 @@ function inAllOf(runs: readonly Set<string>[]): string[] {
 }
 
 function union(runs: readonly Set<string>[]): string[] {
-	return [...new Set(runs.flatMap((run) => [...run]))];
+	return unique(runs.flatMap((run) => [...run]));
+}
+
+function unique(values: readonly string[]): string[] {
+	return [...new Set(values)];
 }
 
 function isInside(inner: ObservedExpression, outer: ObservedExpression): boolean {

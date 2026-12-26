@@ -61,10 +61,15 @@ export const Op = {
 	Repeat: 14,
 	/** reg */
 	Late: 15,
+	/**
+	 * probe, value string id, or 0 when the value isn't known, id of the recorded function that the value is, or 0. Only
+	 * with the `focus` option.
+	 */
+	Seen: 16,
 } as const;
 
 /** Number of operands after each code. Indexed by code. */
-export const OP_LENGTH: readonly number[] = [0, 1, 2, 0, 1, 1, 2, 1, 1, 1, 2, 1, 6, 0, 1, 1];
+export const OP_LENGTH: readonly number[] = [0, 1, 2, 0, 1, 1, 2, 1, 1, 1, 2, 1, 6, 0, 1, 1, 3];
 
 export type ControlMessage =
 	/** First message on a connection. */
@@ -92,6 +97,8 @@ export type ControlMessage =
 	 * call, or 0. Without a step, there were too many of them, and the later ones are missing.
 	 */
 	| { type: 'seen'; probe: number; value: string; step?: number; after?: number }
+	/** An expression ran very often. The events don't have its later values, so nobody can say what happened in each call. */
+	| { type: 'cut'; probe: number }
 	/** The application didn't catch an error. Without a script, `url` is empty and `line` is 0. */
 	| { type: 'error'; message: string; url: string; line: number }
 	/** The runtime dropped events, for example because the connection was lost. */

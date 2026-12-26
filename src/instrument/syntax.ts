@@ -143,6 +143,15 @@ export function isDirectEval(node: Node): boolean {
 	return callee.type === 'Identifier' && callee.name === 'eval';
 }
 
+/** Whether an expression such as `a?.b` can end the whole chain that it starts. */
+export function hasOptionalPart(node: Node): boolean {
+	for (let part: Node | undefined = node; part; part = part.object ?? part.callee) {
+		if (part.type !== 'MemberExpression' && part.type !== 'CallExpression') return false;
+		if (part.optional) return true;
+	}
+	return false;
+}
+
 /** The names that a declaration, a parameter or a destructuring pattern binds. */
 export function boundNames(pattern: Node | null, names: string[] = []): string[] {
 	switch (pattern?.type) {

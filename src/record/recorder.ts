@@ -5,10 +5,27 @@ import { hashText } from '../instrument/hash.ts';
 import { parseWithMeriyah } from '../instrument/parse-meriyah.ts';
 import type { RecordingInstrumentService } from '../instrument/service.ts';
 import type { InstrumentRequest, InstrumentService, TraceConnection, TraceSink } from '../proxy/types.ts';
-import { TraceDecoder } from '../runtime/decode.ts';
+import { TraceDecoder, type SeenEvent } from '../runtime/decode.ts';
 import { DYNAMIC_BASE, type ControlMessage, type RecorderMessage } from '../runtime/protocol.ts';
+import type { FunctionRef } from '../diff/types.ts';
+import { FunctionIndex } from '../trace/labels.ts';
+import { functionName } from '../trace/names.ts';
 import { RecordingWriter } from '../trace/recording.ts';
-import type { AgentInfo, FunctionRecord, RecordingInfo, TraceEvent, UncaughtError } from '../trace/types.ts';
+import type {
+	AgentInfo,
+	FunctionRecord,
+	RecordingInfo,
+	ScriptRecord,
+	TraceEvent,
+	UncaughtError,
+} from '../trace/types.ts';
+import {
+	CallObserver,
+	type ObservedCall,
+	type ObservedFunction,
+	type ObservedStep,
+	type RawStep,
+} from './observed-calls.ts';
 import type { ScriptWithSource, SourceMapLoader } from './source-maps.ts';
 
 /** How long an agent may take to send its last events. */
@@ -59,6 +76,15 @@ interface ProbedScript {
 	probes: Probe[];
 }
 
+/** Where the expression of a probe is, from the start of its function. */
+interface ObservedPlace {
+	/** Id and text hash of the function. */
+	id: number;
+	fn: string;
+	start: number;
+	end: number;
+}
+
 /**
  * Receives the events of a proxy, and writes them to a recording folder.
  *
@@ -92,6 +118,13 @@ export class Recorder implements TraceSink {
 	readonly #requests = new Map<number, InstrumentRequest>();
 	readonly #dynamicScripts: DynamicScripts;
 	readonly #probedScripts: ProbedScript[] = [];
+	readonly #focus: ReadonlySet<string>;
+	/** The ids of the focused functions. */
+	readonly #focusedIds = new Set<number>();
+	/** The probes whose later values are missing in the events. */
+	readonly #cutProbes = new Set<number>();
+	/** All scripts of the recording. Only known when it's saved. */
+	#scripts: ScriptWithSource[] = [];
 	readonly #seen: { probe: number; value: string; steps: string[] | undefined }[] = [];
 	#lastActivity = performance.now();
 	#isIncomplete = false;
@@ -102,7 +135,8 @@ export class Recorder implements TraceSink {
 		this.#service = instrumenter;
 		this.#sourceMaps = sourceMaps;
 		this.#toOriginalUrl = toOriginalUrl;
-		this.#dynamicScripts = new DynamicScripts(settings.options.values, focus);
+		this.#focus = new Set(focus);
+		this.#dynamicScripts = new DynamicScripts(settings.options.values, focus, (script) => this.#noteFocused(script));
 		this.#writer = new RecordingWriter(folder, this.#info());
 		this.instrumenter = {
 			instrument: async (request) => {
@@ -110,6 +144,7 @@ export class Recorder implements TraceSink {
 				if (!this.#requests.has(result.baseId)) {
 					this.#requests.set(result.baseId, request);
 					if (result.probes) this.#probedScripts.push({ ...result, probes: result.probes });
+					this.#noteFocused(result);
 				}
 				return result;
 			},
@@ -117,17 +152,87 @@ export class Recorder implements TraceSink {
 		};
 	}
 
-	/** What the expressions in the focused functions were, in the order in which it happened first. */
-	get observations(): Observation[] {
+	#noteFocused({ baseId, functions }: Pick<ProbedScript, 'baseId' | 'functions'>): void {
+		if (this.#focus.size === 0) return;
+		for (const { index, textHash } of functions) if (this.#focus.has(textHash)) this.#focusedIds.add(baseId + index);
+	}
+
+	/** Finds the expression of a probe. */
+	#probeFinder(): (id: number) => ObservedPlace | undefined {
 		const scripts = [...this.#probedScripts, ...this.#dynamicScripts.probed].sort((a, b) => a.baseId - b.baseId);
-		return this.#seen.flatMap(({ probe: id, value, steps }) => {
+		return (id) => {
 			const script = scripts.findLast(({ baseId }) => baseId <= id);
 			const probe = script?.probes[id - script.baseId];
 			const fn = probe && script?.functions[probe.fn];
-			if (!fn) return [];
-			const { start, end } = probe;
-			return [{ fn: fn.textHash, start: start - fn.start, end: end - fn.start, value, ...(steps && { steps }) }];
+			if (!fn) return undefined;
+			return {
+				id: script.baseId + fn.index,
+				fn: fn.textHash,
+				start: probe.start - fn.start,
+				end: probe.end - fn.start,
+			};
+		};
+	}
+
+	/** What the expressions in the focused functions were, in the order in which it happened first. */
+	get observations(): Observation[] {
+		const find = this.#probeFinder();
+		return this.#seen.flatMap(({ probe, value, steps }) => {
+			const place = find(probe);
+			if (!place) return [];
+			const { fn, start, end } = place;
+			return [{ fn, start, end, value, ...(steps && { steps }) }];
 		});
+	}
+
+	/**
+	 * The calls of the focused functions, in the order in which they started in each agent. A function is left out if not
+	 * everything that it did is known. Only available after the recording was saved.
+	 */
+	get calls(): ObservedCall[] {
+		const observers = this.#agents.flatMap(({ observer }) => observer ?? []);
+		if (this.#isIncomplete || observers.some(({ isComplete }) => !isComplete)) return [];
+		const find = this.#probeFinder();
+		const index = new FunctionIndex(this.#scripts, ({ functions }) => new Int32Array(functions.length));
+		const textHashOf = (id: number): string => index.functionOf(id)?.fn.textHash ?? '';
+		const cut = new Set(Array.from(this.#cutProbes, (probe) => find(probe)?.fn));
+		for (const observer of observers) for (const id of observer.cut) cut.add(textHashOf(id));
+
+		const functions = new Map<number, ObservedFunction | undefined>();
+		const functionOf = (id: number): ObservedFunction | undefined => {
+			if (functions.has(id)) return functions.get(id);
+			const { script, fn } = index.functionOf(id) ?? {};
+			const found = script && fn && { ref: refTo(script, fn), textHash: fn.textHash };
+			functions.set(id, found);
+			return found;
+		};
+
+		const resolve = (step: RawStep, caller: number): ObservedStep[] => {
+			switch (step.type) {
+				case 'seen': {
+					const place = find(step.probe);
+					// The default values of parameters are evaluated before the call starts, so they seem to be in its caller.
+					if (place?.id !== caller) return [];
+					const { start, end } = place;
+					const { value } = step;
+					const fn = step.fn === undefined ? undefined : functionOf(step.fn);
+					return [{ type: 'seen', start, end, ...(value !== undefined && { value }), ...(fn && { fn }) }];
+				}
+				case 'ran': {
+					const fn = functionOf(step.fn);
+					return [fn ? { type: 'ran', fn } : { type: 'dispatched' }];
+				}
+				default:
+					return [step];
+			}
+		};
+		return observers.flatMap(({ calls }) =>
+			calls.flatMap(({ fn, callers, steps }) => {
+				const textHash = textHashOf(fn);
+				if (cut.has(textHash)) return [];
+				return [{ fn: textHash, callers: callers.map(textHashOf), steps: steps.flatMap((step) => resolve(step, fn)) }];
+			}),
+		);
 	}
 
 	/** How long ago the application last did something, in ms. */
@@ -153,6 +258,8 @@ export class Recorder implements TraceSink {
 			warn: (message) => this.warn(message),
 			reportError: (error) => this.#addError(error),
 			addValue: (probe, value, steps) => this.#seen.push({ probe, value, steps }),
+			cutValues: (probe) => this.#cutProbes.add(probe),
+			...(this.#focus.size > 0 && { observer: new CallObserver((fn) => this.#focusedIds.has(fn)) }),
 			reportIncomplete,
 			reportActivity: () => (this.#lastActivity = performance.now()),
 			toOriginalUrl: this.#toOriginalUrl,
@@ -185,7 +292,7 @@ export class Recorder implements TraceSink {
 	/** Finishes the recording. Loads the application's source maps, which can take a moment. */
 	async save(): Promise<void> {
 		await this.stop();
-		const scripts = [...(await this.#loadedScripts()), ...this.#dynamicScripts.list()];
+		const scripts = (this.#scripts = [...(await this.#loadedScripts()), ...this.#dynamicScripts.list()]);
 		const sourceMaps = await Promise.all(scripts.map((script) => this.#sourceMaps.load(script)));
 		for (const [id, { source, sourceMapUrl: _, ...script }] of scripts.entries()) {
 			this.#writer.addScript({ ...script, id }, source, sourceMaps[id]);
@@ -235,6 +342,10 @@ interface AgentCallbacks {
 	warn: (message: string) => void;
 	reportError: (error: ControlMessage & { type: 'error' }) => void;
 	addValue: (probe: number, value: string, steps: string[] | undefined) => void;
+	/** The events don't have the later values of this probe. */
+	cutValues: (probe: number) => void;
+	/** Only if there are focused functions. */
+	observer?: CallObserver;
 	reportIncomplete: (reason: string) => void;
 	reportActivity: () => void;
 	toOriginalUrl: (text: string) => string;
@@ -280,7 +391,11 @@ class AgentRecorder implements TraceConnection {
 		try {
 			if (typeof data === 'string') return this.#control(JSON.parse(data) as ControlMessage);
 			this.#callbacks.reportActivity();
-			for (const event of this.#decoder.decode(data)) this.#callbacks.write(this.#adapt(event));
+			for (const event of this.#decoder.decode(data)) {
+				const adapted = this.#adapt(event);
+				this.observer?.add(adapted);
+				if (adapted.type !== 'seen') this.#callbacks.write(adapted);
+			}
 		} catch (error) {
 			// Any code in the page can send something here.
 			this.#callbacks.reportIncomplete(`a message can't be read: ${(error as Error).message}`);
@@ -351,6 +466,9 @@ class AgentRecorder implements TraceConnection {
 				this.#callbacks.addValue(this.#toRecordingId(probe), value, steps);
 				break;
 			}
+			case 'cut':
+				this.#callbacks.cutValues(this.#toRecordingId(message.probe));
+				break;
 			case 'incomplete':
 				reportIncomplete(message.reason);
 				break;
@@ -360,7 +478,20 @@ class AgentRecorder implements TraceConnection {
 		}
 	}
 
-	#adapt(event: TraceEvent): TraceEvent {
+	get observer(): CallObserver | undefined {
+		return this.#callbacks.observer;
+	}
+
+	#adapt(event: TraceEvent | SeenEvent): TraceEvent | SeenEvent {
+		if (event.type === 'seen') {
+			const { value, fn } = event;
+			return {
+				type: 'seen',
+				probe: this.#toRecordingId(event.probe),
+				...(value !== undefined && { value: this.#callbacks.toOriginalUrl(value) }),
+				...(fn !== undefined && { fn: this.#toRecordingId(fn) }),
+			};
+		}
 		if (event.type === 'caught' && event.error) {
 			return { type: 'caught', error: this.#callbacks.toOriginalUrl(event.error) };
 		}
@@ -376,18 +507,29 @@ class AgentRecorder implements TraceConnection {
 	}
 }
 
+function refTo(script: ScriptRecord, fn: FunctionRecord): FunctionRef {
+	const { line, column } = fn;
+	return { name: functionName(script, fn), location: { script: script.hash, url: script.url, line, column } };
+}
+
 /** The scripts that pages created with `eval()` and similar. */
 class DynamicScripts {
 	/** The ones that have focused functions. */
 	readonly probed: ProbedScript[] = [];
 	readonly #values: boolean;
 	readonly #focus: readonly string[] | undefined;
+	readonly #onAdded: (script: Pick<ProbedScript, 'baseId' | 'functions'>) => void;
 	readonly #scripts = new Map<string, DynamicScript>();
 	#nextBaseId = DYNAMIC_BASE;
 
-	constructor(values: boolean, focus: readonly string[] | undefined) {
+	constructor(
+		values: boolean,
+		focus: readonly string[] | undefined,
+		onAdded: (script: Pick<ProbedScript, 'baseId' | 'functions'>) => void,
+	) {
 		this.#values = values;
 		this.#focus = focus;
+		this.#onAdded = onAdded;
 	}
 
 	list(): ScriptWithSource[] {
@@ -405,6 +547,7 @@ class DynamicScripts {
 		const { functions = [], probes = [] } =
 			skipped === undefined ? instrument(source, parseWithMeriyah(source, kind), options) : {};
 		if (probes.length > 0) this.probed.push({ baseId, functions, probes });
+		this.#onAdded({ baseId, functions });
 		const script = {
 			id: 0,
 			baseId,

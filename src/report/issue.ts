@@ -4,7 +4,18 @@ import type { Recording } from '../trace/types.ts';
 import { parseLabel } from '../trace/default-label.ts';
 import { TOOL_TITLE, TOOL_VERSION } from '../tool.ts';
 import { formatPlace, printable, ReportView } from './report-view.ts';
-import { count, describeCause, describeTooLate, headline, isPlace, isVersion, type Phrase, sides } from './wording.ts';
+import {
+	count,
+	describeCause,
+	describeReason,
+	describeTooLate,
+	headline,
+	isCode,
+	isPlace,
+	isVersion,
+	type Phrase,
+	sides,
+} from './wording.ts';
 
 const LONGEST_PATH = 8;
 
@@ -27,6 +38,7 @@ export function formatIssue(report: DiffReport, view: ReportView, finding: Findi
 	const versions = { a: text(view.versions.a), b: text(view.versions.b) };
 	const values = finding.values?.map((value) => view.valueDifference(value)) ?? [];
 	const test = view.draftedTest(finding);
+	const reason = describeReason(finding, (fn) => view.place(fn));
 	const tooLate = describeTooLate(finding);
 	const excerpt = view.findingExcerpt(finding, { before: 3, after: 6, width: 160 });
 	const path = view.withoutRepeatedScript(finding.path).slice(0, LONGEST_PATH);
@@ -38,6 +50,7 @@ export function formatIssue(report: DiffReport, view: ReportView, finding: Findi
 		`- **${versions.a}**${mode(report.a, view.versions.a)} ${sentence(view, a, false)}.`,
 		`- **${versions.b}**${mode(report.b, view.versions.b)} ${sentence(view, b, false)}.`,
 	];
+	if (reason) lines.push('', `${sentence(view, reason)}.`);
 	if (tooLate) lines.push('', `${sentence(view, tooLate)}.`);
 	if (finding.error !== undefined) lines.push('', `The error is ${inlineCode(printable(finding.error, 1000))}.`);
 	if (values.length > 0) {
@@ -126,6 +139,7 @@ function sentence(view: ReportView, phrase: Phrase, isStart: boolean = true): st
 		.map((part) => {
 			if (typeof part === 'string') return text(printable(part, 1000));
 			if (isVersion(part)) return text(view.versions[part.version]);
+			if (isCode(part)) return inlineCode(printable(part.code));
 			return isPlace(part) ? inlineCode(formatPlace(part)) : functionText(view, part, false);
 		})
 		.join('');

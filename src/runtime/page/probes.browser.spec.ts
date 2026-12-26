@@ -1,3 +1,4 @@
+import type { Page } from 'playwright-core';
 import { expect, it } from 'vitest';
 import { hashText } from '../../instrument/hash.ts';
 import { instrument } from '../../instrument/instrument.ts';
@@ -117,6 +118,113 @@ describeInBrowsers('values', (open) => {
 		]);
 		expect(next).toHaveLength(101);
 		expect(next.at(-1)).toEqual({ type: 'seen', probe: next[0]!.probe, value: '{}' });
+	});
+
+	it('puts the first values between the calls', async () => {
+		const loop = 'function count(n) { for (let i = 0; i < n; i++); return helper(n); }';
+		const { finish, problems } = await open({
+			files: pageWith(`
+				(0, eval)(${JSON.stringify(loop)});
+				(0, eval)('function helper() {}');
+				count(1);
+				count(3000);
+				document.documentElement.dataset.done = '';`),
+			config: { focus: [hashOf(loop)] },
+		});
+		const agent = await finish();
+		expect(problems).toEqual([]);
+		const calls = agent.events.filter(({ type }) => type === 'seen' || type === 'enter' || type === 'exit');
+		const start = calls.findIndex(({ type }) => type === 'seen');
+		const first = calls.slice(start, start + 12).map((event) => (event.type === 'seen' ? event.value : event.type));
+		// `i`, `n` and `i < n` in both steps, and `n`. The call gets its value after the function returned.
+		expect(first).toEqual(['0', '1', 'true', '1', '1', 'false', 'function', '1', 'enter', 'exit', 'undefined', 'exit']);
+		// More than 20 different values aren't described anymore.
+		expect(calls.some((event) => event.type === 'seen' && event.value === undefined)).toBe(true);
+		expect(agent.all('cut')).toEqual([]);
+	});
+
+	it('says when an expression ran too often for that', async () => {
+		const loop = 'function run(n) { while (n > 0) n--; }';
+		const { finish } = await open({
+			files: pageWith(`(0, eval)(${JSON.stringify(loop)}); run(20000); document.documentElement.dataset.done = '';`),
+			config: { focus: [hashOf(loop)] },
+		});
+		const agent = await finish();
+		// `n` and `n > 0`
+		expect(agent.all('cut')).toHaveLength(2);
+		expect(agent.events.filter(({ type }) => type === 'seen').length).toBeLessThan(15_000);
+	});
+
+	it("doesn't change what a call does", async () => {
+		// It gets objects that notice everything, and returns what the calls returned and what the objects noticed.
+		const run = `function run({ log, spy, o, key, f, tag }) {
+			const results = [o.b.add(o.b.n), (o.b).add(1), o[key](2), o.b?.add(3), o.b.add?.(4), o.b.no?.(5), f(1), (0, f)(2)];
+			results.push('ab'.slice(1), (5).toFixed(1), [1, 2].concat(3), tag\`x\`, spy.add(log.push('argument')), 'x'.type());
+			for (const call of [() => o.b.n(log.push('a')), () => o.no(log.push('b')), () => o.no.no(log.push('c')), () => o.throws(1)]) {
+				try {
+					call();
+				} catch (error) {
+					results.push(error.name);
+				}
+			}
+			return results;
+		}`;
+		const script = `
+			const log = [];
+			const note = (name) => (_, key, receiver) => (log.push([name, typeof key === 'symbol' ? 'symbol' : key, receiver === spy]), Reflect.get(_, key));
+			const b = { n: 1, add(x) { return x + this.n; } };
+			const spy = new Proxy(b, { get: note('get'), has: note('has'), getOwnPropertyDescriptor: note('property') });
+			const o = {
+				get b() { log.push('b'); return b; },
+				get add() { log.push('add'); return (x) => x; },
+				get throws() { throw new RangeError('x'); },
+			};
+			Object.defineProperty(String.prototype, 'type', { get() { 'use strict'; log.push(typeof this); return function () { return typeof this; }; } });
+			const key = { toString() { log.push('key'); return 'add'; } };
+			const f = function (x) { return [x, this === undefined || this === globalThis]; };
+			const tag = ([text]) => text;
+			const run = (0, eval)(${JSON.stringify(`(${run})`)});
+			document.documentElement.dataset.done = JSON.stringify([run({ log, spy, o, key, f, tag }), log]);`;
+		const files = pageWith(script);
+		const resultOf = async (page: Page): Promise<unknown> => {
+			await page.locator('html[data-done]').waitFor({ state: 'attached' });
+			return JSON.parse((await page.locator('html').getAttribute('data-done'))!);
+		};
+		const { page: plain } = await open({ files }, '/plain/index.html');
+		const { functions } = instrument(run, parseWithMeriyah(run, 'script'), { kind: 'script', baseId: 0 });
+		const { page, finish, problems } = await open({
+			files,
+			config: { focus: functions.map(({ textHash }) => textHash) },
+		});
+		expect(await resultOf(page)).toEqual(await resultOf(plain));
+		expect(problems).toEqual([]);
+		expect((await finish()).all('seen')).not.toEqual([]);
+	});
+
+	it('knows which recorded function a call gets', async () => {
+		const caller = 'function call(f, o) { f(); o.m(); o.native(); o.bound(); o.nested(); }';
+		const { finish, problems } = await open({
+			files: pageWith(`
+				(0, eval)(${JSON.stringify(caller)});
+				const f = () => {};
+				const nested = (x = () => {}) => () => {};
+				call(f, { m() {}, native: Object, bound: f.bind(null), nested });
+				document.documentElement.dataset.done = '';`),
+			config: { focus: [hashOf(caller)] },
+		});
+		const { events } = await finish();
+		expect(problems).toEqual([]);
+		const functions = events.filter((event) => event.type === 'seen' && event.value === 'function').slice(0, 5);
+		const start = events.indexOf(functions[0]!);
+		const entered = events.slice(start).flatMap((event) => (event.type === 'enter' ? [event.fn] : []));
+		const [first, method, , nested] = entered;
+		expect(functions.map((event) => event.type === 'seen' && event.fn)).toEqual([
+			first,
+			method,
+			undefined,
+			undefined,
+			nested,
+		]);
 	});
 
 	it('reports nothing for functions that nobody asked for', async () => {

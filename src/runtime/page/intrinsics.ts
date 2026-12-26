@@ -8,6 +8,7 @@
 export type Callable = (this: any, ...args: any[]) => any;
 export type Constructor = new (...args: any[]) => any;
 
+export const getProperty: (target: object, name: PropertyKey, receiver: unknown) => unknown = Reflect.get;
 export const apply: (target: Callable, self: unknown, args: ArrayLike<unknown>) => any = Reflect.apply;
 export const construct: (target: Constructor, args: ArrayLike<unknown>, newTarget?: Constructor) => any =
 	Reflect.construct;
@@ -22,6 +23,7 @@ export const imul: typeof Math.imul = Math.imul;
 export const toJson: (value: string | number | boolean) => string = JSON.stringify;
 export const parseJson: typeof JSON.parse = JSON.parse;
 export const toText: StringConstructor = String;
+export const toObject: (value: unknown) => object = Object;
 export const encodeUri: typeof encodeURIComponent = encodeURIComponent;
 
 const definePropertyFrom = Object.defineProperty;
@@ -60,6 +62,7 @@ export function toDomString(value: unknown): string {
 
 export const startsWith: (text: string, prefix: string) => boolean = methodOf(String.prototype, 'startsWith');
 export const includes: (text: string, part: string) => boolean = methodOf(String.prototype, 'includes');
+export const indexOf: (text: string, part: string, start?: number) => number = methodOf(String.prototype, 'indexOf');
 export const charCodeAt: (text: string, index: number) => number = methodOf(String.prototype, 'charCodeAt');
 export const slice: (text: string, start: number, end?: number) => string = methodOf(String.prototype, 'slice');
 export const toLowerCase: (text: string) => string = methodOf(String.prototype, 'toLowerCase');

@@ -1,4 +1,4 @@
-import { forEachChild, isDirectEval, withoutParentheses, type Node } from './syntax.ts';
+import { forEachChild, hasOptionalPart, isDirectEval, withoutParentheses, type Node } from './syntax.ts';
 
 /** Where a script gets hold of `eval` for anything but a direct call. */
 export interface EvalUses {
@@ -122,13 +122,4 @@ export function findEvalUses(program: Node): EvalUses {
 function isEvalMember({ computed, property }: Node): boolean {
 	if (computed) return withoutParentheses(property).value === 'eval';
 	return property.type === 'Identifier' && property.name === 'eval';
-}
-
-/** Whether an expression such as `a?.b` can end the whole chain that it starts. */
-function hasOptionalPart(node: Node): boolean {
-	for (let part: Node | undefined = node; part; part = part.object ?? part.callee) {
-		if (part.type !== 'MemberExpression' && part.type !== 'CallExpression') return false;
-		if (part.optional) return true;
-	}
-	return false;
 }

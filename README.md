@@ -103,6 +103,27 @@ callamity compare http://localhost:3000 http://localhost:4000 --explain
     | }, 'document.evaluate("//p", document, null, 9, null).singleNodeValue');
 ```
 
+If only one version makes a call, `--explain` also looks for the condition that decided about it:
+
+```
+#1 missing, start here
+  what: In `open`, only A calls `show`
+  reason: decided by `dialog?.hidden` (/app.js:1:30): `false` in A, `true` in B
+```
+
+The condition can also be the same. Then both versions get to the call, and another function runs there, for example because a script replaced it:
+
+```
+  reason: both versions get to the call of `shop.push` (/app.js:3:23), but in B, it runs another function: `shop.push` (/wrapper.js:1:36)
+```
+
+The report only has a reason if all recordings agree and nothing is left open. For example, it has none in these cases:
+
+- The other version makes the call as well, but not as often.
+- The steps of a loop, or the calls of the function, didn't all go the same way. Then nobody knows which ones belong together.
+- An error decided about it, or the function has other code in the other version.
+- An event calls the function, and only one version adds the listener.
+
 In a loop, the report compares the steps, and only shows the ones that differ. Neighbors with the same values are joined, as in `steps 2 to 8`:
 
 ```

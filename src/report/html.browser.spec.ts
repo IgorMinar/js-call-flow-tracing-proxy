@@ -286,6 +286,34 @@ describe.each([
 		expect(problems).toEqual([]);
 	});
 
+	it('says why only one version makes a call', async () => {
+		const report = divergedReport();
+		const { fn } = report.findings[0]!.in as PathStep & { type: 'call' };
+		const { original: _, ...location } = fn.location;
+		const at = { expression: 'this.isOpen', location };
+		report.findings[0]!.reason = { ...at, kind: 'condition', a: ['true'], b: ['false'] };
+		const replaced = report.findings.findIndex(({ kind }) => kind === 'missing');
+		report.findings[replaced]!.reason = {
+			...at,
+			expression: 'history.push',
+			kind: 'callee',
+			missingIn: 'b',
+			instead: fn,
+		};
+		const page = await open(report);
+		await openAll(page);
+		expect(await page.locator('#finding-1 .body > p').first().innerText()).toMatch(
+			/^Decided by this\.isOpen \(.+:\d+:\d+\): true in A, false in B\.$/,
+		);
+		const second = page.locator(`#finding-${replaced + 1} .body`);
+		expect(await second.locator('.change.b').innerText()).toMatch(/calls Cart#render instead$/);
+		expect(await second.innerText()).toMatch(
+			/\nBoth versions get to the call of history\.push \(.+\), but in B, it runs another function: Cart#render \(.+\)\.\n/,
+		);
+		expect(await page.evaluate(lowContrastTexts)).toEqual([]);
+		expect(problems).toEqual([]);
+	});
+
 	it('shows the place of a function in a tooltip, for the mouse and the keyboard', async () => {
 		const page = await open(divergedReport(), undefined, PHONE);
 		const tooltip = page.getByRole('tooltip');

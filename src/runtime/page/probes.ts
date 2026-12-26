@@ -1,21 +1,29 @@
+import { HOOK_PREFIX, Op } from '../protocol.ts';
 import type { Agent, Realm, RealmGlobal } from './agent.ts';
 import {
+	apply,
 	asFunction,
+	charCodeAt,
 	getOwnPropertyDescriptor,
+	getProperty,
 	getPrototypeOf,
 	hasOwn,
 	includes,
+	indexOf,
+	isCallable,
 	isArray,
 	mapGet,
 	mapSet,
 	slice,
+	startsWith,
 	toJson,
+	toObject,
 	toText,
 	weakMapGet,
 	weakMapSet,
 	type Callable,
 } from './intrinsics.ts';
-import { DEPTH } from './event-log.ts';
+import { DEPTH, LENGTH } from './event-log.ts';
 import { getterOf } from './patching.ts';
 
 /** An expression with more different values is a counter or something similar. */
@@ -23,6 +31,8 @@ const MAX_VALUES = 20;
 /** How many steps of loops to report for an expression, in all of its calls together. */
 const MAX_STEPS = 100;
 const MAX_LENGTH = 80;
+/** How many values of an expression get into the event log. React has functions that run a million times. */
+const MAX_EVENTS = 5000;
 
 const ELEMENT = 1;
 const TEXT = 3;
@@ -35,6 +45,9 @@ interface ObjectClass {
 	/** Whether the browser defines the class, or one that it extends. */
 	isBuiltIn: boolean;
 }
+
+/** The application can replace the global one. */
+const NativeProxy = Proxy;
 
 const PLAIN: ObjectClass = { name: '{}', isBuiltIn: false };
 
@@ -53,6 +66,8 @@ interface Expression {
 	stepCount: number;
 	/** Whether the recorder knows that some steps are missing. */
 	isCut: boolean;
+	/** Number of its values in the event log. */
+	eventCount: number;
 }
 
 /** The hooks in the functions whose values are recorded. */
@@ -61,16 +76,24 @@ export interface Probes {
 	see: Callable;
 	/** At the start of each call. */
 	startCall: Callable;
+	/** Around an expression that decides about a call. Returns its value. It only gets into the event log. */
+	look: Callable;
+	/** Around the object in `a.b()`. Notes what `a.b` is. */
+	lookAtMethod: Callable;
 }
 
 /**
  * Creates the hooks that tell the recorder which values an expression has. They report each value only once, and each
  * sequence of values in a call, because the values in a loop only mean something in their order.
+ *
+ * The first values also go into the event log, between the calls. So the recorder knows which way each call of a function
+ * went, and which function an expression called.
  */
 export function createProbes(agent: Agent, realm: Realm): Probes {
 	const { log, connection, lastCallback } = agent;
-	const { cells } = log;
+	const { cells, events } = log;
 	const describe = createDescription(agent, realm.global);
+	const functionIdOf = createFunctionIds(realm.global);
 	const expressions = new Map<number, Expression>();
 	/** For each depth of the stack, the last step of each expression in the call that runs there. */
 	const calls: (Map<number, Step> | undefined)[] = [];
@@ -78,6 +101,15 @@ export function createProbes(agent: Agent, realm: Realm): Probes {
 	const unknownStep = createStep(0);
 	let stepCount = 0;
 	let callbackCount = 0;
+
+	function expressionOf(probe: number): Expression {
+		let expression = mapGet(expressions, probe);
+		if (!expression) {
+			expression = { values: new Map(), start: createStep(0), stepCount: 0, isCut: false, eventCount: 0 };
+			mapSet(expressions, probe, expression);
+		}
+		return expression;
+	}
 
 	function report(expression: Expression, probe: number, value: string): void {
 		const depth = cells[DEPTH]!;
@@ -105,20 +137,47 @@ export function createProbes(agent: Agent, realm: Realm): Probes {
 		}
 	}
 
+	/** @param text The value in words. Undefined if there are too many different ones. */
+	function writeEvent(expression: Expression, probe: number, value: unknown, text: string | undefined): void {
+		if (expression.eventCount === MAX_EVENTS) return;
+		if (++expression.eventCount === MAX_EVENTS) return connection.sendMessage({ type: 'cut', probe });
+		const textId = text === undefined ? 0 : log.stringId(text);
+		const functionId = isCallable(value) ? functionIdOf(value) : 0;
+		const position = log.reserve();
+		events[position] = Op.Seen;
+		events[position + 1] = probe;
+		events[position + 2] = textId;
+		events[position + 3] = functionId;
+		cells[LENGTH] = position + 4;
+	}
+
+	function look(probe: number, value: unknown): unknown {
+		try {
+			const isObject = typeof value === 'object' && value !== null;
+			// Unlike the words for a value in the report, this must not even get the prototype, which a proxy would notice.
+			const text = isObject ? 'object' : isCallable(value) ? 'function' : describe(value);
+			writeEvent(expressionOf(probe), probe, value, text);
+		} catch {
+			// The stack can be full.
+		}
+		return value;
+	}
+
 	return {
 		see: (probe: number, value: unknown) => {
 			try {
 				// The browser counts the callbacks of the framework around the application, too.
 				const isCallbackId = lastCallback.count !== callbackCount && value === lastCallback.id;
 				callbackCount = lastCallback.count;
-				let expression = mapGet(expressions, probe);
-				if (!expression) {
-					expression = { values: new Map(), start: createStep(0), stepCount: 0, isCut: false };
-					mapSet(expressions, probe, expression);
-				}
+				const expression = expressionOf(probe);
 				// Some expressions run a million times.
-				if (expression.values.size === MAX_VALUES) return value;
-				report(expression, probe, isCallbackId ? 'number of a callback' : log.quietly(() => describe(value)));
+				if (expression.values.size === MAX_VALUES) {
+					writeEvent(expression, probe, value, undefined);
+					return value;
+				}
+				const text = isCallbackId ? 'number of a callback' : log.quietly(() => describe(value));
+				report(expression, probe, text);
+				writeEvent(expression, probe, value, text);
 			} catch {
 				// The stack can be full.
 			}
@@ -127,6 +186,62 @@ export function createProbes(agent: Agent, realm: Realm): Probes {
 		startCall: () => {
 			calls[cells[DEPTH]!] = undefined;
 		},
+		look,
+		lookAtMethod: (probe: number, owner: unknown) => {
+			// Without an object, the browser throws its own error, or a `?.` ends the chain.
+			if (owner === undefined || owner === null || expressionOf(probe).eventCount === MAX_EVENTS) return owner;
+			const get = (_: object, name: PropertyKey): unknown => {
+				const method = getProperty(toObject(owner), name, owner);
+				look(probe, method);
+				// The browser throws its own error for anything else, after it evaluated the arguments.
+				return isCallable(method) ? (...args: unknown[]) => apply(method, owner, args) : method;
+			};
+			// The code only uses it for `.b()`, so the application never gets it.
+			return new NativeProxy({ __proto__: null }, { __proto__: null, get } as ProxyHandler<object>);
+		},
+	};
+}
+
+/** Returns the browser's own function for the code of a function, with everything that was inserted. */
+function createTextOf(global: RealmGlobal): (fn: object) => string {
+	return asFunction((global.Function.prototype as { toString: (this: object) => string }).toString);
+}
+
+/** The hooks at the start of a function, whose first argument is the id of the function. */
+const ENTER_HOOKS = ' E A N U UA ';
+
+/**
+ * Returns a function that finds the id of a recorded function in its code. It's 0 for all others, such as functions of
+ * the browser, bound functions and proxies, and for classes, which nobody can call.
+ */
+function createFunctionIds(global: RealmGlobal): (fn: object) => number {
+	const textOf = createTextOf(global);
+	const ids = new WeakMap<object, number>();
+
+	function readId(text: string): number {
+		if (startsWith(text, 'class')) return 0;
+		let result = 0;
+		for (let at = indexOf(text, HOOK_PREFIX); at !== -1; at = indexOf(text, HOOK_PREFIX, at + 1)) {
+			const nameStart = at + HOOK_PREFIX.length;
+			const nameEnd = indexOf(text, '(', nameStart);
+			if (nameEnd === -1) break;
+			if (nameEnd - nameStart > 2 || !includes(ENTER_HOOKS, ` ${slice(text, nameStart, nameEnd)} `)) continue;
+			let id = 0;
+			for (let i = nameEnd + 1; ; i++) {
+				const digit = charCodeAt(text, i) - 48;
+				if (!(digit >= 0 && digit <= 9)) break;
+				id = id * 10 + digit;
+			}
+			// The functions inside of it have larger numbers. They can come first, in the default value of a parameter.
+			if (result === 0 || id < result) result = id;
+		}
+		return result;
+	}
+
+	return (fn) => {
+		let id = weakMapGet(ids, fn);
+		if (id === undefined) weakMapSet(ids, fn, (id = readId(textOf(fn))));
+		return id;
 	};
 }
 
@@ -138,8 +253,7 @@ function createDescription({ dom }: Agent, global: RealmGlobal): (value: unknown
 	const typeOf = getterOf(global.Event?.prototype, 'type');
 	const dataOf = getterOf(global.CharacterData?.prototype, 'data');
 	const hostOf = getterOf(global.ShadowRoot?.prototype, 'host');
-	const functionPrototype = global.Function.prototype as { toString: (this: object) => string };
-	const textOf: (fn: object) => string = asFunction(functionPrototype.toString);
+	const textOf = createTextOf(global);
 	const lengths = [global.NodeList, global.HTMLCollection].map((list) => getterOf(list?.prototype, 'length'));
 
 	/** Calls a function that throws for objects of another type. */
@@ -154,7 +268,7 @@ function createDescription({ dom }: Agent, global: RealmGlobal): (value: unknown
 	/** Every frame has its own `TypeError`, for example. */
 	function frameOf(fn: object): string {
 		const prototype = getPrototypeOf(fn);
-		if (!prototype || prototype === functionPrototype) return '';
+		if (!prototype || prototype === global.Function.prototype) return '';
 		const root = getOwnPropertyDescriptor(prototype, 'constructor')?.value;
 		if (typeof root === 'function' && nameOf(root) === 'Function') return ' of another frame';
 		return typeof prototype === 'function' ? frameOf(prototype) : '';

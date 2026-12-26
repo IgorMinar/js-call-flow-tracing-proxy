@@ -1,20 +1,41 @@
-import { forEachChild, isDirectEval, isFunction, withoutParentheses, type Node } from './syntax.ts';
+import { forEachChild, hasOptionalPart, isDirectEval, isFunction, withoutParentheses, type Node } from './syntax.ts';
 
 /** They always have the same value. */
 const CONSTANTS = new Set(['undefined', 'NaN', 'Infinity']);
+
+/** An expression whose value is recorded, and how. */
+export interface FoundProbe {
+	node: Node;
+	/**
+	 * - `value`: the value can be a part of the report.
+	 * - `look`: it only decides about a call. The hook doesn't look into objects.
+	 * - `method`: the same for `a.b` in `a.b()`, which has to stay as it is, so that `b` gets the right `this`.
+	 */
+	hook: 'value' | 'look' | 'method';
+	/** What the hook is around. For `method`, that's the object. */
+	around: Node;
+}
 
 /**
  * Finds the expressions of a function whose values can say why it takes another path: what it reads from variables and
  * objects, what its calls return, and the conditions. The functions inside of it aren't part of it.
  *
- * It leaves out every place where a call around the expression would change what the code does. For example, `a.b()`
- * needs `a.b` as it is to call it with the right `this`, and an assignment needs its target.
+ * It leaves out every place where a call around the expression would change what the code does. For example, an
+ * assignment needs its target.
  *
  * @param root The node of a function, a script or an initializer.
  * @returns The expressions, an outer one after the ones inside of it, so in the order in which they get their values.
  */
-export function findProbes(root: Node): Node[] {
-	const probes: Node[] = [];
+export function findProbes(root: Node): FoundProbe[] {
+	const probes: FoundProbe[] = [];
+
+	function addValue(node: Node): void {
+		probes.push({ node, hook: 'value', around: node });
+	}
+
+	function addLook(around: Node): void {
+		probes.push({ node: withoutParentheses(around), hook: 'look', around });
+	}
 
 	/** Visits an expression whose value the code uses. */
 	function read(node: Node | null | undefined): void {
@@ -24,21 +45,21 @@ export function findProbes(root: Node): Node[] {
 				return read(node.expression);
 			case 'Identifier':
 				// The hooks for `eval` have to stay next to it.
-				if (!CONSTANTS.has(node.name) && node.name !== 'eval') probes.push(node);
+				if (!CONSTANTS.has(node.name) && node.name !== 'eval') addValue(node);
 				return;
 			case 'ThisExpression':
-				probes.push(node);
+				addValue(node);
 				return;
 			case 'MemberExpression':
 			case 'CallExpression':
 			case 'ChainExpression':
 				visitAccess(node);
-				if (!isDirectEval(node) && node.callee?.type !== 'Super') probes.push(node);
+				if (!isDirectEval(node) && node.callee?.type !== 'Super') addValue(node);
 				return;
 			case 'NewExpression':
 				// `new a.b()` would mean something else with a call in it.
 				node.arguments.forEach(readElement);
-				probes.push(node);
+				addValue(node);
 				return;
 			case 'BinaryExpression':
 			case 'LogicalExpression':
@@ -46,7 +67,7 @@ export function findProbes(root: Node): Node[] {
 			case 'YieldExpression':
 			case 'TemplateLiteral':
 				forEachChild(node, read);
-				probes.push(node);
+				addValue(node);
 				return;
 			case 'UnaryExpression':
 				visitUnary(node);
@@ -85,10 +106,13 @@ export function findProbes(root: Node): Node[] {
 				return visitAccess(node.expression, true);
 			case 'MemberExpression':
 				readObject(node.object, inChain);
+				// It decides whether the chain goes on. If the chain ended before, it's undefined, which ends it here as well.
+				if (node.optional && isAccess(node.object) && !isDirectEval(node.object)) addLook(node.object);
 				if (node.computed) read(node.property);
 				return;
 			case 'CallExpression':
 				visitCallee(node.callee, inChain);
+				lookAtCallee(node.callee);
 				return node.arguments.forEach(readElement);
 			case 'TaggedTemplateExpression':
 				visitCallee(node.tag, inChain);
@@ -102,15 +126,34 @@ export function findProbes(root: Node): Node[] {
 	}
 
 	function readObject(object: Node, inChain: boolean): void {
-		const { type } = withoutParentheses(object);
-		if (inChain && (type === 'MemberExpression' || type === 'CallExpression')) visitAccess(object, true);
-		else if (type !== 'Super') read(object);
+		if (inChain && isAccess(object)) visitAccess(object, true);
+		else if (object.type !== 'Super') read(object);
 	}
 
 	function visitCallee(callee: Node, inChain: boolean): void {
 		const { type } = withoutParentheses(callee);
 		if (type === 'CallExpression' && !inChain) read(callee);
 		else visitAccess(callee, inChain);
+	}
+
+	/** Adds the function that a call gets, except where the hook would change the call. */
+	function lookAtCallee(callee: Node): void {
+		const node = withoutParentheses(callee);
+		switch (node.type) {
+			case 'Identifier':
+				if (node.name !== 'eval') addLook(callee);
+				return;
+			case 'ConditionalExpression':
+			case 'SequenceExpression':
+				return addLook(callee);
+			case 'MemberExpression': {
+				const { object, property } = node;
+				const isSpecial = object.type === 'Super' || property.type === 'PrivateIdentifier' || property.name === 'eval';
+				// A `?.` in the object can end the whole chain, and not only the object.
+				if (isSpecial || hasOptionalPart(object) || isDirectEval(object)) return;
+				probes.push({ node, hook: 'method', around: object });
+			}
+		}
 	}
 
 	/** Visits what a value is assigned to. */
@@ -204,6 +247,11 @@ export function findProbes(root: Node): Node[] {
 		read(root);
 	}
 	return probes;
+}
+
+function isAccess(node: Node): boolean {
+	const { type } = withoutParentheses(node);
+	return type === 'MemberExpression' || type === 'CallExpression';
 }
 
 function isStatementList({ type }: Node): boolean {

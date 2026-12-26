@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { ScriptKind } from '../trace/types.ts';
 import { instrumentSource, runInstrumented } from './test-helpers.ts';
 
-/** Marks the expressions whose values are recorded with `‹›`, and leaves out everything else that was inserted. */
-function mark(source: string, kind: ScriptKind = 'function'): string {
+/** Marks what these hooks get with `‹›`, or `«»` for the last one, and leaves out everything else that was inserted. */
+function mark(source: string, kind: ScriptKind = 'function', hooks = ['__ftT']): string {
 	const hashes = instrumentSource(source, kind).functions.map(({ textHash }) => textHash);
 	const { code } = instrumentSource(source, kind, { focus: hashes });
 	return code
 		.replaceAll(/__ftTC\(__ft\);|\(__ftTC\(__ft\),|\/\*__ftTC\*\/\)/g, '')
-		.replaceAll(/__ftT\(\d+,/g, '‹')
-		.replaceAll(',__ftT)', '›')
+		.replaceAll(/(__ft[TLM])\(\d+,/g, (_, hook: string) => (hooks.includes(hook) ? (hook === '__ftM' ? '«' : '‹') : ''))
+		.replaceAll(/,(__ft[TLM])\)/g, (_, hook: string) => (hooks.includes(hook) ? (hook === '__ftM' ? '»' : '›') : ''))
 		.replaceAll(/const __ft=__ftE\(\d+\);try\{|\}finally\{__ftX\(__ft\)\}|\/\*__ft\*\//g, '');
 }
 
@@ -21,6 +21,7 @@ describe('The focus option', () => {
 		['conditions', '() => { if (!a && b > 1) c }', '() => { if (‹!‹a› && ‹‹b› > 1››) ‹c› }'],
 		['constructors', '() => { new a.B(c) }', '() => { ‹new a.B(‹c›)› }'],
 		['a chain in one piece', '() => { a?.b.c(d).e }', '() => { ‹‹a›?.b.c(‹d›).e› }'],
+		['a chain with several optional parts', '() => { a.b?.c?.(d) }', '() => { ‹‹a›.b?.c?.(‹d›)› }'],
 		['targets', '() => { a.b[c] = d; e++; [f.g] = h }', '() => { ‹‹a›.b›[‹c›] = ‹d›; e++; [‹f›.g] = ‹h› }'],
 		['operators that need their operand', '() => { delete a.b; typeof c }', '() => { delete ‹a›.b; typeof c }'],
 		['object literals', '() => { a = { b, c: d, [e]: 1 } }', '() => { a = { b, c: ‹d›, [‹e›]: 1 } }'],
@@ -30,6 +31,30 @@ describe('The focus option', () => {
 	])('records the values of %s', (_, source, expected) => {
 		// The code around the function is only there to make it valid.
 		expect(mark(source).slice(expected.indexOf('{'))).toBe(expected.slice(expected.indexOf('{')));
+	});
+
+	it.each([
+		['the function', '() => { f(a); new f(a) }', '() => { ‹f›(a); new f(a) }'],
+		['the function that another call returns', '() => { f(a)(b) }', '() => { ‹f›(a)(b) }'],
+		['one of two functions', '() => { (a ? b : c)(d) }', '() => { ‹(a ? b : c)›(d) }'],
+		['the object of a method', '() => { a.b.c(d); a[b](c) }', '() => { «a.b».c(d); «a»[b](c) }'],
+		['methods in a chain', '() => { a.b(c).d(e) }', '() => { ««a».b(c)».d(e) }'],
+		['optional calls', '() => { a?.(b); a.b?.(c); a?.b(c) }', '() => { ‹a›?.(b); «a».b?.(c); «a»?.b(c) }'],
+		['the object before a `?.`', '() => { a.b?.c?.(d) }', '() => { «‹a.b›»?.c?.(d) }'],
+		['no part of a chain that can end', '() => { a?.b.c(d); (a?.b).c(d) }', '() => { a?.b.c(d); «(a?.b)».c(d) }'],
+		['no `super`', 'x = { a() { super.b(c) } }', 'x = { a() { super.b(c) } }'],
+		['no private methods', 'class A { #b() { this.#b(c) } }', 'class A { #b() { this.#b(c) } }'],
+		['no tagged templates', '() => { a.b`c` }', '() => { a.b`c` }'],
+	])('looks at what is called: %s', (_, source, expected) => {
+		const kind = source.startsWith('class') ? 'script' : 'function';
+		const code = mark(source, kind, ['__ftL', '__ftM']);
+		expect(code.replaceAll(/__ft[A-Z]*\((\d+|__ft)\);?/g, '')).toContain(expected.slice(expected.lastIndexOf('{ ')));
+	});
+
+	it("doesn't look at `eval`", () => {
+		const code = mark('() => { eval(a); a.eval(b); eval(a).b() }', 'function', ['__ftL', '__ftM']);
+		expect(code).toContain('eval(');
+		expect(code).not.toMatch(/[‹«]/);
 	});
 
 	it('only looks at the functions with these hashes, and not at the functions in them', () => {
@@ -61,5 +86,7 @@ describe('The focus option', () => {
 		expect(context['result']).toBe(3);
 		const values = runtime.events.filter(([type]) => type === 'probe').map(([, , value]) => value);
 		expect(values).toEqual([expect.any(Object), true, expect.any(Object), 3]);
+		const methods = runtime.events.filter(([type]) => type === 'look').map(([, , value]) => value);
+		expect(methods).toEqual([expect.any(Function)]);
 	});
 });

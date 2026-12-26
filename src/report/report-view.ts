@@ -13,7 +13,7 @@ import type { Recording } from '../trace/types.ts';
 import { type ExcerptLine, type ExcerptOptions, excerpt, findCalls, type SourceRange } from './excerpts.ts';
 import { RecordedSources, type SourceText, TOP_LEVEL } from './source-maps.ts';
 import { draftListenerTest } from './test-draft.ts';
-import { describeFinding, isPlace, isVersion, type Phrase } from './wording.ts';
+import { describeFinding, isCode, isPlace, isVersion, type NextStepSources, type Phrase } from './wording.ts';
 
 /** A position in a file, in the words of the report. */
 export interface Place {
@@ -118,13 +118,15 @@ export class ReportView {
 			.map((part) => {
 				if (typeof part === 'string') return part;
 				if (isVersion(part)) return this.versions[part.version];
+				if (isCode(part)) return `\`${part.code}\``;
 				return isPlace(part) ? formatPlace(part) : `\`${this.name(part)}\``;
 			})
 			.join('');
 	}
 
 	#placeOf(part: Phrase[0]): string {
-		return typeof part === 'string' || isVersion(part) || isPlace(part) ? '' : formatPlace(this.place(part));
+		const isFunction = typeof part === 'object' && !isVersion(part) && !isPlace(part) && !isCode(part);
+		return isFunction ? formatPlace(this.place(part)) : '';
 	}
 
 	/** True for the top level of a script, which runs like a function but isn't one. */
@@ -286,6 +288,15 @@ export class ReportView {
 	/** When the first recording started. */
 	get recordedAt(): string | undefined {
 		return this.#recordings.map(({ info }) => info.startedAt).toSorted()[0];
+	}
+
+	/** What `nextStep()` needs for a finding. */
+	nextStepSources(finding: Finding): NextStepSources {
+		return {
+			line: this.placeToOpen(finding),
+			hidingPattern: this.hidingPattern(finding),
+			placeOf: (fn) => this.place(fn),
+		};
 	}
 
 	/** Where to look for the reason of a finding, as part of a sentence. */

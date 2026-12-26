@@ -3,6 +3,7 @@
  * talk about the two versions, and about calls, callbacks and errors, and not about trees or registrations.
  */
 import type {
+	CallReason,
 	CountRange,
 	DiffReport,
 	Finding,
@@ -21,7 +22,12 @@ export interface Version {
 
 /** A sentence that mentions functions, versions and places. Each report decides how it shows them. */
 export type Phrase = readonly PhrasePart[];
-type PhrasePart = string | FunctionRef | Version | Place;
+type PhrasePart = string | FunctionRef | Version | Place | Code;
+
+/** An expression or a value from the application. It can have any characters. */
+export interface Code {
+	readonly code: string;
+}
 
 const A: Version = { version: 'a' };
 const B: Version = { version: 'b' };
@@ -216,6 +222,10 @@ function throwerOf({ in: place, a, b }: Finding): FunctionRef | undefined {
 	return place.type === 'call' && isSameFunction(place.fn, thrower) ? undefined : thrower;
 }
 
+function displayName({ name, location }: FunctionRef): string {
+	return location.original?.name ?? name;
+}
+
 function isSameFunction(x: FunctionRef | undefined, y: FunctionRef | undefined): boolean {
 	if (!x || !y) return false;
 	const [place, other] = [x.location, y.location];
@@ -238,6 +248,34 @@ function callbackName({ path }: Finding): string {
 export function describeTooLate({ tooLate }: Finding): Phrase | undefined {
 	if (!tooLate) return undefined;
 	return phrase`in ${VERSIONS[tooLate.in]}, \`${tooLate.event}\` had already happened when the listener was added`;
+}
+
+/**
+ * Why only one version makes the call of a finding, as a sentence without a period.
+ *
+ * @param placeOf Where something is, in the words of the report.
+ */
+export function describeReason({ reason }: Finding, placeOf: (fn: FunctionRef) => Place): Phrase | undefined {
+	if (!reason) return undefined;
+	const expression = expressionOf(reason);
+	const place = placeOf({ name: reason.expression, location: reason.location });
+	if (reason.kind === 'condition') {
+		return phrase`decided by ${expression} (${place}): ${valuesOf(reason.a)} in ${A}, ${valuesOf(reason.b)} in ${B}`;
+	}
+	const { missingIn, instead } = reason;
+	const start = phrase`both versions get to the call of ${expression} (${place}), but in ${VERSIONS[missingIn]}, it runs another function`;
+	return instead ? phrase`${start}: ${instead} (${placeOf(instead)})` : start;
+}
+
+function expressionOf({ expression }: CallReason): Code {
+	return { code: expression.replaceAll(/\s+/g, ' ') };
+}
+
+/** The values of a condition. */
+function valuesOf(values: readonly string[]): Phrase {
+	const [first = '', ...others] = values;
+	if (others.length === 0) return [{ code: first }];
+	return phrase`one of several values (${[{ code: first }, ...others.flatMap((code) => [', ', { code }])]})`;
 }
 
 /** Why a finding is likely not a bug. */
@@ -291,11 +329,19 @@ export function describeRepeat({ in: place, fn, a, b }: RepeatDifference): Phras
 
 /** What each version does where `scopeOf()` says, for a side by side view. Both start with a verb. */
 export function sides(finding: Finding): { a: Phrase; b: Phrase } {
-	const { kind, side, a, b, counts } = finding;
+	const { kind, side, a, b, counts, reason } = finding;
 	const calls = (fn: FunctionRef | undefined, other: FunctionRef | undefined): Phrase => {
 		const called = fn ?? other;
 		if (!called) return ['does something else'];
 		if (isMoreOften(finding)) return phrase`${verb(called)} ${called} ${fn ? 'more' : 'less'} often`;
+		// The version gets to the call as well, so "doesn't call" would sound like a condition that differs.
+		if (!fn && reason?.kind === 'callee') {
+			const { instead } = reason;
+			if (!instead) return ['calls another function instead'];
+			return displayName(instead) === displayName(called)
+				? phrase`calls another ${instead}`
+				: phrase`calls ${instead} instead`;
+		}
 		return fn ? phrase`${verb(fn)} ${fn}` : phrase`doesn't ${verb(called).slice(0, -1)} ${called}`;
 	};
 	const fn = a ?? b ?? 'the function';
@@ -360,25 +406,41 @@ export const KIND_LABELS: Record<FindingKind, Phrase> = {
 	nested: ['Listeners that run during a call'],
 };
 
-/**
- * What to do about a finding, as a full sentence. `line` says where to look in the source code, and `hidingPattern` how
- * to hide the script that only one version loads.
- */
-export function nextStep(finding: Finding, line: Phrase, hidingPattern: string | undefined): Phrase {
-	const { kind, side, a, b, scope, counts, consequenceOf } = finding;
+/** What `nextStep()` needs to know about the source code. */
+export interface NextStepSources {
+	/** Where to look, as part of a sentence. */
+	line: Phrase;
+	/** How to hide the script that only one version loads. */
+	hidingPattern: string | undefined;
+	/** Where something is, in the words of the report. */
+	placeOf: (fn: FunctionRef) => Place;
+}
+
+/** What to do about a finding, as a full sentence. */
+export function nextStep(finding: Finding, { line, hidingPattern, placeOf }: NextStepSources): Phrase {
+	const { kind, side, a, b, scope, counts, consequenceOf, reason } = finding;
 	if (consequenceOf !== undefined) {
 		return [`Look at #${consequenceOf + 1} first. This difference is likely a side effect of it.`];
 	}
-	const reason = finding.values?.find(({ startsHere }) => startsHere);
-	if (reason) {
-		const text = reason.expression.replaceAll(/\s+/g, ' ');
-		const [step] = reason.steps ?? [];
-		const start = step ? `, in step ${step.from} of the loop,` : '';
+	if (reason?.kind === 'callee') {
+		const { missingIn, instead } = reason;
+		// It often has the same name, because an assignment gives an anonymous function its name.
+		const other = instead ? phrase` There, it's ${instead} (${placeOf(instead)}).` : '';
+		return phrase`Find out why ${expressionOf(reason)} is another function in ${VERSIONS[missingIn]}.${other}`;
+	}
+	const start = finding.values?.find(({ startsHere, leadsToReason }) => startsHere && (!reason || leadsToReason));
+	if (reason && !start) {
+		return phrase`Find out why ${expressionOf(reason)} is ${valuesOf(reason.a)} in ${A}, but ${valuesOf(reason.b)} in ${B}. It decides about this call.`;
+	}
+	if (start) {
+		const text = start.expression.replaceAll(/\s+/g, ' ');
+		const [step] = start.steps ?? [];
+		const inLoop = step ? `, in step ${step.from} of the loop,` : '';
 		const [valueA, valueB] = step
 			? [step.a ?? 'not reached', step.b ?? 'not reached']
-			: [joined(reason.a), joined(reason.b)];
-		const test = reason.test === undefined ? '' : ' The test is a start for a small reproduction.';
-		return phrase`Find out why${start} \`${text}\` is ${valueA} in ${A}, but ${valueB} in ${B}. What it is computed from is the same.${test}`;
+			: [joined(start.a), joined(start.b)];
+		const test = start.test === undefined ? '' : ' The test is a start for a small reproduction.';
+		return phrase`Find out why${inLoop} \`${text}\` is ${valueA} in ${A}, but ${valueB} in ${B}. What it is computed from is the same.${test}`;
 	}
 	const fn = a ?? b;
 	const { tooLate } = finding;
@@ -508,6 +570,10 @@ export function phrase(strings: TemplateStringsArray, ...values: (PhrasePart | P
 
 export function isVersion(part: PhrasePart): part is Version {
 	return typeof part === 'object' && 'version' in part;
+}
+
+export function isCode(part: PhrasePart): part is Code {
+	return typeof part === 'object' && 'code' in part;
 }
 
 export function isPlace(part: PhrasePart): part is Place {

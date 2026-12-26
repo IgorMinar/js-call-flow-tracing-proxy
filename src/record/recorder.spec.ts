@@ -135,6 +135,81 @@ describe('Recorder', () => {
 		]);
 	});
 
+	it('has no calls of a focused function if the page lost events', async () => {
+		const source = 'function f() {}';
+		const { functions } = await service.instrument({ source, url: '', kind: 'script' });
+		const focus = [functions[1]!.textHash];
+		await service.close();
+		service = createInstrumentService({ threads: 1, focus });
+		for (const lost of [[], [Op.Exit]]) {
+			rmSync(folder, { recursive: true, force: true });
+			recorder = createRecorder((text) => text, focus);
+			const { baseId } = await recorder.instrumenter.instrument({ source, url: 'https://app.test/', kind: 'script' });
+			connectAgent('https://app.test/').sendEvents(Op.Enter, baseId + 1, Op.Exit, ...lost);
+			await save();
+			expect(recorder.calls).toHaveLength(lost.length > 0 ? 0 : 1);
+		}
+	});
+
+	it('knows what happened in each call of a focused function', async () => {
+		const source = 'function f(x) { if (x) g(); } function g() {}';
+		const { functions } = await service.instrument({ source, url: '', kind: 'script' });
+		const [, f, g] = functions;
+		await service.close();
+		service = createInstrumentService({ threads: 1, focus: [f!.textHash] });
+		rmSync(folder, { recursive: true });
+		recorder = createRecorder((text) => text.replace('proxy.test', 'app.test'), [f!.textHash]);
+		const url = 'https://app.test/app.js';
+		const { baseId } = await recorder.instrumenter.instrument({ source, url, kind: 'script' });
+		const agent = connectAgent('https://app.test/');
+		agent.say({ type: 'strings', first: 1, values: ['"proxy.test"', 'timeout', 'function'] });
+		const [x, callee, call] = [baseId, baseId + 1, baseId + 2];
+		agent.sendEvents(Op.Enter, baseId, Op.Enter, baseId + 1, Op.Seen, x, 1, 0, Op.Seen, callee, 3, baseId + 2);
+		agent.sendEvents(Op.Enter, baseId + 2, Op.Register, 1, 2, Op.Exit, Op.Register, 2, 2, Op.Seen, call, 0, 0);
+		agent.sendEvents(Op.Exit);
+		// An async function calls it after an `await`.
+		agent.sendEvents(Op.EnterAsync, baseId + 2, 1, Op.Suspend, 1, Op.Exit);
+		agent.sendEvents(Op.Resume, 1, Op.Enter, baseId + 1, Op.Exit, Op.ExitAsync, 1);
+		const recording = await save();
+		const { line, column } = g!;
+		const location = { script: recording.scripts[0]!.hash, url, line, column };
+		const [top] = functions;
+		const observedG = { ref: { name: 'g', location }, textHash: g!.textHash };
+		const at = (text: string) => ({ start: source.indexOf(text), end: source.indexOf(text) + text.length });
+		expect(recorder.calls).toEqual([
+			{
+				fn: f!.textHash,
+				callers: [top!.textHash],
+				steps: [
+					{ type: 'seen', start: source.indexOf('(x) g') + 1, end: source.indexOf('(x) g') + 2, value: '"app.test"' },
+					{ type: 'seen', ...at('g()'), end: source.indexOf('g()') + 1, value: 'function', fn: observedG },
+					{ type: 'ran', fn: observedG },
+					{ type: 'scheduled', kind: 'timeout' },
+					{ type: 'seen', ...at('g()') },
+				],
+			},
+			{ fn: f!.textHash, callers: [g!.textHash, top!.textHash], steps: [] },
+		]);
+		// The recording has no values.
+		expect(eventsOf(recording).some(({ type }) => (type as string) === 'seen')).toBe(false);
+	});
+
+	it.each([
+		['the events have all of its values', false, 1],
+		['some of them are missing', true, 0],
+	])('has the calls of a function if %s', async (_, isCut, count) => {
+		const source = 'function f(x) { return x; }';
+		const { functions } = await service.instrument({ source, url: '', kind: 'eval' });
+		rmSync(folder, { recursive: true });
+		recorder = createRecorder(undefined, [functions[1]!.textHash]);
+		const agent = connectAgent('https://app.test/');
+		agent.say({ type: 'dynamic', kind: 'eval', baseId: DYNAMIC_BASE, source });
+		agent.sendEvents(Op.Enter, DYNAMIC_BASE + 1, Op.Exit);
+		if (isCut) agent.say({ type: 'cut', probe: DYNAMIC_BASE });
+		await recorder.save();
+		expect(recorder.calls).toHaveLength(count);
+	});
+
 	it('gives functions of dynamic code one id in the whole recording', async () => {
 		const agents = [connectAgent('https://app.test/'), connectAgent('https://app.test/worker.js')];
 		const [first, second] = ['function first() {}', 'function second() {}'];

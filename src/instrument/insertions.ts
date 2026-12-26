@@ -104,6 +104,12 @@ export const TEXTS = {
 	/** Around an expression whose value is recorded, with the `focus` option. `#` is the number of the probe. */
 	probe: '__ftT(#,',
 	probeEnd: ',__ftT)',
+	/** Around an expression that only decides about a call: the function in `f(x)`, or the object in `a.b?.c`. */
+	look: '__ftL(#,',
+	lookEnd: ',__ftL)',
+	/** Around the object in `a.b(x)`. The hook sees which function the code gets from it. */
+	method: '__ftM(#,',
+	methodEnd: ',__ftM)',
 	/** At the start of a function with probes, so that the steps of a loop are counted for each call. */
 	probedCall: '__ftTC(__ft);',
 	/** The same for `x => x + 1`. */

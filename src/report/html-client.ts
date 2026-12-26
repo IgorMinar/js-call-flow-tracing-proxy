@@ -121,6 +121,7 @@ export function renderReport(data: ReportData): void {
 				return part.split(/`([^`]+)`/).map((piece, index) => (index % 2 ? el('code', {}, piece) : piece));
 			}
 			if (!isObject(part)) return (withLinks ? functionLink : functionName)(data.functions[part]!);
+			if ('code' in part) return el('code', {}, part.code);
 			return 'version' in part ? version(part.version) : placeLink(part.short, part, part.place);
 		});
 	}
@@ -129,6 +130,7 @@ export function renderReport(data: ReportData): void {
 		return text
 			.map((part) => {
 				if (typeof part === 'string') return part;
+				if (isObject(part) && 'code' in part) return part.code;
 				if (isObject(part)) return 'version' in part ? data.modes[part.version].name : part.place;
 				return data.functions[part]!.name ?? data.functions[part]!.place;
 			})
@@ -446,6 +448,7 @@ export function renderReport(data: ReportData): void {
 		const steps = finding.path.length;
 		return [
 			findingDiff(finding),
+			finding.reason && el('p', {}, sentence(capitalized(finding.reason), true), '.'),
 			finding.error !== undefined && el('p', {}, 'The error is ', el('code', {}, finding.error)),
 			finding.leadsTo &&
 				el(

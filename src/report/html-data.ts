@@ -26,15 +26,18 @@ import {
 	describeCounts,
 	describeDoubt,
 	describeLoop,
+	describeReason,
 	describeRepeat,
 	describeTooLate,
 	errorAfter,
 	headline,
+	isCode,
 	isPlace,
 	isVersion,
 	KIND_LABELS,
 	nextStep,
 	placeName,
+	type Code,
 	type Phrase,
 	scopeOf,
 	sides,
@@ -42,7 +45,7 @@ import {
 } from './wording.ts';
 
 /** A number is an index in `ReportData.functions`. */
-export type RichText = (string | number | VersionData | PlaceData)[];
+export type RichText = (string | number | VersionData | PlaceData | Code)[];
 
 export interface VersionData {
 	version: 'a' | 'b';
@@ -141,6 +144,8 @@ export interface FindingData {
 	error?: string;
 	/** An exception that it probably led to, and the index of the finding about it. */
 	leadsTo?: { finding: number; error: string };
+	/** Why only one version makes the call. */
+	reason?: RichText;
 	/** Why the listener never ran. */
 	tooLate?: RichText;
 	doubt?: { label: RichText; reason: RichText };
@@ -293,6 +298,7 @@ export class ReportDataBuilder {
 		const counts = describeCounts(finding);
 		const { a, b } = sides(finding);
 		const values = finding.values?.map((value) => this.#value(value, embed));
+		const reason = describeReason(finding, (fn) => this.#view.place(fn));
 		const tooLate = describeTooLate(finding);
 		const doubt = describeDoubt(finding);
 		const test = this.#view.draftedTest(finding);
@@ -311,7 +317,7 @@ export class ReportDataBuilder {
 						embedded: this.#embed(excerpt.source, range.offset),
 					}
 				: undefined;
-		const next = nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding));
+		const next = nextStep(finding, this.#view.nextStepSources(finding));
 		return {
 			kind,
 			title: this.#text(this.#view.describe(finding), embed),
@@ -330,6 +336,7 @@ export class ReportDataBuilder {
 			...(loop === undefined ? {} : { loop }),
 			...(counts === undefined ? {} : { counts: this.#text(counts, embed) }),
 			contexts,
+			...(reason ? { reason: this.#text(reason, embed) } : {}),
 			...(tooLate ? { tooLate: this.#text(tooLate) } : {}),
 			...(doubt
 				? {
@@ -370,6 +377,7 @@ export class ReportDataBuilder {
 			.map((part) => {
 				if (typeof part === 'string') return printable(part, 1000);
 				if (isVersion(part)) return part;
+				if (isCode(part)) return { code: printable(part.code) };
 				return isPlace(part) ? { place: formatPlace(part), short: formatShortPlace(part) } : this.#fn(part, options);
 			});
 	}

@@ -151,6 +151,40 @@ start();`;
 		},
 	);
 
+	it('says which condition decided about a call, or that another function runs', { timeout: TIMEOUT }, async () => {
+		const files = {
+			'/history.js': { body: 'const shop = { push(url) { this.url = url; } };' },
+			'/wrapper.js': { body: 'const { push } = shop; shop.push = (url) => { shop.wrapped = url; };' },
+			'/app.js': {
+				body: `function open(dialog) { if (!dialog?.hidden) show(); }
+function show() {}
+function visit(url) { shop.push(url); }
+open(document.querySelector('p'));
+visit(location.pathname);`,
+			},
+		};
+		const page = (attribute: string, script: string): string =>
+			`<!doctype html><p ${attribute}></p><script src="/history.js"></script>${script}<script src="/app.js"></script>`;
+		const [a, b] = await Promise.all([
+			startOrigin({ '/': { body: page('', '') }, ...files }),
+			startOrigin({ '/': { body: page('hidden', '<script src="/wrapper.js"></script>') }, ...files }),
+		]);
+		cleanups.push(
+			() => a!.close(),
+			() => b!.close(),
+		);
+		const urls = [a, b].map((origin) => `http://localhost:${origin!.port}/`);
+		const options = ['--explain', '--runs', '3', '--transparent', '/wrapper.js', '--out', inFolder('reasons')];
+		const { stdout } = await run('compare', ...urls, ...options);
+		expect(stdout).toContain('\n  reason: decided by `dialog?.hidden` (/app.js:1:30): `false` in A, `true` in B\n');
+		expect(stdout).toContain(
+			'\n  reason: both versions get to the call of `shop.push` (/app.js:3:23), but in B, it runs another function: `shop.push` (/wrapper.js:1:36)\n',
+		);
+		expect(stdout).toContain(
+			"\n  next: Find out why `shop.push` is another function in B. There, it's `shop.push` (/wrapper.js:1:36).\n",
+		);
+	});
+
 	it('compares the steps of a loop, and uses the names from the user', { timeout: TIMEOUT }, async () => {
 		const code = `
 function visit(node) {}

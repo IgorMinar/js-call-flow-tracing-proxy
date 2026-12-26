@@ -2,7 +2,7 @@ import type { FunctionKind, FunctionRecord, ScriptKind } from '../trace/types.ts
 import { findEvalUses, type EvalUses } from './eval-uses.ts';
 import { PROLOGUES, TEXTS, withId, withName } from './insertions.ts';
 import type { OffsetTable } from './offsets.ts';
-import { findProbes } from './probes.ts';
+import { findProbes, type FoundProbe } from './probes.ts';
 import { setPositions, setShapeHashes, setTextHashes } from './records.ts';
 import { isInstrumented } from './strip.ts';
 import {
@@ -29,7 +29,7 @@ export interface InstrumentOptions {
 	baseId: number;
 	/** Pass return values to `__ftP()`. */
 	values?: boolean | undefined;
-	/** Also pass the values of expressions to `__ftT()`, in the functions with these text hashes. */
+	/** Also pass the values of expressions to `__ftT()` and similar hooks, in the functions with these text hashes. */
 	focus?: readonly string[] | undefined;
 }
 
@@ -141,6 +141,12 @@ interface Insertion {
 	text: string;
 }
 
+const PROBE_TEXTS = {
+	value: [TEXTS.probe, TEXTS.probeEnd],
+	look: [TEXTS.look, TEXTS.lookEnd],
+	method: [TEXTS.method, TEXTS.methodEnd],
+} as const;
+
 class Instrumenter {
 	readonly #source: string;
 	readonly #options: InstrumentOptions;
@@ -158,7 +164,8 @@ class Instrumenter {
 	/** The functions, if they are already known, to find the ones that get probes. */
 	readonly #knownFunctions: readonly FunctionRecord[] | undefined;
 	readonly #probes: Probe[] = [];
-	readonly #probeIndexes = new Map<Node, number>();
+	/** What to insert around a node for its probes, inner before outer. */
+	readonly #hooks = new Map<Node, (FoundProbe & { index: number })[]>();
 
 	constructor(source: string, options: InstrumentOptions, knownFunctions?: readonly FunctionRecord[]) {
 		this.#source = source;
@@ -248,11 +255,13 @@ class Instrumenter {
 	}
 
 	#addProbes(fn: Node, index: number): void {
-		for (const expression of findProbes(fn)) {
+		for (const probe of findProbes(fn)) {
+			const { node, hook, around } = probe;
+			const hooks = this.#hooks.get(around) ?? [];
 			// An initializer with its own frame is also a part of the function around it.
-			if (this.#probeIndexes.has(expression)) continue;
-			this.#probeIndexes.set(expression, this.#probes.length);
-			this.#probes.push({ fn: index, start: expression.start, end: expression.end });
+			if (hooks.some((known) => known.node === node && known.hook === hook)) continue;
+			this.#hooks.set(around, [...hooks, { ...probe, index: this.#probes.length }]);
+			this.#probes.push({ fn: index, start: node.start, end: node.end });
 		}
 	}
 
@@ -398,10 +407,12 @@ class Instrumenter {
 	/** @param target What the value of the node is assigned to. Anonymous functions get their name from it. */
 	#visit(node: Node | null | undefined, scope: Scope, target?: Node | string): void {
 		if (!node) return;
-		const probe = this.#probeIndexes.get(node);
-		if (probe !== undefined) this.#open(node.start, withId(TEXTS.probe, this.#options.baseId + probe));
+		const hooks = this.#hooks.get(node);
+		for (const { hook, index } of hooks?.toReversed() ?? []) {
+			this.#open(node.start, withId(PROBE_TEXTS[hook][0], this.#options.baseId + index));
+		}
 		this.#visitWithoutProbe(node, scope, target);
-		if (probe !== undefined) this.#close(node.end, TEXTS.probeEnd);
+		for (const { hook } of hooks ?? []) this.#close(node.end, PROBE_TEXTS[hook][1]);
 	}
 
 	#visitWithoutProbe(node: Node, scope: Scope, target: Node | string | undefined): void {

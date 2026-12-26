@@ -15,6 +15,7 @@ import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
 import { defaultLabel } from '../trace/default-label.ts';
 import { startBrowser, type BrowserName, type RunningBrowser } from './browsers.ts';
 import { withPauses } from './pauses.ts';
+import type { ObservedCall } from './observed-calls.ts';
 import { Recorder, type Observation } from './recorder.ts';
 import { describeScenarioError, QuietDetector, type Scenario } from './scenario.ts';
 import { SourceMapLoader } from './source-maps.ts';
@@ -151,8 +152,17 @@ export async function recordBoth(options: RecordBothOptions): Promise<{ a: strin
 	});
 }
 
+/** What happened in some functions, for each run of a version. */
+export interface Observations {
+	/** The values of their expressions. */
+	a: Observation[][];
+	b: Observation[][];
+	/** What they did in each call. */
+	calls: { a: ObservedCall[][]; b: ObservedCall[][] };
+}
+
 /**
- * Runs both versions again, and returns the values of the expressions in some functions, for each run. The recordings
+ * Runs both versions again, and returns what happened in some functions, with the values of their expressions. The recordings
  * themselves are deleted, because the values can be private. The user of the scenario waits before each step this time.
  *
  * @param focus The text hashes of the functions.
@@ -162,10 +172,10 @@ export async function observeBoth(
 	options: RecordBothOptions,
 	focus: readonly string[],
 	inspect: (folders: { a: string[]; b: string[] }) => void = () => {},
-): Promise<{ a: Observation[][]; b: Observation[][] }> {
+): Promise<Observations> {
 	const { runs = DEFAULT_RUNS, out } = options;
 	const labels = labelsOf(options);
-	const observations = { a: [] as Observation[][], b: [] as Observation[][] };
+	const observations: Observations = { a: [], b: [], calls: { a: [], b: [] } };
 	const folder = path.join(out, 'explain');
 	const folders = { a: [] as string[], b: [] as string[] };
 	try {
@@ -181,6 +191,7 @@ export async function observeBoth(
 						const recorded = await inNumberedFolder(folder, async (folder) => {
 							const recorder = await recordInBrowser(tools, options, { url, label, folder, hasPauses: true });
 							observations[mode].push(recorder.observations);
+							observations.calls[mode].push(recorder.calls);
 						});
 						folders[mode].push(recorded);
 					}

@@ -12,7 +12,7 @@ import {
 } from '../../proxy/page-scripts.ts';
 import type { TraceConnection } from '../../proxy/types.ts';
 import type { FunctionRecord, ScriptKind, TraceEvent } from '../../trace/types.ts';
-import { TraceDecoder } from '../decode.ts';
+import { TraceDecoder, type SeenEvent } from '../decode.ts';
 import { DYNAMIC_BASE, MARKER_ATTRIBUTE, type ControlMessage, type RecorderMessage } from '../protocol.ts';
 import { FrameReceiver } from '../receive.ts';
 
@@ -41,7 +41,7 @@ export interface SiteOptions {
 /** What one connection sent. */
 export interface RecordedAgent {
 	messages: ControlMessage[];
-	events: TraceEvent[];
+	events: (TraceEvent | SeenEvent)[];
 	/** Number of binary frames. */
 	batches: number;
 	isClosed: boolean;
@@ -287,7 +287,7 @@ function markElement(tag: string): string {
  *
  * Registrations get numbers in the order in which they appear, because the runtime's own numbers don't matter.
  */
-function drawEvents(events: TraceEvent[], functionOf: (id: number) => FunctionRecord): string {
+function drawEvents(events: readonly (TraceEvent | SeenEvent)[], functionOf: (id: number) => FunctionRecord): string {
 	const lines: string[] = [];
 	const activations = new Map<number, string>();
 	const registrations = new Map<number, number>();

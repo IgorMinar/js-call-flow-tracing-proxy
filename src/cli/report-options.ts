@@ -11,7 +11,8 @@ import { formatIssues } from '../report/issue.ts';
 import { formatJson } from '../report/json.ts';
 import { enrichReport } from '../report/source-maps.ts';
 import { formatText } from '../report/text.ts';
-import { addValues, focusOf, type Observations } from '../report/explain.ts';
+import { explain, focusOf } from '../report/explain.ts';
+import type { Observations } from '../record/record.ts';
 import { parseLabel } from '../trace/default-label.ts';
 import { readRecording } from '../trace/recording.ts';
 import type { Recording } from '../trace/types.ts';
@@ -176,7 +177,8 @@ export async function report(
 			markTiming(result, paused);
 		};
 		const hashes = focus.flatMap(({ functions }) => functions.map(({ textHash }) => textHash));
-		addValues(result, focus, await observe(hashes, comparePaused), recordings, options.toOriginalValue);
+		const observations = await observe(hashes, comparePaused);
+		explain(result, focus, observations, recordings, options.toOriginalValue);
 	}
 	enrichReport(result, recordings);
 

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { DiffReport, FunctionRef } from '../diff/types.ts';
+import type { CallReason, DiffReport, Finding, FunctionRef, ValueDifference } from '../diff/types.ts';
 import { instrument } from '../instrument/instrument.ts';
 import { parseWithMeriyah } from '../instrument/parse-meriyah.ts';
+import type { ObservedCall, ObservedFunction } from '../record/observed-calls.ts';
 import type { Observation } from '../record/recorder.ts';
 import type { Recording, TraceEvent } from '../trace/types.ts';
-import { addValues, focusOf } from './explain.ts';
+import { explain as explainReport, focusOf } from './explain.ts';
 import { formatText } from './text.ts';
 
 /**
@@ -59,7 +60,7 @@ function setUp(source: string, events: TraceEvent[] = []) {
 		});
 	const explain = (a: Values[], b: Values[]) => {
 		const focus = focusOf(report, [recording], [recording]);
-		addValues(report, focus, { a: a.map(observe), b: b.map(observe) }, [recording]);
+		explainReport(report, focus, { a: a.map(observe), b: b.map(observe), calls: { a: [], b: [] } }, [recording]);
 		return report.findings[0]!.values ?? [];
 	};
 	return { report, recording, functions, explain };
@@ -217,9 +218,8 @@ describe('explaining a difference', () => {
 			values.map((value, index) => ({ ...at, value, steps: values.slice(0, index + 1) }));
 		expect(explain([], [])).toEqual([]);
 		const a = [...observe(['1', '2']), { ...at, value: '3' }];
-		addValues(report, focusOf(report, [recording], [recording]), { a: [a], b: [observe(['1', '5', '6'])] }, [
-			recording,
-		]);
+		const observations = { a: [a], b: [observe(['1', '5', '6'])], calls: { a: [], b: [] } };
+		explainReport(report, focusOf(report, [recording], [recording]), observations, [recording]);
 		expect(report.findings[0]!.values![0]).toMatchObject({
 			steps: [{ from: 2, to: 2, a: '2', b: '5' }],
 			hasMoreSteps: true,
@@ -238,5 +238,181 @@ describe('explaining a difference', () => {
 		const [first] = explain([{ 'find("p")': '<p>' }], [{ 'find("p")': 'null' }]);
 		expect(first).toMatchObject({ expression: 'find("p")', startsHere: false });
 		expect(first).not.toHaveProperty('test');
+	});
+});
+
+describe('explaining a call that only one version makes', () => {
+	const SOURCE = 'function f(url) { if (url) g(); } function g() {} function h() {} f(); h();';
+	const { recording, functions } = setUp(SOURCE);
+	const [, f, g] = functions;
+	const at = (text: string) => ({ start: SOURCE.indexOf(text), end: SOURCE.indexOf(text) + text.length });
+	const location = { script: 'hash', url: 'http://a.test/app.js', line: 1, column: SOURCE.indexOf('function g') + 1 };
+	const ref: FunctionRef = { name: 'g', location };
+	const url = { type: 'seen' as const, start: 22, end: 25 };
+	const observedG: ObservedFunction = { ref, textHash: g!.textHash };
+	const callee = { type: 'seen' as const, start: 27, end: 28, value: 'function' };
+	const ran: ObservedCall['steps'] = [
+		{ ...callee, fn: observedG },
+		{ type: 'ran', fn: observedG },
+		{ type: 'seen', ...at('g()') },
+	];
+	const step = (fn: FunctionRef) => ({ type: 'call' as const, fn });
+	const callWith = (value: string, steps: ObservedCall['steps'] = [], callers: string[] = []): ObservedCall => ({
+		fn: f!.textHash,
+		callers,
+		steps: [{ ...url, value }, ...steps],
+	});
+
+	function reportFor(finding: Partial<Finding>, a: ObservedCall[], b: ObservedCall[], source = SOURCE): DiffReport {
+		const { report, recording } = setUp(source);
+		Object.assign(report.findings[0]!, { a: ref, ...finding });
+		explainReport(report, [], { a: [], b: [], calls: { a: [a, a], b: [b, b] } }, [recording]);
+		return report;
+	}
+	const reasonFor = (...args: Parameters<typeof reportFor>): Finding['reason'] =>
+		reportFor(...args).findings[0]!.reason;
+
+	it('says which condition decided, and its values', () => {
+		const calls: [ObservedCall[], ObservedCall[]] = [[callWith('"http://a.test/x"', ran)], [callWith('""')]];
+		const expected = { kind: 'condition', expression: 'url', a: ['"{origin}/x"'], b: ['""'] };
+		expect(reasonFor({}, ...calls)).toMatchObject({ ...expected, location: { line: 1, column: 23 } });
+		expect(reasonFor({ kind: 'extra', side: 'b', b: ref }, calls[1], calls[0])).toMatchObject({
+			a: ['""'],
+			b: ['"http://a.test/x"'],
+		});
+	});
+
+	it('only looks at the calls that came through the same functions', () => {
+		const path = [step({ ...ref, name: 'f', location: { ...location, column: 1 } }), step(ref)];
+		const [elsewhere, here] = [[], ['hidden', g!.textHash]];
+		const a = [callWith('1', ran, here), callWith('0', [], elsewhere)];
+		const b = [callWith('""', [], here)];
+		expect(reasonFor({ path }, a, b)).toMatchObject({ a: ['1'], b: ['""'] });
+	});
+
+	it.each<[string, Partial<Finding>]>([
+		['with other code in the other version', { changed: ref }],
+		['that is a result of another one', { consequenceOf: 0 }],
+		['that is probably no bug', { doubt: 'timing' }],
+		['about something else', { kind: 'order' }],
+	])('says nothing for a finding %s', (_, finding) => {
+		expect(reasonFor(finding, [callWith('1', ran)], [callWith('0')])).toBeUndefined();
+	});
+
+	it('says nothing if the values only differ in the address of the version', () => {
+		const prefix = 'function f(url) { ';
+		const source = `${prefix}switch (url) { case "http://a.test/x": g() } } function g() {} function h() {} f(); h();`;
+		const { functions } = setUp(source);
+		const [fn, called] = [functions[1]!, functions[2]!];
+		const steps = (value: string, others: ObservedCall['steps'] = []): ObservedCall => {
+			const start = source.indexOf('(url) { case') + 1;
+			return { fn: fn.textHash, callers: [], steps: [{ type: 'seen', start, end: start + 3, value }, ...others] };
+		};
+		const target = { ...ref, location: { ...location, column: called.column } };
+		const [start, end] = [source.indexOf('g()'), source.indexOf('g()') + 3];
+		const call: ObservedCall['steps'] = [
+			{ type: 'ran', fn: { ref: target, textHash: called.textHash } },
+			{ type: 'seen', start, end },
+		];
+		const a = [steps('"http://a.test/x"', call)];
+		expect(reasonFor({ a: target }, a, [steps('"http://c.test/x"')], source)).toMatchObject({ kind: 'condition' });
+		expect(reasonFor({ a: target }, a, [steps('"http://b.test/x"')], source)).toBeUndefined();
+	});
+
+	it('says nothing if another function has the same text', () => {
+		const source = `${SOURCE} { function f(url) { if (url) g(); } }`;
+		expect(reasonFor({}, [callWith('1', ran)], [callWith('0')], source)).toBeUndefined();
+	});
+
+	it('knows the condition for a scheduled callback', () => {
+		const scheduled: ObservedCall['steps'] = [
+			{ type: 'scheduled', kind: 'timeout' },
+			{ type: 'seen', ...at('g()') },
+		];
+		// The name of the called function doesn't tell anything here, but a value inside of the call does.
+		const calls: [ObservedCall[], ObservedCall[]] = [[callWith('1', [callee, ...scheduled])], [callWith('0')]];
+		const outer = step({ ...ref, name: 'f', location: { ...location, column: 1 } });
+		const path: Finding['path'] = [{ type: 'async', cause: 'timeout' }, outer];
+		expect(reasonFor({ path }, ...calls)).toMatchObject({ expression: 'url', a: ['1'], b: ['0'] });
+		expect(reasonFor({ kind: 'replaced', scheduledAs: { a: 'timeout' }, path: [outer] }, ...calls)).toMatchObject({
+			expression: 'url',
+		});
+		expect(reasonFor({ path: [{ type: 'async', cause: 'raf' }, outer] }, ...calls)).toBeUndefined();
+	});
+
+	it('only adds the note about missing values if there is no reason, either', () => {
+		const note = expect.stringContaining('none of them always differ') as string;
+		expect(reportFor({}, [callWith('1', ran)], [callWith('0')]).notes).toEqual([]);
+		expect(reportFor({}, [callWith('1', ran)], [callWith('1', ran)]).notes).toEqual([note]);
+	});
+
+	it('says which function runs instead', () => {
+		const instead: ObservedFunction = { ref: { ...ref, name: 'h' }, textHash: 'other' };
+		const b = callWith('1', [
+			{ ...callee, fn: instead },
+			{ type: 'ran', fn: instead },
+			{ type: 'seen', ...at('g()') },
+		]);
+		expect(reasonFor({}, [callWith('1', ran)], [b])).toMatchObject({
+			kind: 'callee',
+			expression: 'g',
+			missingIn: 'b',
+			instead: { name: 'h' },
+		});
+	});
+
+	it('looks at more findings than the ones with values', () => {
+		const { report } = setUp(SOURCE);
+		const [first] = report.findings;
+		const inside = (fn: FunctionRef): Finding => ({ ...first!, in: { type: 'call', fn }, path: [] });
+		const top = { ...ref, name: 'f', location: { ...location, column: 1 } };
+		report.findings = [top, top, top, ref].map(inside);
+		const focus = focusOf(report, [recording], [recording]);
+		expect(focus.map(({ functions, isOnlyForReason }) => [functions[0]!.fn.name, isOnlyForReason])).toEqual([
+			['f', undefined],
+			['g', true],
+		]);
+	});
+});
+
+describe('the report', () => {
+	const location = { script: 'hash', url: 'http://a.test/app.js', line: 1, column: 23 };
+	const textFor = (reason: CallReason, values?: ValueDifference[]): string => {
+		const { report, recording } = setUp('function f(url) { if (url) g(); } function g() {}');
+		Object.assign(report.findings[0]!, { reason, ...(values && { values }) });
+		return formatText(report, { recordings: [recording] });
+	};
+
+	it('has the condition, and starts there', () => {
+		const reason = { kind: 'condition', expression: 'url', location, a: ['"x"', '1'], b: ['""'] } as const;
+		const text = textFor({ ...reason, a: [...reason.a], b: [...reason.b] });
+		expect(text).toContain(
+			'\n  reason: decided by `url` (/app.js:1:23): one of several values (`"x"`, `1`) in A, `""` in B\n',
+		);
+		expect(text).toContain(
+			'\n  next: Find out why `url` is one of several values (`"x"`, `1`) in A, but `""` in B. It decides about this call.\n',
+		);
+		const f = { name: 'f', location: { ...location, column: 1 } };
+		const value = { expression: 'g(1)', in: f, location, a: ['1'], b: ['2'], startsHere: true };
+		const unrelated = '\n  next: Find out why `url` is `1` in A, but `""` in B. It decides about this call.\n';
+		expect(textFor({ ...reason, a: ['1'], b: ['""'] }, [value])).toContain(unrelated);
+		expect(textFor({ ...reason, a: ['1'], b: ['""'] }, [{ ...value, leadsToReason: true }])).toContain(
+			'\n  next: Find out why `g(1)` is 1 in A, but 2 in B. What it is computed from is the same.\n',
+		);
+	});
+
+	it('has the function that runs instead, if it is known', () => {
+		const reason = { kind: 'callee', expression: 'history.push', location, missingIn: 'b' } as const;
+		const instead = { name: 'patched', location: { ...location, column: 35 } };
+		expect(textFor({ ...reason, instead })).toContain(
+			'\n  reason: both versions get to the call of `history.push` (/app.js:1:23), but in B, it runs another function: `patched` (/app.js:1:35)\n',
+		);
+		expect(textFor({ ...reason, instead })).toContain(
+			"\n  next: Find out why `history.push` is another function in B. There, it's `patched` (/app.js:1:35).\n",
+		);
+		expect(textFor(reason)).toContain(', but in B, it runs another function\n');
+		expect(textFor({ ...reason, missingIn: 'a' })).toContain(
+			'\n  next: Find out why `history.push` is another function in A.\n',
+		);
 	});
 });

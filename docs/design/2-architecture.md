@@ -119,6 +119,25 @@ With a scenario, `withPauses()` changes how the user behaves in these runs: they
 
 `addValues()` then compares them. A value counts if every run of one version has it, and none of the other. An expression comes first if everything that it's computed from is the same in both versions, because that's where they start to differ. It doesn't if it reads a property of an object of the application, because the difference then comes from the code that set the property. For an expression in a loop, `stepDifferences()` looks for a call in each version that starts in the same way, and lists the steps in which they differ. If there are several, it takes the ones that have the most in common.
 
+### Conditions
+
+`explain()` also says why only one version makes a call, for the first ten findings about one. The values above are sets for a whole run, which isn't enough: a function runs in many situations, and its conditions differ between them. So `__ftT()` also writes the values into the event log, between the calls. Two more hooks only do that:
+
+- `__ftL()` is around the function in `f(x)`, and around the object before a `?.`.
+- `__ftM()` is around the object in `a.b(x)`. The code needs `a.b` as it is, to call it with the right `this`. So the hook returns a proxy whose `get` trap reads `b` from the object once, and returns a function that calls it with the object.
+
+They note whether the value is a function, and the id of a recorded one, which is in its instrumented text. They don't look into objects, because a proxy of the application would notice. The recorder follows them with a `CallObserver`, which knows for each call of a focused function what it evaluated and called, in that order, and who called it. That includes functions that `--transparent` hides. These events never get into a recording, and only the runs for `--explain` have them. They cost about as much time as before: such a run of a React application takes 6 to 7 seconds with and without them. Only the messages of some errors that the browser throws are different, because they quote the source code: `__ftM(...).b is not a function`. If an expression runs 5,000 times, the page stops writing its values, and the calls of its function don't count. The same is true for a function that makes tens of thousands of calls, and for a page that lost events because the stack was full.
+
+`conditionsFor()` reads from the syntax tree what has to be true to get to the call: conditions around it, and earlier ones that can leave the function, a loop or a block. `findReason()` then looks at the calls of the function that came through the same callers as the finding. For each one that didn't make the call:
+
+- If it got to the call, another function ran there. That's only the reason if the code called the target itself in the other version, and always got other functions here. The target can also run for another reason, for example as a getter, or as a method of a custom element that the browser calls.
+- Otherwise, the code stopped at the last condition that it evaluated. If that always had the outcome that leads away from the call, and always the needed one in the other version, it's the reason.
+- If its last condition had the needed outcome, something else happened, such as an error or an `await` that never ended. Then the reason isn't known.
+
+A wrong reason would be worse than none. So the version without the target must never do it in these calls, and all of them must have stopped at the same condition, which the other version always passed. Calls that did the same in both versions are left out if the calls match one by one. All runs must agree. In a loop, each step must have gone the same way, because the lists can have other elements. A condition that isn't observed, such as the old value in `a ||= b()`, is never the reason.
+
+The step to do next is about the first value that differs, but only if `leadsTo()` finds a way from there to the condition: it's a part of it, or a variable or parameter gets it. Otherwise, it's about the condition.
+
 ## Rules for every part
 
 - A script that can't be instrumented runs unchanged, and the recording lists it. Nothing is dropped silently.

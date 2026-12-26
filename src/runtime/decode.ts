@@ -2,6 +2,19 @@ import type { CauseKind, TraceEvent } from '../trace/types.ts';
 import { Op, OP_LENGTH, type ControlMessage } from './protocol.ts';
 
 /**
+ * An expression of the function on top of the stack got a value. Only the recorder of a focused pass uses these events, so
+ * they are in no recording.
+ */
+export interface SeenEvent {
+	type: 'seen';
+	probe: number;
+	/** Undefined if the expression had too many different values. */
+	value?: string;
+	/** Id of the recorded function that the value is. */
+	fn?: number;
+}
+
+/**
  * Turns the frames of one connection back into events.
  *
  * ```js
@@ -28,12 +41,12 @@ export class TraceDecoder {
 	 *
 	 * @throws When the frame isn't valid. The recording is incomplete then.
 	 */
-	decode(frame: Uint8Array): TraceEvent[] {
+	decode(frame: Uint8Array): (TraceEvent | SeenEvent)[] {
 		if (frame.byteLength % 4 !== 0) throw new Error(`A frame of ${frame.byteLength} bytes isn't a list of integers`);
 		// A buffer from a socket can start anywhere in a larger one, but an Int32Array can't, so make a copy.
 		const { buffer, byteOffset, byteLength } = frame.byteOffset % 4 === 0 ? frame : new Uint8Array(frame);
 		const integers = new Int32Array(buffer, byteOffset, byteLength / 4);
-		const events: TraceEvent[] = [];
+		const events: (TraceEvent | SeenEvent)[] = [];
 		let position = 0;
 		while (position < integers.length) {
 			const op = integers[position]!;
@@ -47,7 +60,7 @@ export class TraceDecoder {
 	}
 
 	/** @param position Where the operands start. */
-	#decodeEvent(op: number, integers: Int32Array, position: number): TraceEvent {
+	#decodeEvent(op: number, integers: Int32Array, position: number): TraceEvent | SeenEvent {
 		const first = integers[position]!;
 		const second = integers[position + 1]!;
 		switch (op) {
@@ -87,6 +100,11 @@ export class TraceDecoder {
 			}
 			case Op.Late:
 				return { type: 'late', reg: first };
+			case Op.Seen: {
+				const fn = integers[position + 2]!;
+				const value = second === 0 ? {} : { value: this.#string(second) };
+				return { type: 'seen', probe: first, ...value, ...(fn !== 0 && { fn }) };
+			}
 			case Op.TurnEnd:
 				return { type: 'turn-end' };
 			default:

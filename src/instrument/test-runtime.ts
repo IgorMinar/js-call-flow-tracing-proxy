@@ -49,7 +49,8 @@ function defineHooks(
 	type Token = number | Activation;
 
 	const { defineProperty, getOwnPropertyDescriptor, getPrototypeOf, hasOwn } = Object;
-	const { apply } = Reflect;
+	const { apply, get: getProperty } = Reflect;
+	const [NativeProxy, toObject] = [Proxy, Object];
 	const { asyncIterator, dispose, iterator } = Symbol as SymbolConstructor & { dispose?: symbol };
 	// oxlint-disable-next-line eslint/no-eval -- only compared
 	const nativeEval = globalThis.eval;
@@ -244,6 +245,19 @@ function defineHooks(
 			return value;
 		},
 		__ftTC: () => {},
+		__ftL: (probe: number, value: unknown) => {
+			record('look', probe, value);
+			return value;
+		},
+		__ftM: (probe: number, owner: any) => {
+			if (owner === undefined || owner === null) return owner;
+			const get = (_: unknown, key: PropertyKey) => {
+				const value = getProperty(toObject(owner), key, owner);
+				record('look', probe, value);
+				return typeof value === 'function' ? (...args: unknown[]) => apply(value, owner, args) : value;
+			};
+			return new NativeProxy({ __proto__: null }, { __proto__: null, get } as ProxyHandler<object>);
+		},
 	};
 	for (const name in hooks) defineProperty(globalThis, name, { value: hooks[name] });
 

@@ -26,6 +26,8 @@
  *   b: what B calls                                               (the same)
  *   error: the name and the message of an exception               (only for `outcome`)
  *   leads to: #N, and the exception that it is about              (only when the finding probably caused one)
+ *   reason: why only one version makes the call                   (only with `--explain`, and if it's certain: the
+ *                                                                  condition that decided, or what runs there instead)
  *   too late: why the listener never ran                          (only when its event had already happened)
  *   doubt: why it's likely not a bug                              (only when there's a reason)
  *   in loop: what repeats this code                               (only when it's repeated)
@@ -75,10 +77,12 @@ import {
 	describeCounts,
 	describeDoubt,
 	describeLoop,
+	describeReason,
 	describeRepeat,
 	describeTooLate,
 	errorAfter,
 	headline,
+	isCode,
 	isPlace,
 	isVersion,
 	nextStep,
@@ -183,6 +187,8 @@ class TextReport {
 			...(error === undefined ? [] : [`  error: ${printable(error, 1000)}`]),
 			...(later ? [`  leads to: #${later.finding + 1}, ${printable(later.error, 1000)}`] : []),
 		);
+		const reason = describeReason(finding, (fn) => this.#view.place(fn));
+		if (reason) this.#lines.push(`  reason: ${this.#parts(reason)}`);
 		const tooLate = describeTooLate(finding);
 		if (tooLate) this.#lines.push(`  too late: ${this.#parts(tooLate)}`);
 		const doubt = describeDoubt(finding);
@@ -201,9 +207,7 @@ class TextReport {
 		}
 		this.#values(finding);
 		this.#test(finding);
-		this.#lines.push(
-			`  next: ${this.#sentence(nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding)))}`,
-		);
+		this.#lines.push(`  next: ${this.#sentence(nextStep(finding, this.#view.nextStepSources(finding)))}`);
 	}
 
 	#values({ values = [] }: Finding): void {
@@ -348,6 +352,7 @@ class TextReport {
 			.map((part) => {
 				if (typeof part === 'string') return printable(part, 1000);
 				if (isVersion(part)) return this.#view.versions[part.version];
+				if (isCode(part)) return `\`${printable(part.code)}\``;
 				return isPlace(part) ? formatPlace(part) : this.#quoted(part);
 			})
 			.join('');

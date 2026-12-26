@@ -119,7 +119,42 @@ export interface Finding {
 	 * likely reason first.
 	 */
 	values?: ValueDifference[];
+	/**
+	 * Only with `--explain`, and only if it's certain: why just one mode makes the call that `a` or `b` is, or schedules it
+	 * as a callback.
+	 */
+	reason?: CallReason;
 }
+
+/** Why only one mode makes a call of `in`. The locations are in that function. */
+export type CallReason =
+	/**
+	 * The other mode doesn't get to the call, because this condition has another value there. For a loop over a list, it's
+	 * the list.
+	 */
+	| {
+			kind: 'condition';
+			/** Its text in the script that the browser received. */
+			expression: string;
+			location: SourceLocation;
+			/** The values that decided, in the same words as in `ValueDifference`. */
+			a: string[];
+			b: string[];
+	  }
+	/** Both modes get to the call, but another function runs there. */
+	| {
+			kind: 'callee';
+			/** What is called, such as `history.pushState`. */
+			expression: string;
+			location: SourceLocation;
+			/** The mode in which the function of the finding doesn't run. */
+			missingIn: 'a' | 'b';
+			/**
+			 * What runs there instead, also if it's hidden from the comparison. Undefined if it isn't always the same recorded
+			 * function. It can also be a function of the browser, or code that isn't recorded.
+			 */
+			instead?: FunctionRef;
+	  };
 
 /** An expression whose value depends on the version. */
 export interface ValueDifference {
@@ -140,6 +175,8 @@ export interface ValueDifference {
 	hasMoreSteps?: true;
 	/** Everything that it's computed from has the same values in both versions, so this is where they start to differ. */
 	startsHere: boolean;
+	/** The condition in the `reason` of the finding contains this value, or gets it from a variable. */
+	leadsToReason?: true;
 	/** The start of a test for testharness.js that shows the difference, if the expression doesn't need the application. */
 	test?: string;
 }
