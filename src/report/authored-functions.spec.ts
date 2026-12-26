@@ -48,10 +48,10 @@ describe('findAuthoredFunctions', () => {
 		const text = 'function load() { get(() => {}); get(() => { later(function () {}); }); }\nrun(() => {});';
 		expect(functionsOf('load.js', text)).toEqual([
 			'function load',
-			'arrow load > arrow 1',
-			'arrow load > arrow 2',
-			'function load > arrow 2 > function 1',
-			'arrow arrow 1',
+			'arrow load > arrow fn 1',
+			'arrow load > arrow fn 2',
+			'function load > arrow fn 2 > function 1',
+			'arrow arrow fn 1',
 		]);
 	});
 
@@ -99,7 +99,7 @@ describe('functionAt', () => {
 
 	it('prefers the innermost function', () => {
 		expect(nameAt('() => "/"', 'arrow')).toBe('url');
-		expect(nameAt('(x) =>', 'arrow')).toBe('load > arrow 1');
+		expect(nameAt('(x) =>', 'arrow')).toBe('load > arrow fn 1');
 	});
 
 	it('finds a function that a compiler turned into another kind', () => {

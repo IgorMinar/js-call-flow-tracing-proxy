@@ -1,16 +1,16 @@
 /** Names for people. They don't identify anything: two functions can have the same name. */
 
-import type { FunctionRecord, ScriptRecord } from './types.ts';
+import type { FunctionKind, FunctionRecord, ScriptRecord } from './types.ts';
 
 /** How many anonymous functions around an anonymous function its name mentions. */
 const MAX_NESTED_NAMES = 3;
 
-/** The function's name, or a description such as `loadUser > arrow 2`, for the second unnamed arrow in `loadUser`. */
+/** The function's name, or a description such as `loadUser > arrow fn 2`, for the second unnamed arrow in `loadUser`. */
 export function functionName(script: ScriptRecord, fn: FunctionRecord): string {
 	const parts: string[] = [];
 	let current: FunctionRecord | undefined = fn;
 	while (current && current.name === '' && current.kind !== 'toplevel' && parts.length < MAX_NESTED_NAMES) {
-		parts.unshift(`${current.kind} ${ordinalAmongSiblings(script, current)}`);
+		parts.unshift(unnamedFunction(current.kind, ordinalAmongSiblings(script, current)));
 		current = script.functions[current.parent];
 	}
 	// Callbacks at the top level of a script are common, and "(top level) > " in front of them says nothing.
@@ -18,6 +18,11 @@ export function functionName(script: ScriptRecord, fn: FunctionRecord): string {
 		parts.unshift(current.kind === 'toplevel' ? '(top level)' : current.name);
 	}
 	return printable(parts.join(' > '));
+}
+
+/** What to call a function without a name, such as `arrow fn 2`. */
+export function unnamedFunction(kind: FunctionKind, ordinal: number): string {
+	return `${kind === 'arrow' ? 'arrow fn' : kind} ${ordinal}`;
 }
 
 /** Position among the unnamed functions of the same kind and parent. Unlike a line number, it survives most edits. */

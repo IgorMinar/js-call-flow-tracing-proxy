@@ -44,7 +44,7 @@ describe('findCalls', () => {
 
 	it('leaves out declarations and other names', () => {
 		expect(calls('function load() {} preload(); loader(); load;', 'load')).toEqual([]);
-		expect(calls('load(1)', 'main > arrow 1')).toEqual([]);
+		expect(calls('load(1)', 'main > arrow fn 1')).toEqual([]);
 		expect(calls('(1)', '')).toEqual([]);
 	});
 });

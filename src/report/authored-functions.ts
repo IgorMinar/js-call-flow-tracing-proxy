@@ -1,4 +1,5 @@
 import { type Node, parseSync, visitorKeys } from 'oxc-parser';
+import { unnamedFunction } from '../trace/names.ts';
 import type { FunctionKind } from '../trace/types.ts';
 
 /** A function in the code that the developer wrote, before a bundler or compiler changed it. */
@@ -74,7 +75,7 @@ export function functionBetween(
 	return others.length === 0 ? only : undefined;
 }
 
-/** The name, or a description such as `loadUser > arrow 2`, for the second unnamed arrow function in `loadUser`. */
+/** The name, or a description such as `loadUser > arrow fn 2`, for the second unnamed arrow function in `loadUser`. */
 export function describeFunction(functions: readonly AuthoredFunction[], fn: AuthoredFunction): string {
 	const parts: string[] = [];
 	let current: AuthoredFunction | undefined = fn;
@@ -83,7 +84,7 @@ export function describeFunction(functions: readonly AuthoredFunction[], fn: Aut
 		const earlier = functions.filter(
 			(other) => other.parent === parent && other.kind === kind && !other.name && other.headStart < headStart,
 		);
-		parts.unshift(`${kind} ${earlier.length + 1}`);
+		parts.unshift(unnamedFunction(kind, earlier.length + 1));
 		current = parent;
 	}
 	if (current?.name) parts.unshift(current.name);

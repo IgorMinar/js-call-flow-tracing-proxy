@@ -35,7 +35,7 @@ const BUGS: Expectation[] = [
 	{
 		title: 'a call that is missing',
 		bug: { edit: { file: 'app.js', from: '\t\tthis.finish();\n', to: '' } },
-		finding: { kind: 'missing', in: 'Widget#start', after: 'Widget#start > arrow 1', a: 'Widget#finish' },
+		finding: { kind: 'missing', in: 'Widget#start', after: 'Widget#start > arrow fn 1', a: 'Widget#finish' },
 	},
 	{
 		title: 'an additional call for one of several messages',

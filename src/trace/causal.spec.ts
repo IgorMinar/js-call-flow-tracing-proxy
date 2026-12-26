@@ -35,7 +35,7 @@ describe('causal tree', () => {
 			script app.js
 			 load (app.js)
 			  ~timeout
-			   arrow 1 (app.js)
+			   arrow fn 1 (app.js)
 			    show (app.js)
 			 render (app.js)
 		`);

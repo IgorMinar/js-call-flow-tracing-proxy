@@ -67,7 +67,7 @@ describe('enrichReport', () => {
 			'Cart#load',
 			'Cart#render',
 			'Cart#total',
-			'Cart#total > arrow 1',
+			'Cart#total > arrow fn 1',
 			'formatPrice',
 			'onRefresh',
 			'pollStock',
@@ -119,7 +119,7 @@ describe('RecordedSources', () => {
 		const sources = new RecordedSources([recording]);
 		const kindOf = (name: string): string | undefined =>
 			sources.record({ name, location: { script: 'hash0', url: APP_URL, line: 1, column: 1 } })?.kind;
-		expect(['first', 'arrow 1', '', '(top level)'].map(kindOf)).toEqual([
+		expect(['first', 'arrow fn 1', '', '(top level)'].map(kindOf)).toEqual([
 			'function',
 			'function',
 			'toplevel',

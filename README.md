@@ -15,7 +15,7 @@ summary: A and B diverge in `Widget#start`: only A calls `Widget#finish`.
 #1 missing, start here
   what: In `Widget#start`, only A calls `Widget#finish`
   in: Widget#start (/app.js:28:2)
-  after: Widget#start > arrow 1 (/app.js:31:31)
+  after: Widget#start > arrow fn 1 (/app.js:31:31)
   a: Widget#finish (/app.js:48:2)
   source in a: /app.js
     30 | 		render(this.element, items);

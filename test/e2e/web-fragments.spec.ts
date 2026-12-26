@@ -79,7 +79,7 @@ describe.each(BROWSERS)('With Web Fragments in %s', (browser) => {
 						kind: 'not-fired',
 						a: { name: 'step', location: { url: `${app.url}app.js` } },
 					});
-					expect(first?.in).toMatchObject({ fn: { name: 'animate > arrow 1' } });
+					expect(first?.in).toMatchObject({ fn: { name: 'animate > arrow fn 1' } });
 					// Without the animation, the application is never finished.
 					expect(others).toMatchObject([{ kind: 'missing', a: { name: 'finished' }, consequenceOf: 0 }]);
 					return;

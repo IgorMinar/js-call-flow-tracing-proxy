@@ -56,10 +56,10 @@ describe('functionName()', () => {
 		expect(functions.map((fn) => functionName(script, fn))).toEqual([
 			'(top level)',
 			'loadUser',
-			'loadUser > arrow 1',
-			'loadUser > arrow 2',
-			'loadUser > arrow 2 > function 1',
-			'arrow 1',
+			'loadUser > arrow fn 1',
+			'loadUser > arrow fn 2',
+			'loadUser > arrow fn 2 > function 1',
+			'arrow fn 1',
 		]);
 	});
 });
