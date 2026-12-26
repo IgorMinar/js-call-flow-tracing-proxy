@@ -9,6 +9,7 @@ import {
 	describeCause,
 	describeReason,
 	describeTooLate,
+	describeValues,
 	headline,
 	isCode,
 	isPlace,
@@ -58,14 +59,30 @@ export function formatIssue(report: DiffReport, view: ReportView, finding: Findi
 			'',
 			'## Values that differ',
 			'',
+			describeValues(finding.values ?? []),
+			'',
 			`| Expression | ${versions.a} | ${versions.b} |`,
 			'| --- | --- | --- |',
 		);
-		const list = (values: string[]): string => values.map(cell).join('<br>');
-		for (const { expression, place, a, b, steps, hasMoreSteps, startsHere } of values) {
+		const list = (values: string[], more = 0): string =>
+			[...values.map(cell), ...(more > 0 ? [`${more} more`] : [])].join('<br>');
+		for (const {
+			expression,
+			place,
+			in: fn,
+			a,
+			b,
+			moreValues: more,
+			shared,
+			steps,
+			hasMoreSteps,
+			startsHere,
+		} of values) {
 			const note = startsHere ? '<br>starts here: what it is computed from is the same' : '';
-			const start = `| ${cell(expression)}<br>${cell(place)}${note}`;
-			if (!steps) lines.push(`${start} | ${list(a)} | ${list(b)} |`);
+			const start = `| ${cell(expression)} in ${sentence(view, [fn], false).replaceAll('|', String.raw`\|`)}<br>${cell(place)}${note}`;
+			const also = (side: 'a' | 'b'): string =>
+				side === shared ? `<br>also in ${versions[side === 'a' ? 'b' : 'a']}` : '';
+			if (!steps) lines.push(`${start} | ${list(a, more?.a)}${also('a')} | ${list(b, more?.b)}${also('b')} |`);
 			for (const [index, { from, to, a, b }] of (steps ?? []).entries()) {
 				const step = from === to ? `loop step ${from}` : `loop steps ${from} to ${to}`;
 				const [valueA, valueB] = [a, b].map((value) => (value === undefined ? 'not reached' : cell(value)));

@@ -12,6 +12,7 @@ import type {
 	PathStep,
 	RepeatDifference,
 	UnrecordedFunction,
+	ValueDifference,
 } from '../diff/types.ts';
 import type { Place } from './report-view.ts';
 import { TOP_LEVEL } from './source-maps.ts';
@@ -184,6 +185,17 @@ function listener({ a, b, scheduledAs }: Finding): Phrase {
 	return [`the ${cause ? describeCause(cause) : 'listener'}`, ...(fn ? [' ', fn] : [])];
 }
 
+/** What the values are that `--explain` found, and which ones are missing. */
+export function describeValues(values: readonly ValueDifference[]): string {
+	const inLoop = values.filter(({ steps }) => steps).length;
+	if (inLoop === values.length) return 'These expressions differ in the steps of a loop, in one call of the function.';
+	return (
+		'These are from all calls of the function that the expression is in, not only from the call above. ' +
+		"Values that both versions have are left out, and so are the ones that aren't in every recording." +
+		(inLoop > 0 ? ' The steps of a loop are from one call.' : '')
+	);
+}
+
 /**
  * How often each version does what a finding is about, wherever in the function it is. The recordings don't always know
  * which callback was canceled or where an error came from, so these are counted together.
@@ -296,7 +308,7 @@ function describeUnrecorded({ from, name, ofAnotherFrame }: UnrecordedFunction):
 		case 'script':
 			return phrase`${name ? { code: name } : 'a function without a name'} from a script that isn't recorded`;
 		case 'unknown':
-			return ['an unnamed function, such as a proxy'];
+			return ['a function of unknown origin, such as a proxy'];
 	}
 }
 
@@ -473,6 +485,11 @@ export function nextStep(finding: Finding, { line, hidingPattern, placeOf }: Nex
 			? [step.a ?? 'not reached', step.b ?? 'not reached']
 			: [joined(start.a), joined(start.b)];
 		const test = start.test === undefined ? '' : ' The test is a start for a small reproduction.';
+		if (start.shared && !step) {
+			const [own, other] = start.shared === 'a' ? [B, A] : [A, B];
+			const values = start.shared === 'a' ? valueB : valueA;
+			return phrase`Find out why \`${text}\` is ${values} in ${own}, but never in ${other}. What it is computed from is the same.${test}`;
+		}
 		return phrase`Find out why${inLoop} \`${text}\` is ${valueA} in ${A}, but ${valueB} in ${B}. What it is computed from is the same.${test}`;
 	}
 	const fn = a ?? b;

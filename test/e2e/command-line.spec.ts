@@ -135,7 +135,7 @@ start();`;
 
 			expect(stderr).toContain('Running them again to compare the values there\n');
 			expect(stdout).toContain(
-				`    \`document.querySelector(selector)\` (${new URL(urls[0]!).host}/ (inline script):1:73)\n      a: <p#new>\n      b: null\n`,
+				`    \`document.querySelector(selector)\` (${new URL(urls[0]!).host}/ (inline script):1:73), in \`find\`\n      a: <p#new>\n      b: null\n`,
 			);
 			expect(stdout).toContain(
 				'    | \tassert_equals(document.querySelector("#new"), document.getElementById("new"));\n',

@@ -89,9 +89,41 @@ describe('explaining a difference', () => {
 
 		const text = formatText(report, { recordings: [recording] });
 		expect(text).toContain(
-			'    `e.target` (/app.js:1:27)\n      a: #document\n      b: <wf-document>\n      starts here:',
+			'    `e.target` (/app.js:1:27), in `f`\n      a: #document\n      b: <wf-document>\n      starts here:',
 		);
 		expect(text).toContain('  next: Find out why `e.target` is #document in A, but <wf-document> in B.');
+	});
+
+	it('says so if one version has no values of its own', () => {
+		const { explain, report, recording } = setUp('function f() { g(x) }');
+		// The function runs twice in B, and `2` is only in one of its runs.
+		const values = explain([{ x: [['1']] }, { x: [['1']] }], [{ x: [['1'], ['3']] }, { x: [['1'], ['3'], ['2']] }]);
+		expect(values).toMatchObject([{ expression: 'x', a: ['1'], b: ['3'], shared: 'a' }]);
+		const text = formatText(report, { recordings: [recording] });
+		expect(text).toContain('\n  values: These are from all calls of the function that the expression is in');
+		expect(text).toContain('\n      a: 1 (also in b)\n      b: 3\n');
+		const [other] = explain([{ x: '1' }], [{ x: '3' }]);
+		expect(other).not.toHaveProperty('shared');
+	});
+
+	it("doesn't say that a value is only in one version if both have it", () => {
+		const { explain, report, recording } = setUp('function f() { g(document.readyState) }');
+		const at = 'document.readyState';
+		explain([{ [at]: [['"loading"']] }], [{ [at]: [['"loading"'], ['"complete"']] }]);
+		expect(formatText(report, { recordings: [recording] })).toContain(
+			'\n  next: Find out why `document.readyState` is "complete" in B, but never in A. What it is computed from is the same.',
+		);
+	});
+
+	it('says how many values are missing in a long list', () => {
+		const { explain, report, recording } = setUp('function f() { g(x) }');
+		const calls = Array.from({ length: 9 }, (_, index) => [`a${index}`]);
+		expect(explain([{ x: calls }], [{ x: 'b' }])).toMatchObject([
+			{ a: ['a0', 'a1', 'a2', 'a3', 'a4'], b: ['b'], moreValues: { a: 4, b: 0 } },
+		]);
+		expect(formatText(report, { recordings: [recording] })).toContain(
+			'a: several values: a0; a1; a2; a3; a4; 4 more\n',
+		);
 	});
 
 	it('leaves out what changes from run to run, and what only differs in the address', () => {
@@ -164,7 +196,7 @@ describe('explaining a difference', () => {
 			]);
 			expect(text).toContain(
 				[
-					'    `t.parentNode` (/app.js:1:45)',
+					'    `t.parentNode` (/app.js:1:45), in `f`',
 					'      a, step 2: #document',
 					'      b, step 2: <wf-document>',
 					'      a, step 3: null',
@@ -410,7 +442,7 @@ describe('the report', () => {
 		],
 		[{ from: 'script', name: 'push' }, "`push` from a script that isn't recorded", ''],
 		[{ from: 'script', name: '' }, "a function without a name from a script that isn't recorded", ''],
-		[{ from: 'unknown', name: '' }, 'an unnamed function, such as a proxy', ''],
+		[{ from: 'unknown', name: '' }, 'a function of unknown origin, such as a proxy', ''],
 	] as const)('says what is known about a function that is not recorded: %o', (alternative, words, note) => {
 		const text = textFor({
 			kind: 'callee',

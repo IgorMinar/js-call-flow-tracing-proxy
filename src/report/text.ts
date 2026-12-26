@@ -38,9 +38,10 @@
  *     one line for each caller. `~` starts a callback, which the lines below it scheduled
  *   source in a: file                                             (or `in b`)
  *   > 20 | lines of source code. `>` marks a line to look at, and `^` below it the exact place
- *   values: the expressions around it with other values in B       (only with `--explain`, and when there are any)
- *     `expression` (file:line:column)                             (the most likely reason first)
- *       a: the value that only A has. Without any, all of A's     (`several values: ` and a list with `; ` if there are more)
+ *   values: what they are, and what is left out                   (only with `--explain`, and when there are any)
+ *     `expression` (file:line:column), in the function            (the most likely reason first)
+ *       a: the value that only A has. Without any, one that both  (`several values: ` and a list with `; ` if there are more)
+ *          have, followed by `(also in b)`
  *       b: the same for B
  *       a, step 2: its value in this step of a loop               (instead of `a` and `b`, only the steps that differ.
  *       b, step 2: the same for B                                  `steps 3 to 8` if they have the same values, and
@@ -80,6 +81,7 @@ import {
 	describeReason,
 	describeRepeat,
 	describeTooLate,
+	describeValues,
 	errorAfter,
 	headline,
 	isCode,
@@ -212,13 +214,28 @@ class TextReport {
 
 	#values({ values = [] }: Finding): void {
 		if (values.length === 0) return;
-		this.#lines.push('  values: they differ around it, the most likely reason comes first');
+		this.#lines.push(`  values: ${describeValues(values)} The most likely reason comes first.`);
 		const printed = values.map((value) => this.#view.valueDifference(value));
-		const list = (values: string[]): string =>
-			values.length > 1 ? `several values: ${values.join('; ')}` : values[0]!;
-		for (const { expression, place, a, b, steps, hasMoreSteps, startsHere } of printed) {
-			this.#lines.push(`    \`${expression}\` (${place})`);
-			if (!steps) this.#lines.push(`      a: ${list(a)}`, `      b: ${list(b)}`);
+		const list = (values: string[], more = 0): string => {
+			if (values.length === 1) return values[0]!;
+			return `several values: ${[...values, ...(more > 0 ? [`${more} more`] : [])].join('; ')}`;
+		};
+		for (const {
+			expression,
+			place,
+			in: fn,
+			a,
+			b,
+			moreValues: more,
+			shared,
+			steps,
+			hasMoreSteps,
+			startsHere,
+		} of printed) {
+			this.#lines.push(`    \`${expression}\` (${place}), in ${this.#parts([fn])}`);
+			const note = (side: 'a' | 'b'): string => (side === shared ? ` (also in ${side === 'a' ? 'b' : 'a'})` : '');
+			if (!steps)
+				this.#lines.push(`      a: ${list(a, more?.a)}${note('a')}`, `      b: ${list(b, more?.b)}${note('b')}`);
 			for (const { from, to, a, b } of steps ?? []) {
 				const name = from === to ? `step ${from}` : `steps ${from} to ${to}`;
 				this.#lines.push(`      a, ${name}: ${a ?? '(not reached)'}`, `      b, ${name}: ${b ?? '(not reached)'}`);

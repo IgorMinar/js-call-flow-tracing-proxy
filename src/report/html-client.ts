@@ -324,7 +324,7 @@ export function renderReport(data: ReportData): void {
 	}
 
 	/** What `--explain` found. */
-	function valueDiffs(values: ValueData[]): Child[] {
+	function valueDiffs(values: ValueData[], about: string): Child[] {
 		const list = (texts: string[]): Child =>
 			texts.length === 1
 				? el('code', {}, texts[0]!)
@@ -338,9 +338,14 @@ export function renderReport(data: ReportData): void {
 					];
 		return [
 			el('h5', {}, 'Values that differ'),
-			values.map(({ expression, at, a, b, steps, hasMoreSteps, startsHere }) => {
+			el('p', { class: 'muted' }, about),
+			values.map(({ expression, at, in: caller, a, b, shared, steps, hasMoreSteps, startsHere }, index) => {
 				const fn = data.functions[at]!;
-				return el(
+				const isFirstOfFunction = caller !== values[index - 1]?.in;
+				const note = (side: 'a' | 'b'): Child =>
+					side === shared && [' ', el('span', { class: 'muted' }, 'also in ', shortVersion(side === 'a' ? 'b' : 'a'))];
+				const diff = el('div', { class: 'changes' }, change('a', list(a), note('a')), change('b', list(b), note('b')));
+				const value = el(
 					'div',
 					{ class: 'value' },
 					el(
@@ -354,9 +359,10 @@ export function renderReport(data: ReportData): void {
 							el('span', { class: 'muted' }, 'What it is computed from is the same.'),
 						],
 					),
-					steps ? stepTable(steps) : el('div', { class: 'changes' }, change('a', list(a)), change('b', list(b))),
+					steps ? stepTable(steps) : diff,
 					hasMoreSteps && el('p', { class: 'muted' }, 'There can be more steps that differ.'),
 				);
+				return [isFirstOfFunction && el('p', { class: 'function' }, 'Inside ', sentence([caller], true), ':'), value];
 			}),
 		];
 	}
@@ -461,7 +467,7 @@ export function renderReport(data: ReportData): void {
 				),
 			finding.tooLate !== undefined && el('p', {}, sentence(capitalized(finding.tooLate)), '.'),
 			finding.doubt && el('p', {}, 'This is likely not a bug: ', sentence(finding.doubt.reason), '.'),
-			finding.values && valueDiffs(finding.values),
+			finding.values && valueDiffs(finding.values, finding.aboutValues ?? ''),
 			el('h5', {}, 'What to do next'),
 			el('p', {}, sentence(finding.next, true)),
 			finding.consequenceOf !== undefined &&

@@ -29,6 +29,7 @@ import {
 	describeReason,
 	describeRepeat,
 	describeTooLate,
+	describeValues,
 	errorAfter,
 	headline,
 	isCode,
@@ -150,6 +151,8 @@ export interface FindingData {
 	tooLate?: RichText;
 	doubt?: { label: RichText; reason: RichText };
 	values?: ValueData[];
+	/** What the values are, and what is left out. */
+	aboutValues?: string;
 	/** The start of a test for testharness.js. */
 	test?: string[];
 	/** A bug report in Markdown. Results of others have none. */
@@ -167,8 +170,11 @@ export interface ValueData {
 	expression: string;
 	/** Where the expression is, as an index in `ReportData.functions`. */
 	at: number;
+	/** The function that it's in, as such an index. */
+	in: number;
 	a: string[];
 	b: string[];
+	shared?: 'a' | 'b';
 	steps?: StepDifference[];
 	hasMoreSteps?: true;
 	startsHere: boolean;
@@ -284,9 +290,20 @@ export class ReportDataBuilder {
 	}
 
 	#value(difference: ValueDifference, embed: { withFiles: boolean }): ValueData {
-		const { expression, a, b, steps, hasMoreSteps, startsHere } = this.#view.valueDifference(difference);
+		const { a, b, shared, steps, hasMoreSteps, ...value } = this.#view.valueDifference(difference);
+		const { expression, startsHere } = value;
 		const at = this.#fn({ name: expression, location: difference.location }, embed);
-		return { expression, at, a, b, ...(steps && { steps }), ...(hasMoreSteps && { hasMoreSteps }), startsHere };
+		return {
+			expression,
+			at,
+			in: this.#fn(value.in, embed),
+			a,
+			b,
+			...(shared && { shared }),
+			...(steps && { steps }),
+			...(hasMoreSteps && { hasMoreSteps }),
+			startsHere,
+		};
 	}
 
 	#finding(finding: Finding, index: number): FindingData {
@@ -346,7 +363,7 @@ export class ReportDataBuilder {
 						},
 					}
 				: {}),
-			...(values ? { values } : {}),
+			...(finding.values && values ? { values, aboutValues: describeValues(finding.values) } : {}),
 			...(test ? { test } : {}),
 			...(consequenceOf === undefined && withFiles ? { issue: formatIssue(this.#report, this.#view, finding) } : {}),
 			...(consequenceOf === undefined ? {} : { consequenceOf }),

@@ -249,6 +249,7 @@ describe.each([
 		const report = divergedReport();
 		const { fn } = report.findings[0]!.in as PathStep & { type: 'call' };
 		const value = { in: fn, location: fn.location, startsHere: false };
+		const other = { ...fn, name: 'other', location: { ...fn.location, column: 5 } };
 		report.findings[0]!.values = [
 			{ ...value, expression: 'event.target', a: ['#document'], b: ['<p>', '<b>'], startsHere: true },
 			{
@@ -262,9 +263,13 @@ describe.each([
 				],
 				hasMoreSteps: true,
 			},
+			{ ...value, in: other, expression: 'arguments[0]', a: ['"click"'], b: ['"error"'], shared: 'a' },
 		];
 		const page = await open(report);
-		const [values, steps] = await page.locator('#finding-1 .value').all();
+		const text = await page.locator('#finding-1 .body').innerText();
+		expect(text).toContain('These are from all calls of the function that the expression is in');
+		expect(text.match(/^Inside .*$/gm)).toEqual(['Inside Cart#render:', 'Inside other:']);
+		const [values, steps, shared] = await page.locator('#finding-1 .value').all();
 		expect((await values!.innerText()).split(/\s*\n\s*/)).toEqual([
 			'event.target starts here What it is computed from is the same.',
 			'\u2212',
@@ -273,6 +278,13 @@ describe.each([
 			'B  several values:',
 			'<p>',
 			'<b>',
+		]);
+		expect((await shared!.innerText()).split(/\s*\n\s*/)).toEqual([
+			'arguments[0]',
+			'\u2212',
+			'A  "click" also in B',
+			'+',
+			'B  "error"',
 		]);
 		expect(await steps!.innerText()).toMatch(/There can be more steps that differ\.$/);
 		const rows = await steps!.locator('tr').allInnerTexts();

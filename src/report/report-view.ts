@@ -49,8 +49,12 @@ export interface PrintableValues {
 	expression: string;
 	/** `file:line:column` */
 	place: string;
+	/** The function that it's in. */
+	in: FunctionRef;
 	a: string[];
 	b: string[];
+	moreValues?: { a: number; b: number };
+	shared?: 'a' | 'b';
 	steps?: StepDifference[];
 	hasMoreSteps?: true;
 	startsHere: boolean;
@@ -154,12 +158,15 @@ export class ReportView {
 
 	/** An expression with other values in the other version, ready to print. */
 	valueDifference(difference: ValueDifference): PrintableValues {
-		const { expression, in: fn, location, a, b, steps, hasMoreSteps, startsHere } = difference;
+		const { expression, in: fn, location, a, b, moreValues, shared, steps, hasMoreSteps, startsHere } = difference;
 		return {
 			expression: printable(expression.replaceAll(/\s+/g, ' ')),
 			place: formatPlace(this.place({ ...fn, location })),
+			in: fn,
 			a: a.map((value) => printable(value)),
 			b: b.map((value) => printable(value)),
+			...(moreValues && { moreValues }),
+			...(shared && { shared }),
 			...(steps && {
 				steps: steps.map(({ from, to, a, b }) => ({
 					from,

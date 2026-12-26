@@ -182,9 +182,16 @@ export interface ValueDifference {
 	/** The function that it's in. */
 	in: FunctionRef;
 	location: SourceLocation;
-	/** The values in words, such as `"text"`, `#document`, `<button#save>` or `click event`. */
+	/**
+	 * The values in words, such as `"text"`, `#document`, `<button#save>` or `click event`. They are from all calls of
+	 * the function during a run. Values that the other version has as well are left out, see `shared` for the exception.
+	 */
 	a: string[];
 	b: string[];
+	/** How many more values there are, if these aren't all of them. */
+	moreValues?: { a: number; b: number };
+	/** The version that has no values of its own. Its list has the ones that the other version has as well. */
+	shared?: 'a' | 'b';
 	/**
 	 * Only for an expression in a loop: the steps in which it differs, in a call that starts in the same way in both
 	 * versions. Neighbors with the same values are one entry.

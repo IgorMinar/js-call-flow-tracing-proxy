@@ -26,11 +26,13 @@ describe('formatIssues()', () => {
 					startsHere: true,
 					test: 'test(() => {});',
 				},
+				{ expression: 'c', in: { name: 'f', location }, location, a: ['1'], b: ['2'], shared: 'b', startsHere: false },
 			],
 		});
 		expect(issue).toMatch(/^# In `Cart#render`, A calls `renderInDocument`, but B calls `renderInShadow`\n/);
 		expect(issue).toContain('\n- **A** (`shop.example`) calls `renderInDocument`.\n');
-		expect(issue).toContain('\n| `a \\|\\| b`<br>`/x.js:3:4`<br>starts here');
+		expect(issue).toContain('\n| `a \\|\\| b` in `f`<br>`/x.js:3:4`<br>starts here');
+		expect(issue).toContain('\n| `c` in `f`<br>`/x.js:3:4` | `1` | `2`<br>also in A |\n');
 		expect(issue).toContain(' | `<p>` | `null` |\n');
 		expect(issue).toContain('\n```js\ntest(() => {});\n```\n');
 		expect(issue).toContain('\n## Source code\n\n`src/cart.ts`, in A:\n\n```\n');

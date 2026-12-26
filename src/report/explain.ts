@@ -202,14 +202,28 @@ function addValues(
 						!callsApplication(expression, inputs, text, ownFunctions);
 					const place = { ...fn.location, ...source.positionAt(start + expression.start) };
 					const original = sources.originalPosition(place);
+					const values = {
+						a: valuesToShow(onlyInA, expression.a, expression.b),
+						b: valuesToShow(onlyInB, expression.b, expression.a),
+					};
+					const more = {
+						a: Math.max(values.a.length - MAX_VALUES, 0),
+						b: Math.max(values.b.length - MAX_VALUES, 0),
+					};
 					const difference: ValueDifference = {
 						expression: text,
 						in: fn,
 						location: { ...place, ...(original ? { original } : {}) },
-						a: valuesToShow(onlyInA, expression.a),
-						b: valuesToShow(onlyInB, expression.b),
+						a: values.a.slice(0, MAX_VALUES),
+						b: values.b.slice(0, MAX_VALUES),
 						startsHere,
+						...(more.a + more.b > 0 && { moreValues: more }),
 					};
+					const withoutOwn = onlyInA.length === 0 ? 'a' : onlyInB.length === 0 ? 'b' : undefined;
+					const others = expression[withoutOwn === 'a' ? 'b' : 'a'];
+					if (withoutOwn && difference[withoutOwn].every((value) => others.includes(value))) {
+						difference.shared = withoutOwn;
+					}
 					if (!original) delete difference.location.original;
 					Object.assign(difference, stepDifferences(textHash, expression, a, b));
 					const test = startsHere
@@ -519,6 +533,8 @@ function isInside(inner: ObservedExpression, outer: ObservedExpression): boolean
 	return outer.start <= inner.start && inner.end <= outer.end;
 }
 
-function valuesToShow(different: string[], all: string[]): string[] {
-	return (different.length > 0 ? different : all).slice(0, MAX_VALUES);
+/** The values that only this version has. Without any, the ones that both have, because the others vary between runs. */
+function valuesToShow(different: string[], all: string[], others: string[]): string[] {
+	const shared = all.filter((value) => others.includes(value));
+	return [different, shared, all].find((values) => values.length > 0)!;
 }

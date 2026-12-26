@@ -81,12 +81,12 @@ callamity compare http://localhost:3000 http://localhost:4000 --explain
 ```
 
 ```
-  values: they differ around it, the most likely reason comes first
-    `document.evaluate(p, document, null, 9, null).singleNodeValue` (/app.js:1:27)
+  values: These are from all calls of the function that the expression is in, not only from the call above. Values that both versions have are left out, and so are the ones that aren't in every recording. The most likely reason comes first.
+    `document.evaluate(p, document, null, 9, null).singleNodeValue` (/app.js:1:27), in `find`
       a: <p>
       b: null
       starts here: what it's computed from is the same in both
-    `find('//p')` (/app.js:4:29)
+    `find('//p')` (/app.js:4:29), in the function at /app.js:4:20
       a: <p>
       b: null
   test: the start of one for testharness.js, which can need more of the page
@@ -127,7 +127,7 @@ The report only has a reason if all recordings agree and nothing is left open. F
 In a loop, the report compares the steps, and only shows the ones that differ. Neighbors with the same values are joined, as in `steps 2 to 8`:
 
 ```
-    `t.parentNode` (/app.js:640:33)
+    `t.parentNode` (/app.js:640:33), in `isInDocument`
       a, step 1: #document
       b, step 1: <wf-document>
       a, step 2: null
