@@ -152,6 +152,7 @@ export function installMarkupChanges(
 			replaceMethod(originals, owner, name, (native) => ({
 				dispatch(this: unknown, ...args: unknown[]) {
 					if (eventRegistry.hasHandlerAttributes) handlers.adoptWaiting(this);
+					if (name === 'dispatchEvent') agent.pastEvents.onDispatch(this, args[0]);
 					return apply(native, this, args) as unknown;
 				},
 			}));

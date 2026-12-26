@@ -6,6 +6,7 @@ import type { CodeUrls } from './code-urls.ts';
 import { createDynamicCode, type DynamicCode, type WorkerScript } from './dynamic-code.ts';
 import { captureDom, type Dom } from './dom.ts';
 import { createOwnListeners, type OwnListeners } from './own-listeners.ts';
+import { createPastEvents, type PastEvents } from './past-events.ts';
 import type { EvalReplacement } from './eval.ts';
 import { createEventLog, type EventLog } from './event-log.ts';
 import { createEventRegistry, type EventRegistry } from './event-registry.ts';
@@ -88,6 +89,7 @@ export interface Agent {
 	readonly dynamicCode: DynamicCode;
 	readonly eventRegistry: EventRegistry;
 	readonly ownListeners: OwnListeners;
+	readonly pastEvents: PastEvents;
 	readonly connection: Connection;
 	/** The browser's functions, by their replacements. */
 	readonly originals: Originals;
@@ -141,6 +143,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 
 	const originals: Originals = new WeakMap();
 	const ownListeners = createOwnListeners(global);
+	const pastEvents = createPastEvents(global, ownListeners);
 	const eventRegistry = createEventRegistry();
 	const policies = new WeakMap<object, unknown>();
 	const loadingDocuments = new Map<Document, LoadingDocument>();
@@ -247,6 +250,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 		dynamicCode,
 		eventRegistry,
 		ownListeners,
+		pastEvents,
 		connection,
 		originals,
 		policies,
@@ -281,6 +285,7 @@ export function createAgent(global: RealmGlobal, config: AgentConfig, runtimeSou
 			realm.clockOffset = offsetOf(realm.global);
 			realm.nonce = nonceOf(realm.global);
 			realm.trust.renew();
+			pastEvents.forget(realm.global);
 			connection.sendMessage(message);
 		},
 		run(source, callback, self, args, options) {

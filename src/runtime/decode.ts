@@ -85,6 +85,8 @@ export class TraceDecoder {
 					...(label !== 0 && { label: this.#string(label) }),
 				};
 			}
+			case Op.Late:
+				return { type: 'late', reg: first };
 			case Op.TurnEnd:
 				return { type: 'turn-end' };
 			default:

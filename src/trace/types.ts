@@ -151,6 +151,11 @@ export type TraceEvent =
 	| { type: 'register'; reg: number; kind: CauseKind }
 	| { type: 'cancel'; reg: number }
 	/**
+	 * The event of a listener that was just registered had already happened: `load`, `DOMContentLoaded` or `pageshow`. They
+	 * usually don't happen again.
+	 */
+	| { type: 'late'; reg: number }
+	/**
 	 * A callback starts. `reg` is the registration that caused it, or 0 for external causes, which `label` describes.
 	 * It's a root when the stack is empty, and an ordinary nested child when it isn't (`element.click()`).
 	 */

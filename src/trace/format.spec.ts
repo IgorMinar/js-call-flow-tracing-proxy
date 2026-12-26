@@ -28,7 +28,7 @@ const event: fc.Arbitrary<TraceEvent> = fc.oneof(
 	fc.record({ type: fc.constant('exit'), activation: number, value: text }, { requiredKeys: ['type'] }),
 	fc.record({ type: fc.constantFrom('suspend', 'resume'), activation: number }),
 	fc.record({ type: fc.constant('register'), reg: number, kind }),
-	fc.record({ type: fc.constant('cancel'), reg: number }),
+	fc.record({ type: fc.constantFrom('cancel', 'late'), reg: number }),
 	fc.record({ type: fc.constant('caught'), error: text.filter(Boolean) }, { requiredKeys: ['type'] }),
 	fc.record({ type: fc.constant('turn-end') }),
 	fc.record({ type: fc.constant('repeat'), count: number }),
@@ -124,7 +124,7 @@ describe('trace format', () => {
 
 	it('says which line is invalid', () => {
 		expect(() => read('trace 1\n@0\n>1\n>x\n')).toThrow(withCause('Invalid line 4 in the trace: "x"'));
-		expect(() => read('trace 1\n@0\n?\n')).toThrow(withCause('Invalid line 3 in the trace: "?"'));
+		expect(() => read('trace 1\n@0\n%\n')).toThrow(withCause('Invalid line 3 in the trace: "%"'));
 		expect(() => read('trace 1\n@0\nT timeout 1\n')).toThrow(withCause('Invalid line 3'));
 		expect(() => read('trace 1\n@0\n<4\n')).toThrow(withCause('Invalid line 3'));
 	});

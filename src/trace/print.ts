@@ -241,6 +241,8 @@ function describeExecutionNode(node: ExecutionNode, functions: FunctionIndex): s
 			return `+ #${node.reg} ${printable(node.kind)}`;
 		case 'cancel':
 			return `- #${node.reg}`;
+		case 'late':
+			return `#${node.reg} is too late, because its event has already happened`;
 		case 'caught':
 			return `caught ${node.error === undefined ? 'an exception' : printable(node.error)}`;
 	}

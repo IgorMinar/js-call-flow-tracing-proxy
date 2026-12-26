@@ -26,6 +26,8 @@ export type ExecutionNode =
 	| CallNode
 	| { type: 'register'; reg: number; kind: CauseKind }
 	| { type: 'cancel'; reg: number }
+	/** A listener whose event had already happened. */
+	| { type: 'late'; reg: number }
 	/** Control reached a catch block of the call that has this node. */
 	| { type: 'caught'; error?: string };
 
@@ -111,6 +113,9 @@ class ExecutionTreeBuilder {
 				break;
 			case 'cancel':
 				this.#children().push({ type: 'cancel', reg: event.reg });
+				break;
+			case 'late':
+				this.#children().push({ type: 'late', reg: event.reg });
 				break;
 			case 'turn':
 				this.#startTurn(event);

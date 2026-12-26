@@ -104,11 +104,11 @@ describe('recording folder', () => {
 		};
 		expect(read).toThrow(`Can't read ${infoFile}`);
 		writeRecording(root, recording);
-		writeFileSync(join(root, 'trace.txt'), 'trace 1\n@0\n?\n');
+		writeFileSync(join(root, 'trace.txt'), 'trace 1\n@0\n%\n');
 		expect(read).toThrow(
 			expect.objectContaining({
 				message: `Can't read ${join(root, 'trace.txt')}`,
-				cause: new Error('Invalid line 3 in the trace: "?"'),
+				cause: new Error('Invalid line 3 in the trace: "%"'),
 			}),
 		);
 		writeFileSync(infoFile, JSON.stringify({ ...recording.info, warnings: [1] }));

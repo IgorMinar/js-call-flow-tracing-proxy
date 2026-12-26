@@ -59,10 +59,12 @@ export const Op = {
 	TurnEnd: 13,
 	/** count */
 	Repeat: 14,
+	/** reg */
+	Late: 15,
 } as const;
 
 /** Number of operands after each code. Indexed by code. */
-export const OP_LENGTH: readonly number[] = [0, 1, 2, 0, 1, 1, 2, 1, 1, 1, 2, 1, 6, 0, 1];
+export const OP_LENGTH: readonly number[] = [0, 1, 2, 0, 1, 1, 2, 1, 1, 1, 2, 1, 6, 0, 1, 1];
 
 export type ControlMessage =
 	/** First message on a connection. */

@@ -14,6 +14,7 @@
  *     ^4                      activation 4 is resumed
  *     +31 timeout             registration 31, of kind `timeout`
  *     -31                     registration 31 is cancelled
+ *     ?31                     the event of registration 31, a listener, had already happened when it was added
  *     *11                     the previous call happened 11 more times
  *     .                       the turn ends
  *
@@ -75,6 +76,8 @@ function formatEvent(event: TraceEvent): string {
 			return `+${event.reg} ${escapeWord(event.kind)}`;
 		case 'cancel':
 			return `-${event.reg}`;
+		case 'late':
+			return `?${event.reg}`;
 		case 'turn': {
 			const label = event.label === undefined ? '' : ` ${escapeText(event.label)}`;
 			return `T ${escapeWord(event.kind)} ${event.reg} ${event.realm} ${event.task} ${event.time}${label}`;
@@ -95,6 +98,7 @@ const SUSPEND = '|'.charCodeAt(0);
 const RESUME = '^'.charCodeAt(0);
 const REGISTER = '+'.charCodeAt(0);
 const CANCEL = '-'.charCodeAt(0);
+const LATE = '?'.charCodeAt(0);
 const TURN = 'T'.charCodeAt(0);
 const TURN_END = '.'.charCodeAt(0);
 const REPEAT = '*'.charCodeAt(0);
@@ -183,6 +187,8 @@ function parseEvent(
 		}
 		case CANCEL:
 			return { type: 'cancel', reg: parseNumber(bytes, operand, end, line) };
+		case LATE:
+			return { type: 'late', reg: parseNumber(bytes, operand, end, line) };
 		case TURN: {
 			const fields = /^T (\S+) (\d+) (\d+) (\d+) (\S+)(?: (.*))?$/su.exec(bytes.toString('utf8', start, end));
 			if (!fields) throw invalidLine(bytes, start, end, line);

@@ -70,6 +70,7 @@ export function installRealm(agent: Agent, global: RealmGlobal, hasHandlers = fa
 	installObservers(agent, realm);
 	installViewTransitions(agent, realm);
 	const dispatch = installEventDispatch(agent, realm);
+	agent.pastEvents.watch(global);
 	installListeners(agent, realm, dispatch);
 	installHandlers(agent, realm, dispatch);
 	installTime(agent, realm);

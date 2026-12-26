@@ -57,7 +57,7 @@ function replaceHandler(
 	{ owner, name, descriptor }: HandlerProperty,
 ): void {
 	const { get: nativeGet, set: nativeSet } = descriptor as { get: Callable; set: Callable };
-	const { originals, stack, log, eventRegistry } = agent;
+	const { originals, stack, log, eventRegistry, pastEvents } = agent;
 	const { handlers, handlerRegistrations } = eventRegistry;
 	const type = name.slice(2);
 
@@ -88,6 +88,7 @@ function replaceHandler(
 			apply(nativeSet, this, [handler]);
 			const kind = log.stringId(`on:${type}`);
 			source.reg = stack.register(kind);
+			if (pastEvents.has(target as object, type)) stack.markLate(source.reg);
 			source.kind = source.reg === 0 ? log.stringId(`event:${type}`) : kind;
 			replaceRegistration(target as object, source.reg);
 		},

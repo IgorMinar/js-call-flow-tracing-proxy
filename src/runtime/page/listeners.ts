@@ -27,7 +27,7 @@ import type { TurnSource } from './stack.ts';
  * same target, event and phase. Then adding a listener twice, and removing it, work as before.
  */
 export function installListeners(agent: Agent, realm: Realm, dispatch: Dispatch): void {
-	const { originals, stack, log, eventRegistry } = agent;
+	const { originals, stack, log, eventRegistry, pastEvents } = agent;
 	const { global } = realm;
 	const { WeakRef } = global;
 	const prototype = global.EventTarget.prototype;
@@ -110,6 +110,7 @@ export function installListeners(agent: Agent, realm: Realm, dispatch: Dispatch)
 			if (signal && isAborted(signal)) return;
 
 			source.reg = stack.register(kind);
+			if (pastEvents.has(target, type)) stack.markLate(source.reg);
 			if (source.reg === 0) source.kind = log.stringId(`event:${type}`);
 			const listener = { wrapper, reg: source.reg, signal: signal && new WeakRef(signal) };
 			weakMapSet(listeners, callback, listener);

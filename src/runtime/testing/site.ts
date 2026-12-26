@@ -325,6 +325,9 @@ function drawEvents(events: TraceEvent[], functionOf: (id: number) => FunctionRe
 			case 'cancel':
 				write(`-#${registrations.get(event.reg)}`);
 				break;
+			case 'late':
+				write(`#${registrations.get(event.reg)} is late`);
+				break;
 			case 'turn': {
 				const registration = event.reg ? ` #${registrations.get(event.reg)}` : '';
 				write(`[${event.kind}${registration}${event.label ? ` ${event.label}` : ''}]`);

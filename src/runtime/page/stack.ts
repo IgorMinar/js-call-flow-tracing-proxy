@@ -54,6 +54,8 @@ export interface Stack {
 	register(kind: number): number;
 	/** Records that a registration ended without a (further) call. */
 	cancel(reg: number): void;
+	/** Records that the event of a listener had already happened when it was added. */
+	markLate(reg: number): void;
 	beginScript(source: TurnSource, fn: number): void;
 	readonly endScript: (fn: number) => void;
 	/** Whether nothing is running, or only code that waits, see `whileWaiting()`. */
@@ -222,6 +224,9 @@ export function createStack(log: EventLog, info: RootInfo): Stack {
 		},
 		cancel(reg) {
 			if (reg !== 0) writeWithOperand(Op.Cancel, reg);
+		},
+		markLate(reg) {
+			if (reg !== 0) writeWithOperand(Op.Late, reg);
 		},
 		beginScript(source, fn) {
 			if (isIdle()) info.onRootStart('task');

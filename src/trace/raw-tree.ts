@@ -65,6 +65,8 @@ export class RawTree {
 	firstEvent: Int32Array = new Int32Array(1024);
 	lastEvent: Int32Array = new Int32Array(1024);
 	state: Uint8Array = new Uint8Array(1024);
+	/** 1 for a listener that was added after its event had happened. */
+	isLate: Uint8Array = new Uint8Array(1024);
 	/** For a listener that ran while the application was in another call, the label of its cause, or 0. */
 	nestedCause: Int32Array = new Int32Array(1024);
 
@@ -106,6 +108,7 @@ export class RawTree {
 		};
 		this.type = bytes(this.type);
 		this.state = bytes(this.state);
+		this.isLate = bytes(this.isLate);
 		this.hasWaited = bytes(this.hasWaited);
 		this.label = numbers(this.label, 0);
 		this.parent = numbers(this.parent, -1);
@@ -189,6 +192,11 @@ class AgentReader {
 				const node = tree.add(NodeType.Registration, this.#labels.text(event.kind), this.#parent(position), position);
 				tree.state[node] = RegistrationState.Pending;
 				this.#registrations.set(event.reg, node);
+				break;
+			}
+			case 'late': {
+				const node = this.#registrations.get(event.reg);
+				if (node !== undefined) tree.isLate[node] = 1;
 				break;
 			}
 			case 'cancel': {
