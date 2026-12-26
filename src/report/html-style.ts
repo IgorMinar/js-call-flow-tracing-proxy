@@ -55,13 +55,10 @@ header .sides {
 	height: 5rem;
 }
 .logo .a {
-	stroke: var(--a);
+	fill: var(--a);
 }
 .logo .b {
-	stroke: var(--b);
-}
-.logo .start {
-	fill: var(--text);
+	fill: var(--b);
 }
 h1 {
 	margin: 0 0 0.15rem;
