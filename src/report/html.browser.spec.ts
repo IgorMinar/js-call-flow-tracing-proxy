@@ -76,7 +76,7 @@ describe.each([
 	it('shows the verdict first, and then the findings', async () => {
 		const page = await open(divergedReport());
 		expect(await page.title()).toBe(
-			'A and B start to diverge in Cart#render: A calls renderInDocument, but B calls renderInShadow.',
+			'A and B executions start to diverge in Cart#render: A calls renderInDocument, but B calls renderInShadow.',
 		);
 		expect(await headings(page)).toEqual([
 			'Execution comparison report',
@@ -224,11 +224,11 @@ describe.each([
 		report.b.label = 'web fragment (wf)';
 		const page = await open(report, { recordings, trees: shopTrees(), title: 'Shop <v2>' });
 		expect((await headings(page)).slice(0, 3)).toEqual(['Shop <v2>', 'native', 'web fragment (wf)']);
-		expect(await page.title()).toMatch(/^Shop <v2>: native and web fragment start to diverge/);
+		expect(await page.title()).toMatch(/^Shop <v2>: native and web fragment executions start to diverge/);
 		expect(await page.locator('header').innerText()).toMatch(/^Shop <v2>\n+Execution comparison report\n/);
 		expect(await page.locator('header .version.b').allInnerTexts()).toEqual(['web fragment', '(wf)']);
 		expect(await page.locator('.headline').innerText()).toBe(
-			'native and web fragment start to diverge in Cart#render: native calls renderInDocument, but web fragment calls renderInShadow.',
+			'native and web fragment executions start to diverge in Cart#render: native calls renderInDocument, but web fragment calls renderInShadow.',
 		);
 		// The text of both lines starts at the same place.
 		expect(await page.locator('#finding-1 .change').allTextContents()).toEqual([

@@ -194,7 +194,7 @@ describe('formatText', () => {
 		])('%s', (sentence, finding) => {
 			expect(line('what', finding)).toBe(sentence);
 			const [, place, difference] = /^In (.*?), (.*)$/.exec(sentence)!;
-			expect(line('summary', finding)).toBe(`A and B start to diverge in ${place}: ${difference}.`);
+			expect(line('summary', finding)).toBe(`A and B executions start to diverge in ${place}: ${difference}.`);
 			if (!line('what', finding)!.startsWith('In `load`, A calls `parse` once')) {
 				expect(line('what', { ...finding, scope: 'some-point' })).toBe(`At some point in ${place}, ${difference}`);
 			}
@@ -317,7 +317,7 @@ describe('formatText', () => {
 		report.b.label = 'as a web fragment';
 		const text = formatText(report, { recordings });
 		expect(text).toContain(
-			'summary: "native" and "as a web fragment" start to diverge in `r#render`: "native" calls `r#render > function 2`, but "as a web fragment" calls `r#render > function 1`.',
+			'summary: "native" and "as a web fragment" executions start to diverge in `r#render`: "native" calls `r#render > function 2`, but "as a web fragment" calls `r#render > function 1`.',
 		);
 		expect(text).toContain('\na: native, 5 recordings, ');
 		const sentences = text.match(/^(?:summary|details| {2}(?:what|doubt|counts|next)): .*/gm)!;

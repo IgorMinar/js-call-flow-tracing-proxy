@@ -44,7 +44,7 @@ export function headline(report: DiffReport): Phrase {
 			return [["These recordings don't give a clear answer yet.", ...report.notes.slice(0, 1)].join(' ')];
 		case 'diverged':
 			if (!first) return phrase`${A} and ${B} ran differently.`;
-			return phrase`${A} and ${B} start to diverge ${scopeOf(first)}: ${difference(first)}.`;
+			return phrase`${A} and ${B} executions start to diverge ${scopeOf(first)}: ${difference(first)}.`;
 	}
 }
 
