@@ -1,4 +1,4 @@
-execution comparison, text format 1
+Callamity execution comparison report, text format 1
 verdict: inconclusive
 summary: These recordings don't give a clear answer yet. There is only one recording of A. Record at least 3 of each version to tell real differences from noise.
 details: Compared 1 recording of A with 5 of B.

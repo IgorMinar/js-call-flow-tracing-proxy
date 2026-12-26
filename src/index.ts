@@ -2,7 +2,7 @@
  * Records how a web application executes, and finds the place where two versions of it diverge.
  *
  * ```ts
- * import { compareRecordings, formatText, readRecording, recordBoth } from 'js-call-flow-tracing-proxy';
+ * import { compareRecordings, formatText, readRecording, recordBoth } from 'callamity';
  *
  * const folders = await recordBoth({ a: 'http://localhost:3000', b: 'http://localhost:4000', out: 'recordings' });
  * const a = folders.a.map(readRecording);

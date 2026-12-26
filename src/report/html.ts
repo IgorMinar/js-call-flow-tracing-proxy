@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { DiffReport } from '../diff/types.ts';
+import { TOOL_TITLE } from '../tool.ts';
 import type { Recording } from '../trace/types.ts';
 import { renderReport } from './html-client.ts';
 import { type EditorOptions, ReportDataBuilder, type TreeLine } from './html-data.ts';
 import { STYLE } from './html-style.ts';
+import { INLINE_LOGO, LOGO } from './logo.ts';
 import { ReportView } from './report-view.ts';
 
 export type { EditorOptions, TreeLine } from './html-data.ts';
@@ -46,6 +48,8 @@ export function formatHtml(report: DiffReport, options: HtmlReportOptions = {}):
 		"default-src 'none'",
 		`script-src '${sha256(script)}'`,
 		`style-src '${sha256(style)}'`,
+		// The icon of the tab. An image in the page itself can't send anything.
+		'img-src data:',
 		"base-uri 'none'",
 		"form-action 'none'",
 	].join('; ');
@@ -57,11 +61,12 @@ export function formatHtml(report: DiffReport, options: HtmlReportOptions = {}):
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Comparison of two versions</title>
+<title>${TOOL_TITLE} execution comparison report</title>
+<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(LOGO)}">
 <style>${style}</style>
 </head>
 <body>
-<header></header>
+<header>${INLINE_LOGO}</header>
 <main><noscript>Turn on JavaScript to see this report.</noscript></main>
 <script type="application/json" id="data">${embeddedJson(data)}</script>
 <script>${script}</script>

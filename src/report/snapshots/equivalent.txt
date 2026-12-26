@@ -1,4 +1,4 @@
-execution comparison, text format 1
+Callamity execution comparison report, text format 1
 verdict: equivalent
 summary: A and B made the same calls.
 details: Compared 5 recordings of A with 5 of B.

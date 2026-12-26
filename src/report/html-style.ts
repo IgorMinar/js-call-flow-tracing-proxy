@@ -33,6 +33,9 @@ body {
 	overflow-wrap: anywhere;
 }
 header {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	column-gap: 1.1rem;
 	padding: 1.5rem 0 1.25rem;
 	border-bottom: 1px solid var(--line);
 }
@@ -44,7 +47,21 @@ header .kind {
 	font-weight: 600;
 }
 header .sides {
+	grid-column: 1 / -1;
 	margin: 1.25rem 0 0;
+}
+.logo {
+	width: 5rem;
+	height: 5rem;
+}
+.logo .a {
+	stroke: var(--a);
+}
+.logo .b {
+	stroke: var(--b);
+}
+.logo .start {
+	fill: var(--text);
 }
 h1 {
 	margin: 0 0 0.15rem;

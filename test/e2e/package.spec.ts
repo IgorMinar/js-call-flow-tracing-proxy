@@ -10,7 +10,7 @@ import { startApp } from './app-server.ts';
 import { useTemporaryFolder } from './temporary-folder.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const NAME = 'js-call-flow-tracing-proxy';
+const NAME = 'callamity';
 const TIMEOUT = 60_000;
 /** What `pnpm pack` needs, without a build. */
 const SOURCES = [

@@ -6,7 +6,7 @@ Please follow our [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 ## Found a bug, or missing a feature?
 
-Search the [issues](https://github.com/IgorMinar/js-call-flow-tracing-proxy/issues) first, and [open a new one](https://github.com/IgorMinar/js-call-flow-tracing-proxy/issues/new/choose) if yours isn't there.
+Search the [issues](https://github.com/IgorMinar/callamity/issues) first, and [open a new one](https://github.com/IgorMinar/callamity/issues/new/choose) if yours isn't there.
 
 - For a **bug**, add a minimal reproduction. A small page that shows the problem is ideal.
 - For a **major feature**, outline your proposal in an issue before you write code, so that we can agree on the design.

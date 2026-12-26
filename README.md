@@ -1,11 +1,11 @@
-# JavaScript Call Flow Tracing Proxy
+# <img src="docs/logo.svg" alt="" width="36" height="36"> Callamity
 
 Records how a web application executes, and finds the place where two versions of it diverge.
 
 Does your application behave differently with a new framework, after an upgrade, or after a refactoring? This tool records every function call in both versions, and points to the place to look at first. It records each version several times, and leaves out what also changes between two recordings of the same version, such as the order of two responses.
 
 ```sh
-js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000
+callamity compare http://localhost:3000 http://localhost:4000
 ```
 
 ```
@@ -30,22 +30,22 @@ It needs no changes to the application. A proxy instruments the JavaScript on it
 ## Install
 
 > [!NOTE]
-> The first version isn't on npm yet, and its name and commands can still change.
+> The first version isn't on npm yet, and its commands can still change.
 
 Until then, build the package yourself. You need pnpm 12, and a current Node.js 22, 24 or 26:
 
 ```sh
-git clone https://github.com/IgorMinar/js-call-flow-tracing-proxy.git
-cd js-call-flow-tracing-proxy
+git clone https://github.com/IgorMinar/callamity.git
+cd callamity
 pnpm install
-pnpm pack        # creates js-call-flow-tracing-proxy-0.0.0.tgz
+pnpm pack        # creates callamity-0.0.0.tgz
 ```
 
 Install it in the project of your application, and run it there:
 
 ```sh
-npm install --save-dev ../js-call-flow-tracing-proxy/js-call-flow-tracing-proxy-0.0.0.tgz
-npx js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000
+npm install --save-dev ../callamity/callamity-0.0.0.tgz
+npx callamity compare http://localhost:3000 http://localhost:4000
 ```
 
 - With pnpm, use `pnpm add --save-dev` and `pnpm exec`. In the root of a workspace, `pnpm add` also needs `--workspace-root`.
@@ -68,7 +68,7 @@ export default async (page) => {
 ```
 
 ```sh
-js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --scenario checkout.mjs --html report.html
+callamity compare http://localhost:3000 http://localhost:4000 --scenario checkout.mjs --html report.html
 ```
 
 - `--html <file>` writes a report that works offline, and `--title Checkout` gives it a heading.
@@ -83,7 +83,7 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
 `--explain` goes one step further. If the versions diverge, it runs both again, and compares the values of the expressions in the functions around the first differences: variables, properties, conditions, and what calls returned.
 
 ```sh
-js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --explain
+callamity compare http://localhost:3000 http://localhost:4000 --explain
 ```
 
 ```
@@ -169,7 +169,7 @@ An error that nobody caught in only one of the versions makes the result inconcl
 ## File an issue
 
 ```sh
-js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --explain --issues issues.md
+callamity compare http://localhost:3000 http://localhost:4000 --explain --issues issues.md
 ```
 
 `issues.md` then has a bug report for each likely bug: what each version does, the values that differ, the start of a test, the source code, and how the code got there. The HTML report has a button that copies the same text for any finding that isn't a result of another one.
@@ -179,10 +179,10 @@ Read it before you publish it, because it contains code, URLs and values of the 
 ## Record now, compare later
 
 ```sh
-js-call-flow-tracing-proxy record http://localhost:3000 --label before --runs 5
+callamity record http://localhost:3000 --label before --runs 5
 # change the application
-js-call-flow-tracing-proxy record http://localhost:3000 --label after --runs 5
-js-call-flow-tracing-proxy diff recordings/before recordings/after
+callamity record http://localhost:3000 --label after --runs 5
+callamity diff recordings/before recordings/after
 ```
 
 ## See what ran
@@ -190,7 +190,7 @@ js-call-flow-tracing-proxy diff recordings/before recordings/after
 `show` prints a recording as a tree of function calls. The execution tree has everything in the order in which it ran. The causal tree has each callback at the place that asked for it, whenever it ran.
 
 ```sh
-js-call-flow-tracing-proxy show recordings/before/1 --tree causal
+callamity show recordings/before/1 --tree causal
 ```
 
 ## Record your own browser
@@ -198,15 +198,15 @@ js-call-flow-tracing-proxy show recordings/before/1 --tree causal
 `proxy` records a browser that you use yourself, until you press Ctrl+C. It prints how to connect the browser.
 
 ```sh
-js-call-flow-tracing-proxy proxy http://localhost:3000
+callamity proxy http://localhost:3000
 ```
 
-`js-call-flow-tracing-proxy <command> --help` describes all options.
+`callamity <command> --help` describes all options.
 
 ## Use it from code
 
 ```ts
-import { compareRecordings, formatText, readRecording, recordBoth } from 'js-call-flow-tracing-proxy';
+import { compareRecordings, formatText, readRecording, recordBoth } from 'callamity';
 
 const folders = await recordBoth({ a: 'http://localhost:3000', b: 'http://localhost:4000', out: 'recordings' });
 const a = folders.a.map(readRecording);

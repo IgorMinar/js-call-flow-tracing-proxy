@@ -79,7 +79,7 @@ describe.each([
 			'A and B executions start to diverge in Cart#render: A calls renderInDocument, but B calls renderInShadow.',
 		);
 		expect(await headings(page)).toEqual([
-			'Execution comparison report',
+			'Callamity execution comparison report',
 			'A shop.example',
 			'B shop.example',
 			'Summary Different',
@@ -93,7 +93,7 @@ describe.each([
 			'Source files',
 		]);
 		expect(await page.locator('header').innerText()).toMatch(
-			/^Execution comparison report\n+.* 2026 at .* \u00B7 js-call-flow-tracing-proxy \d/,
+			/^Callamity execution comparison report\n+.* 2026 at .* \u00B7 version \d/,
 		);
 		expect(await page.locator('.headline').innerText()).toBe(await page.title());
 		expect(await page.locator('#finding-1 .change').allInnerTexts()).toEqual([
@@ -158,7 +158,7 @@ describe.each([
 	it('is short when nothing differs, and explains when there is no clear answer', async () => {
 		let page = await open(equivalentReport(), {});
 		expect(await headings(page)).toEqual([
-			'Execution comparison report',
+			'Callamity execution comparison report',
 			'A shop.example',
 			'B shop.example',
 			'Summary No difference',
@@ -225,7 +225,7 @@ describe.each([
 		const page = await open(report, { recordings, trees: shopTrees(), title: 'Shop <v2>' });
 		expect((await headings(page)).slice(0, 3)).toEqual(['Shop <v2>', 'native', 'web fragment (wf)']);
 		expect(await page.title()).toMatch(/^Shop <v2>: native and web fragment executions start to diverge/);
-		expect(await page.locator('header').innerText()).toMatch(/^Shop <v2>\n+Execution comparison report\n/);
+		expect(await page.locator('header').innerText()).toMatch(/^Shop <v2>\n+Callamity execution comparison report\n/);
 		expect(await page.locator('header .version.b').allInnerTexts()).toEqual(['web fragment', '(wf)']);
 		expect(await page.locator('.headline').innerText()).toBe(
 			'native and web fragment executions start to diverge in Cart#render: native calls renderInDocument, but web fragment calls renderInShadow.',

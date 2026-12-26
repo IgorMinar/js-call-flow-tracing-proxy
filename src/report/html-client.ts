@@ -1109,23 +1109,25 @@ export function renderReport(data: ReportData): void {
 		);
 	}
 
-	const REPORT_NAME = 'Execution comparison report';
+	const REPORT_NAME = 'Callamity execution comparison report';
 	const verdicts = { equivalent: 'No difference', diverged: 'Different', inconclusive: 'No clear answer' };
 	document.title = (data.title ? `${data.title}: ` : '') + plainText(data.headline);
 	const about = [
 		data.recordedAt !== undefined &&
 			new Date(data.recordedAt).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' }),
-		data.tool,
+		data.version,
 	].filter(Boolean);
 	document
 		.querySelector('header')!
 		.append(
-			...[
+			el(
+				'div',
+				{},
 				el('h1', {}, data.title ?? REPORT_NAME),
 				data.title !== undefined && el('p', { class: 'kind' }, REPORT_NAME),
 				el('p', { class: 'muted' }, about.join(' \u00B7 ')),
-				el('div', { class: 'sides' }, modeSummary('a'), modeSummary('b')),
-			].filter((child) => child !== false),
+			),
+			el('div', { class: 'sides' }, modeSummary('a'), modeSummary('b')),
 		);
 	const summary = el(
 		'section',

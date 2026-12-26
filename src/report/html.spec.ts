@@ -35,6 +35,7 @@ describe('formatHtml', () => {
 			"default-src 'none'",
 			`script-src ${hashOf('script')}`,
 			`style-src ${hashOf('style')}`,
+			'img-src data:',
 			"base-uri 'none'",
 			"form-action 'none'",
 		]);

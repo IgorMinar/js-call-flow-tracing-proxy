@@ -2,7 +2,7 @@
 import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep } from '../diff/types.ts';
 import type { Recording } from '../trace/types.ts';
 import { parseLabel } from '../trace/default-label.ts';
-import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
+import { TOOL_TITLE, TOOL_VERSION } from '../tool.ts';
 import { formatPlace, printable, ReportView } from './report-view.ts';
 import { count, describeCause, describeTooLate, headline, isPlace, isVersion, type Phrase, sides } from './wording.ts';
 
@@ -98,7 +98,7 @@ export function formatIssue(report: DiffReport, view: ReportView, finding: Findi
 	lines.push(
 		`- ${versions.a}: ${inlineCode(printable(report.a.url))}`,
 		`- ${versions.b}: ${inlineCode(printable(report.b.url))}`,
-		`- Found with ${TOOL_NAME} ${TOOL_VERSION}, in ${recordings}`,
+		`- Found with ${TOOL_TITLE} ${TOOL_VERSION}, in ${recordings}`,
 	);
 	return `${lines.join('\n')}\n`;
 }

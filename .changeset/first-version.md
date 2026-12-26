@@ -1,5 +1,5 @@
 ---
-'js-call-flow-tracing-proxy': minor
+'callamity': minor
 ---
 
 feat: record how a web application executes, and find where two versions of it diverge
@@ -7,7 +7,7 @@ feat: record how a web application executes, and find where two versions of it d
 The first version. It records every function call of an application in two versions, for example with and without a framework, and points to the first call that differs. What also changes between two recordings of the same version, such as the order of two responses, is left out. The application needs no changes, because a proxy instruments its JavaScript on the way to the browser.
 
 ```sh
-js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --html report.html
+callamity compare http://localhost:3000 http://localhost:4000 --html report.html
 ```
 
 - `compare` records both versions and reports where they diverge. The exit code is 0 if they are equivalent, 1 if they diverge, 2 after an error, and 3 if the result is inconclusive.
@@ -26,7 +26,7 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
 The same is available from code:
 
 ```ts
-import { compareRecordings, readRecording, recordBoth } from 'js-call-flow-tracing-proxy';
+import { compareRecordings, readRecording, recordBoth } from 'callamity';
 
 const { a, b } = await recordBoth({ a: 'http://localhost:3000', b: 'http://localhost:4000', out: 'recordings' });
 const report = compareRecordings(a.map(readRecording), b.map(readRecording));

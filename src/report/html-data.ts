@@ -19,7 +19,7 @@ import {
 	printableCode,
 	ReportView,
 } from './report-view.ts';
-import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
+import { TOOL_VERSION } from '../tool.ts';
 import { formatIssue } from './issue.ts';
 import {
 	describeCause,
@@ -72,7 +72,7 @@ export interface ReportData {
 	details: RichText;
 	/** When the first recording started, as an ISO date. */
 	recordedAt?: string;
-	tool: string;
+	version: string;
 	modes: { a: ModeData; b: ModeData };
 	notes: string[];
 	functions: FunctionData[];
@@ -244,7 +244,7 @@ export class ReportDataBuilder {
 			headline: this.#text(headline(report)),
 			details: this.#text(verdictDetails(report)),
 			...(this.#view.recordedAt && { recordedAt: this.#view.recordedAt }),
-			tool: `${TOOL_NAME} ${TOOL_VERSION}`,
+			version: `version ${TOOL_VERSION}`,
 			modes: {
 				a: mode(report.a, versions.a, versions.short.a),
 				b: mode(report.b, versions.b, versions.short.b),

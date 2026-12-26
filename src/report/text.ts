@@ -6,7 +6,7 @@
  * like a line of the report, because control characters are escaped as `\u{…}`.
  *
  * ```
- * execution comparison, text format 1
+ * Callamity execution comparison report, text format 1
  * verdict: equivalent | diverged | inconclusive
  * summary: the verdict in one sentence, and the first reason if it's inconclusive
  * details: what the verdict is based on
@@ -139,7 +139,7 @@ class TextReport {
 	#header(): void {
 		const { verdict, a, b, notes } = this.#report;
 		this.#lines.push(
-			'execution comparison, text format 1',
+			'Callamity execution comparison report, text format 1',
 			`verdict: ${verdict}`,
 			`summary: ${this.#sentence(headline(this.#report))}`,
 			`details: ${this.#sentence(verdictDetails(this.#report))}`,

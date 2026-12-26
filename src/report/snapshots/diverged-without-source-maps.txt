@@ -1,4 +1,4 @@
-execution comparison, text format 1
+Callamity execution comparison report, text format 1
 verdict: diverged
 summary: A and B executions start to diverge in `r#render`: A calls `r#render > function 2`, but B calls `r#render > function 1`.
 details: Comparing 5 recordings of A with 5 of B found 10 more differences: 9 likely bugs and 1 likely side effect. 2 parts of the code ran in a different order. 2 calls always happened more often in one of the versions. Ignored 2 differences that can be noise, because recordings of the same version also differ there or in other repeated code.

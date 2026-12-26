@@ -1,16 +1,16 @@
 {
-	"name": "js-call-flow-tracing-proxy",
+	"name": "callamity",
 	"version": "0.0.0",
 	"private": true,
-	"description": "JavaScript Call Flow Tracing Proxy — instruments client-side JavaScript and generates a function call flow trace.",
+	"description": "Records how a web application executes, and finds the place where two versions of it diverge.",
 	"license": "MIT",
 	"author": "Igor Minar <i@igor.dev> (https://igor.dev)",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/IgorMinar/js-call-flow-tracing-proxy.git"
+		"url": "git+https://github.com/IgorMinar/callamity.git"
 	},
 	"bin": {
-		"js-call-flow-tracing-proxy": "./dist/cli.js"
+		"callamity": "./dist/cli.js"
 	},
 	"files": [
 		"dist"

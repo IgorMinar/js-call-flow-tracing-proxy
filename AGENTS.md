@@ -1,10 +1,10 @@
-# JavaScript Call Flow Tracing Proxy: guide for AI coding agents
+# Callamity: guide for AI coding agents
 
 This file gives AI coding agents (Claude Code, Codex, Copilot, Cursor and others) the context a new contributor would need. Humans should read [CONTRIBUTING.md](./CONTRIBUTING.md) first; everything here is consistent with it. The standards are the same as in [Web Fragments](https://github.com/web-fragments/web-fragments), where this project started, except that this project uses Oxfmt and Oxlint.
 
 ## What this project is
 
-A proxy that instruments client-side JavaScript on its way to the browser, records an application's execution, and compares recordings of the same application in two modes to pinpoint where the executions diverge. It needs no changes to the application, and works in Chromium, Firefox and WebKit.
+The package and the command are called `callamity`. It is a proxy that instruments client-side JavaScript on its way to the browser, records an application's execution, and compares recordings of the same application in two modes to pinpoint where the executions diverge. It needs no changes to the application, and works in Chromium, Firefox and WebKit.
 
 Read [docs/design/1-alternatives.md](./docs/design/1-alternatives.md) for the reasons behind the design, and [docs/design/2-architecture.md](./docs/design/2-architecture.md) for the parts and the contracts between them.
 

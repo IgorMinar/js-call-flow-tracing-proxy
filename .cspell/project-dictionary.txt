@@ -45,3 +45,6 @@ worklets
 xlink
 yuku
 Zstandard
+Callamity
+linecap
+linejoin
