@@ -1,6 +1,6 @@
 {
 	"name": "callamity",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Records how a web application executes, and finds the place where two versions of it diverge.",
 	"keywords": [
 		"debugging",

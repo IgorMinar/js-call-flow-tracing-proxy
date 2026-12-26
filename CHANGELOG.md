@@ -1,5 +1,13 @@
 # callamity
 
+## 0.1.1
+
+### Patch Changes
+
+- [`bd3508b`](https://github.com/IgorMinar/callamity/commit/bd3508b8b2b66a6801f55eb5b0dad2e420f65b7f) Thanks [@IgorMinar](https://github.com/IgorMinar)! - Hide the helpers for object spread and rest that esbuild adds to an application, also when they are minified
+
+  Angular and Vite applications that are built for older browsers have them. A difference in such a helper counted as a difference in the application's own code, so the report left out the differences between libraries, and with them sometimes the actual cause.
+
 ## 0.1.0
 
 ### Minor Changes
