@@ -16,8 +16,8 @@
  * warning in a: something that makes a recording less faithful    (any number of lines, also `in b`)
  * about: how to read the names in this report
  *
- * #1 KIND, start here                                             (one block for each finding, most important first, and
- *                                                                  the probable results of others last)
+ * #1 KIND, start here                                             (one block for each finding, most important first, then
+ *                                                                  the ones with a doubt, then probable results of others)
  *   what: the difference in one sentence
  *   in: the function in which the versions diverge
  *   changed: where it is in the other version                     (only when it has other code there)
@@ -26,6 +26,8 @@
  *   b: what B calls                                               (the same)
  *   error: the name and the message of an exception               (only for `outcome`)
  *   leads to: #N, and the exception that it is about              (only when the finding probably caused one)
+ *   too late: why the listener never ran                          (only when its event had already happened)
+ *   doubt: why it's probably no bug                               (only when there's a reason)
  *   in loop: what repeats this code                               (only when it's repeated)
  *   counts: how often each version does this in the function      (only in loops, and if both versions do it)
  *   places: number of places with the same difference             (only when there are several)
@@ -39,7 +41,8 @@
  *       a: the values that only A has. Without any, all of A's    (several with `or` between them)
  *       b: the same for B
  *       starts here: when what it's computed from is the same     (only then)
- *   test: the start of a test for testharness.js                  (only when one of the values doesn't need the application)
+ *   test: the start of a test for testharness.js                  (only with `too late`, or when one of the values doesn't
+ *                                                                  need the application)
  *     | lines of code
  *   next: what to look at
  *
@@ -63,8 +66,10 @@ import {
 	count,
 	describeCause,
 	describeCounts,
+	describeDoubt,
 	describeLoop,
 	describeRepeat,
+	describeTooLate,
 	errorAfter,
 	headline,
 	nextStep,
@@ -165,6 +170,10 @@ class TextReport {
 			...(error === undefined ? [] : [`  error: ${printable(error, 1000)}`]),
 			...(later ? [`  leads to: #${later.finding + 1}, ${printable(later.error, 1000)}`] : []),
 		);
+		const tooLate = describeTooLate(finding);
+		if (tooLate) this.#lines.push(`  too late: ${tooLate}`);
+		const doubt = describeDoubt(finding);
+		if (doubt) this.#lines.push(`  doubt: ${doubt}`);
 		const loop = describeLoop(finding);
 		if (loop) this.#lines.push(`  in loop: ${loop}`);
 		const counts = describeCounts(finding);
@@ -178,6 +187,7 @@ class TextReport {
 			this.#lines.push(`  source in ${source.source.side}: ${source.source.file}`, ...this.#excerpt(source.lines));
 		}
 		this.#values(finding);
+		this.#test(finding);
 		this.#lines.push(
 			`  next: ${this.#sentence(nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding)))}`,
 		);
@@ -191,7 +201,10 @@ class TextReport {
 			this.#lines.push(`    \`${expression}\` (${place})`, `      a: ${a}`, `      b: ${b}`);
 			if (startsHere) this.#lines.push("      starts here: what it's computed from is the same in both");
 		}
-		const test = printed.find(({ test }) => test)?.test;
+	}
+
+	#test(finding: Finding): void {
+		const test = this.#view.draftedTest(finding);
 		if (test) {
 			this.#lines.push(
 				'  test: the start of one for testharness.js, which can need more of the page',

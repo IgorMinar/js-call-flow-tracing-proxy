@@ -72,6 +72,7 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
 ```
 
 - `--html <file>` writes a report that works offline, and `--json` prints everything for other tools.
+- `--issues <file>` writes a bug report in Markdown for each likely bug, see [File an issue](#file-an-issue).
 - `--transparent <pattern>` hides code, such as a library that only one version has. What it calls counts as called by its caller. The pattern is a part of the URL, or of the path in a source map: `--transparent node_modules/react`. If only one version loads a script, the report suggests a pattern for it, unless it would also hide code of the other version. For [Web Fragments](https://web-fragments.dev), use `--preset web-fragments`.
 - `--browser firefox`, `webkit` or `chrome` records another browser. `chrome` is the installed Google Chrome, always with a temporary profile.
 
@@ -102,6 +103,8 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
 
 "Starts here" means that the inputs of the expression are the same in both versions, but its result isn't. That is usually the browser API, or the framework around it, that behaves differently. If the expression doesn't need anything from the application, the report has the start of a test for [testharness.js](https://web-platform-tests.org/writing-tests/testharness.html), which is what web-platform-tests use.
 
+With a scenario, the user also waits before each step this time, and between moving the mouse to a button and clicking it. A difference that is gone then is a race with the user, and the report says so.
+
 The report then contains real values, such as texts and URLs. The recordings with the values are deleted right away.
 
 The exit code tells scripts and AI agents what happened:
@@ -118,7 +121,7 @@ The exit code tells scripts and AI agents what happened:
 
 ## Read the report
 
-The first finding is the place to start. Findings in your own code come before those in libraries, and the ones that are probably a result of another one come last. A finding is about one place. If it starts with "In some calls of" or "At some point in", the other version does the same elsewhere in that function. If a function that behaves differently also has other code in the other version, the report says so. If the application has source maps, the report shows names and positions in your source files.
+The first finding is the place to start. Findings in your own code come before those in libraries. Then come the ones that are probably no bugs, with the reason under `doubt`, and last the ones that are probably a result of another one. A finding is about one place. If it starts with "In some calls of" or "At some point in", the other version does the same elsewhere in that function. If a function that behaves differently also has other code in the other version, the report says so. If the application has source maps, the report shows names and positions in your source files.
 
 These make two versions diverge, if they show up in every recording:
 
@@ -128,13 +131,34 @@ These make two versions diverge, if they show up in every recording:
 - A listener runs inside of a call in one version, for example because that call causes the event, and on its own in the other.
 - A `catch` block runs in only one version. The report has the error that it caught.
 
-These don't:
+If a listener for `load`, `DOMContentLoaded` or `pageshow` never runs because the event had already happened when it was added, the report says that too, and has the start of a test:
+
+```
+  too late: in B, `load` had already happened when the listener was added
+```
+
+There are two reasons for a `doubt`. They don't change the verdict or the exit code, and it's still up to you to decide:
+
+- **Only B loads this script.** It's often the framework or the page around the application. To hide it, use `--transparent`.
+- **It doesn't happen when the user waits before each step.** That's a race, which a fast user can still cause. The tool only knows this with `--explain` and a scenario.
+
+These don't make two versions diverge:
 
 - **The order in which responses, timers and events arrive.** It's different in every recording.
 - **How often something repeats that depends on time**, such as a timer, or a loop that waits for a server. If the numbers are always different, the report lists them under "different number of repeats".
 - **Small differences in the number of calls** need at least five recordings of each version. With fewer, the result is inconclusive, because it could be a coincidence.
 
 An error that nobody caught in only one of the versions makes the result inconclusive, even if all calls are the same.
+
+## File an issue
+
+```sh
+js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --explain --issues issues.md
+```
+
+`issues.md` then has a bug report for each likely bug: what each version does, the values that differ, the start of a test, the source code, and how the code got there. The HTML report has a button that copies the same text for any finding that isn't a result of another one.
+
+Read it before you publish it, because it contains code, URLs and values of the application. The tool can't know what is intended, and it doesn't look for the reason inside of a framework. The test comes from the recordings, and never ran.
 
 ## Record now, compare later
 

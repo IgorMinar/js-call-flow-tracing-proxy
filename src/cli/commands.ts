@@ -36,7 +36,7 @@ const compareCommand: Command = {
 		{
 			name: 'explain',
 			description:
-				'When the versions diverge, run both again, and show the values that differ in the functions around the first differences. The report then contains real values of the application, such as texts and URLs.',
+				'When the versions diverge, run both again, and show the values that differ in the functions around the first differences. With a scenario, the user waits before each step this time, which shows the differences that are only a race. The report then contains real values of the application, such as texts and URLs.',
 		},
 		...CONTENT_OPTIONS,
 		...REPORT_OPTIONS,
@@ -56,9 +56,10 @@ const compareCommand: Command = {
 		terminal.stderr.write(`The recordings are in ${path.join(out, 'a')} and ${path.join(out, 'b')}\n`);
 		if (!args.has('explain')) return report(folders.a, folders.b, reportOptions, terminal);
 		const explainRuns = Math.min(runs ?? DEFAULT_RUNS, EXPLAIN_RUNS);
-		return report(folders.a, folders.b, reportOptions, terminal, (focus) => {
+		return report(folders.a, folders.b, reportOptions, terminal, (focus, comparePaused) => {
 			terminal.stderr.write('The versions diverge. Running them again to compare the values there\n');
-			return observeBoth({ ...both, runs: explainRuns }, focus);
+			// Without a scenario, there is no user who could wait.
+			return observeBoth({ ...both, runs: explainRuns }, focus, options.scenario && comparePaused);
 		});
 	},
 };

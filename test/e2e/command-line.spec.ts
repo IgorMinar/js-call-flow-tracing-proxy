@@ -151,6 +151,59 @@ start();`;
 		},
 	);
 
+	it('tells likely bugs from races, and writes an issue for each', { timeout: TIMEOUT }, async () => {
+		// In B, a fast click comes before what the mouse starts is done. And B loads its script too late.
+		const page = (
+			script: string,
+			delay: number,
+		): string => `<!doctype html><body data-delay="${delay}"><button>Open</button><script>
+			const button = document.querySelector('button');
+			const { delay } = document.body.dataset;
+			let isReady = delay === '0';
+			function warm() { setTimeout(function ready() { isReady = true; }, delay); }
+			function open() { if (isReady) show(); else wait(); }
+			function show() {}
+			function wait() {}
+			button.addEventListener('mouseover', warm);
+			button.addEventListener('click', open);
+		</script>${script}`;
+		const app = { '/app.js': { body: 'function start() {} addEventListener("load", start);' } };
+		const late = `<script>addEventListener('load', () => setTimeout(() => {
+			document.body.append(Object.assign(document.createElement('script'), { src: '/app.js' }));
+		}))</script>`;
+		const [a, b] = await Promise.all([
+			startOrigin({ '/': { body: page('<script src="/app.js"></script>', 0) }, ...app }),
+			startOrigin({ '/': { body: page(late, 200) }, ...app }),
+		]);
+		cleanups.push(
+			() => a!.close(),
+			() => b!.close(),
+		);
+		const scenario = inFolder('click.mjs');
+		await writeFile(scenario, `export default (page) => page.click('button');`);
+		const issues = inFolder('issues.md');
+		const urls = [a, b].map((origin) => `http://localhost:${origin!.port}/`);
+		const options = [
+			'--scenario',
+			scenario,
+			'--explain',
+			'--runs',
+			'3',
+			'--issues',
+			issues,
+			'--out',
+			inFolder('races'),
+		];
+		const { stdout, exitCode } = await run('compare', ...urls, ...options);
+
+		expect(exitCode).toBe(1);
+		expect(stdout).toContain('\n  too late: in B, `load` had already happened when the listener was added\n');
+		expect(stdout).toMatch(/what: In `open`, .*\n(?: {2}.*\n)*? {2}doubt: it doesn't happen when the user waits/);
+		const written = await readFile(issues, 'utf8');
+		expect(written).toContain(', A and B both schedule `start`, but it runs only in A\n');
+		expect(written).not.toContain('`open`');
+	});
+
 	it('records, compares and shows in separate steps', { timeout: TIMEOUT }, async () => {
 		const app = await startWidgets();
 		const [before, after] = [inFolder('before'), inFolder('after')];

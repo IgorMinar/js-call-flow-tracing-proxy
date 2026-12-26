@@ -3,6 +3,7 @@ import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep, ValueDiff
 import type { Recording } from '../trace/types.ts';
 import { type ExcerptLine, type ExcerptOptions, excerpt, findCalls, type SourceRange } from './excerpts.ts';
 import { RecordedSources, type SourceText, TOP_LEVEL } from './source-maps.ts';
+import { draftListenerTest } from './test-draft.ts';
 import { describeFinding, type Phrase } from './wording.ts';
 
 /** A position in a file, in the words of the report. */
@@ -42,8 +43,6 @@ export interface PrintableValues {
 	a: string;
 	b: string;
 	startsHere: boolean;
-	/** The lines of a test. */
-	test?: string[];
 }
 
 /** The path of a script file. The characters are harmless in a shell, which people copy the path to. */
@@ -130,15 +129,20 @@ export class ReportView {
 	}
 
 	/** An expression with other values in the other version, ready to print. */
-	valueDifference({ expression, in: fn, location, a, b, startsHere, test }: ValueDifference): PrintableValues {
+	valueDifference({ expression, in: fn, location, a, b, startsHere }: ValueDifference): PrintableValues {
 		return {
 			expression: printable(expression.replaceAll(/\s+/g, ' ')),
 			place: formatPlace(this.place({ ...fn, location })),
 			a: a.map((value) => printable(value)).join(' or '),
 			b: b.map((value) => printable(value)).join(' or '),
 			startsHere,
-			...(test === undefined ? {} : { test: test.split('\n').map(printableCode) }),
 		};
+	}
+
+	/** The start of a test for testharness.js, as lines that are ready to print. */
+	draftedTest({ values = [], tooLate }: Finding): string[] | undefined {
+		const test = tooLate ? draftListenerTest(tooLate) : values.find((value) => value.test !== undefined)?.test;
+		return test?.split('\n').map(printableCode);
 	}
 
 	/** Where the function is in the script that the browser received. */

@@ -121,6 +121,19 @@ export function draftTest(
 	return lines.join('\n');
 }
 
+/** Writes a test that times out in the version whose listener came too late. */
+export function draftListenerTest({ in: version, event }: { in: 'a' | 'b'; event: string }): string {
+	const target = event === 'DOMContentLoaded' ? 'document' : 'window';
+	const other = version === 'a' ? 'B' : 'A';
+	return [
+		'async_test((t) => {',
+		`\t// ${other}: the listener runs, ${version.toUpperCase()}: ${event} has already happened`,
+		'\t// Run this in a script that the page loads in the same way as the script of the application.',
+		`\t${target}.addEventListener('${event}', t.step_func_done());`,
+		`}, '${event} happens after the script has run');`,
+	].join('\n');
+}
+
 function isSameRange(x: { start: number; end: number }, y: { start: number; end: number }): boolean {
 	return x.start === y.start && x.end === y.end;
 }

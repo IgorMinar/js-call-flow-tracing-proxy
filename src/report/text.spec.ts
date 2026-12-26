@@ -51,6 +51,18 @@ describe('formatText', () => {
 		expect(formatText(divergedReport(), { maxFindings: Infinity })).not.toContain('left out');
 	});
 
+	it('says why a listener never ran, and why a finding is probably no bug', () => {
+		const late = formatText(reportWith({ kind: 'not-fired', tooLate: { in: 'b', event: 'load' } }));
+		expect(late).toContain('\n  too late: in B, `load` had already happened when the listener was added\n');
+		expect(late).toContain("\n    | \twindow.addEventListener('load', t.step_func_done());\n");
+		expect(late).toMatch(/next: Open .*, and find out why B adds .* so late, or why `load` happens so early there\./);
+
+		const race = formatText(reportWith({ doubt: 'timing' }));
+		expect(race).toContain('Found 1 difference in 5 recordings of A and 5 of B. 1 of them is probably no bug.');
+		expect(race).toContain("\n  doubt: it doesn't happen when the user waits before each step, so it's a race");
+		expect(formatText(reportWith({ doubt: 'extra-code' }))).toContain('\n  doubt: only B loads this script, so');
+	});
+
 	it('shortens a very long path in the middle', () => {
 		const path = Array.from({ length: 1000 }, (_, index) => call(named(`step${index}`)));
 		const text = formatText(reportWith({ path }));

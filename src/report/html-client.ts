@@ -182,7 +182,6 @@ export function renderReport(data: ReportData): void {
 
 	/** What `--explain` found. */
 	function valueTable(values: NonNullable<FindingData['values']>, level: 'h3' | 'h4'): Child[] {
-		const test = values.find((value) => value.test)?.test;
 		const code = (text: string): HTMLElement => el('code', {}, text);
 		return [
 			el(level, {}, 'Values that differ'),
@@ -218,12 +217,41 @@ export function renderReport(data: ReportData): void {
 					),
 				),
 			),
-			test && [
-				el(level, {}, 'Start of a test for testharness.js'),
-				el('p', { class: 'muted' }, 'It can need more of the page.'),
-				el('pre', { class: 'test' }, test.join('\n')),
-			],
 		];
+	}
+
+	function testDraft(test: string[], level: 'h3' | 'h4'): Child[] {
+		return [
+			el(level, {}, 'Start of a test for testharness.js'),
+			el('p', { class: 'muted' }, 'It can need more of the page.'),
+			el('pre', { class: 'test' }, test.join('\n')),
+		];
+	}
+
+	function issueButton(issue: string): HTMLElement {
+		const status = el('span', { role: 'status', class: 'muted' });
+		const showText = (): void => {
+			const text = el('textarea', { readonly: '', rows: '12', 'aria-label': 'Bug report in Markdown' });
+			text.value = issue;
+			container.append(text);
+			text.select();
+			status.textContent = "The browser doesn't allow it. Copy the text below.";
+		};
+		const copy = button('Copy as an issue', () => {
+			container.querySelector('textarea')?.remove();
+			// Browsers only have a clipboard for pages that they trust.
+			const clipboard = navigator.clipboard as Clipboard | undefined;
+			if (!clipboard) {
+				showText();
+				return;
+			}
+			clipboard.writeText(issue).then(() => {
+				status.textContent =
+					'Copied as Markdown. Read it before you publish it: it has code and URLs of the application.';
+			}, showText);
+		});
+		const container = el('div', { class: 'issue' }, copy, ' ', status);
+		return container;
 	}
 
 	function findingBody(finding: FindingData, level: 'h3' | 'h4'): Child[] {
@@ -258,12 +286,16 @@ export function renderReport(data: ReportData): void {
 					': ',
 					el('code', {}, finding.leadsTo.error),
 				),
+			finding.tooLate !== undefined && el('p', {}, sentence(capitalized([finding.tooLate])), '.'),
+			finding.doubt && el('p', {}, 'This is probably no bug: ', finding.doubt.reason, '.'),
 			finding.values && valueTable(finding.values, level),
+			finding.test && testDraft(finding.test, level),
 			finding.source && [el(level, {}, 'Source code'), sourceExcerpt(finding.source)],
 			el(level, {}, 'What to do next'),
 			el('p', {}, sentence(finding.next)),
 			finding.consequenceOf !== undefined &&
 				el('p', {}, el('a', { href: `#finding-${finding.consequenceOf + 1}` }, `Go to #${finding.consequenceOf + 1}`)),
+			finding.issue !== undefined && issueButton(finding.issue),
 			el(level, {}, 'How the code got there'),
 			path(finding.path),
 			notes.length > 0 && el('p', { class: 'muted' }, notes.join(' ')),
@@ -281,6 +313,7 @@ export function renderReport(data: ReportData): void {
 				el('h3', {}, sentence(capitalized(finding.title))),
 				finding.contexts > 1 && el('span', { class: 'tag' }, `${finding.contexts} places`),
 				finding.loop !== undefined && el('span', { class: 'tag' }, 'runs several times'),
+				finding.doubt && el('span', { class: 'tag' }, finding.doubt.label),
 				finding.consequenceOf !== undefined &&
 					el('span', { class: 'tag' }, `probably a result of #${finding.consequenceOf + 1}`),
 			),

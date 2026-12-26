@@ -2,10 +2,12 @@
 
 import { accessSync, constants, existsSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { compareWithTrees, type TransparentRule } from '../diff/compare.ts';
+import { compareThoroughly, compareWithTrees, type TransparentRule } from '../diff/compare.ts';
+import { markTiming } from '../diff/doubt.ts';
 import { PRESETS, PRESET_VALUES } from '../diff/presets.ts';
 import type { Verdict } from '../diff/types.ts';
 import { formatHtml } from '../report/html.ts';
+import { formatIssues } from '../report/issue.ts';
 import { formatJson } from '../report/json.ts';
 import { enrichReport } from '../report/source-maps.ts';
 import { formatText } from '../report/text.ts';
@@ -19,6 +21,12 @@ export const REPORT_OPTIONS: readonly OptionDefinition[] = [
 	{ name: 'text', description: 'Print the report as text. This is the default.' },
 	{ name: 'json', description: 'Print the complete report as JSON.' },
 	{ name: 'html', value: '<file>', description: 'Also write the report to an HTML file that works offline.' },
+	{
+		name: 'issues',
+		value: '<file>',
+		description:
+			'Also write a bug report in Markdown for each likely bug to a file, to paste into issues. It has code and URLs of the application.',
+	},
 	{ name: 'max-findings', value: '<n>', description: 'How many differences the text shows, or all. Default: 10' },
 	{
 		name: 'transparent',
@@ -40,6 +48,7 @@ export const VERDICT_EXIT_CODES: Record<Verdict, number> = { equivalent: 0, dive
 export interface ReportOptions {
 	format: 'text' | 'json';
 	htmlFile: string | undefined;
+	issuesFile: string | undefined;
 	maxFindings: number | undefined;
 	transparent: TransparentRule | undefined;
 	/** Undoes what the framework of a preset changes about values. */
@@ -51,10 +60,14 @@ export function readReportOptions(args: ParsedArguments): ReportOptions {
 	if (args.has('text') && args.has('json')) throw new UsageError('Choose either --text or --json');
 	const isUnlimited = args.get('max-findings') === 'all';
 	const htmlFile = args.get('html');
-	if (htmlFile !== undefined) checkWritable(htmlFile);
+	const issuesFile = args.get('issues');
+	for (const file of [htmlFile, issuesFile]) {
+		if (file !== undefined) checkWritable(file);
+	}
 	return {
 		format: args.has('json') ? 'json' : 'text',
 		htmlFile,
+		issuesFile,
 		maxFindings: isUnlimited ? Infinity : args.getNumber('max-findings', { min: 1 }),
 		transparent: readTransparentRule(args),
 		toOriginalValue: (value) =>
@@ -88,6 +101,9 @@ function readTransparentRule(args: ParsedArguments): TransparentRule | undefined
 	return (script, fn, code) => rules.some((rule) => rule(script, fn, code));
 }
 
+/** Looks for the differences that are gone in recordings with a user who waits before each step. */
+type ComparePaused = (folders: { a: string[]; b: string[] }) => void;
+
 /**
  * Compares the recordings in these folders, prints the report, and returns the exit code.
  *
@@ -98,16 +114,21 @@ export async function report(
 	b: readonly string[],
 	options: ReportOptions,
 	terminal: Terminal,
-	observe?: (focus: string[]) => Promise<Observations>,
+	observe?: (focus: string[], comparePaused: ComparePaused) => Promise<Observations>,
 ): Promise<number> {
-	const { format, htmlFile, maxFindings, transparent } = options;
+	const { format, htmlFile, issuesFile, maxFindings, transparent } = options;
 	const [recordingsA, recordingsB] = [a.map(readRecording), b.map(readRecording)];
 	const recordings = [...recordingsA, ...recordingsB];
-	const { report: result, trees } = compareWithTrees(recordingsA, recordingsB, { ...(transparent && { transparent }) });
+	const comparison = { ...(transparent && { transparent }) };
+	const { report: result, trees } = compareWithTrees(recordingsA, recordingsB, comparison);
 	const focus = observe ? focusOf(result, recordingsA, recordingsB) : [];
 	if (observe && focus.length > 0) {
+		const comparePaused: ComparePaused = (folders) => {
+			const paused = compareThoroughly(folders.a.map(readRecording), folders.b.map(readRecording), comparison);
+			markTiming(result, paused);
+		};
 		const hashes = focus.flatMap(({ functions }) => functions.map(({ textHash }) => textHash));
-		addValues(result, focus, await observe(hashes), recordings, options.toOriginalValue);
+		addValues(result, focus, await observe(hashes, comparePaused), recordings, options.toOriginalValue);
 	}
 	enrichReport(result, recordings);
 
@@ -120,5 +141,6 @@ export async function report(
 		// It contains source code of the application, so other users of this computer can't read it.
 		writeFileSync(htmlFile, formatHtml(result, { recordings, trees }), { mode: 0o600 });
 	}
+	if (issuesFile !== undefined) writeFileSync(issuesFile, formatIssues(result, recordings), { mode: 0o600 });
 	return VERDICT_EXIT_CODES[result.verdict];
 }

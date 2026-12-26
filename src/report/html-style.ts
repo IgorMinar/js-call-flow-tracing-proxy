@@ -242,6 +242,16 @@ pre.test {
 	overflow-x: auto;
 	tab-size: 2;
 }
+.issue {
+	margin: 1rem 0;
+}
+.issue textarea {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	margin-top: 0.6rem;
+	font: 0.85rem ui-monospace, monospace;
+}
 .source {
 	padding: 0.4rem 0;
 	border: 1px solid var(--line);

@@ -112,6 +112,21 @@ describe.each([
 		expect(problems).toEqual([]);
 	});
 
+	it('copies a finding as an issue, or shows the text if the browser has no clipboard', async () => {
+		const page = await open(divergedReport());
+		const setClipboard = (clipboard: string): Promise<unknown> =>
+			page.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: ${clipboard} })`);
+		const issue = page.locator('#finding-1 .issue');
+		await setClipboard('{ writeText: async (text) => { document.title = text.slice(0, 20); } }');
+		await issue.getByRole('button').click();
+		await issue.getByText('Copied as Markdown.').waitFor();
+		expect(await page.title()).toBe('# In `Cart#render`,');
+		await setClipboard('undefined');
+		await issue.getByRole('button').click();
+		expect(await issue.getByRole('textbox').inputValue()).toContain('\n## Environment\n');
+		expect(problems).toEqual([]);
+	});
+
 	it('gives the place of a function only for the version that has it there', async () => {
 		const page = await open(divergedReport());
 		await page.locator('#finding-3 summary').click();
@@ -193,7 +208,7 @@ describe.each([
 		expect(await numbers()).toEqual(['#2', '#3', '#4', '#5', '#6', '#7', '#8', '#9', '#10', '#11']);
 		await page.getByLabel('Show', { exact: true }).selectOption('Additional calls in B (1)');
 		expect(await numbers()).toEqual(['#4']);
-		expect(await page.getByRole('status').innerText()).toBe('Showing 1 of 10.');
+		expect(await page.locator('p[role=status]').innerText()).toBe('Showing 1 of 10.');
 		await page.getByLabel('Show', { exact: true }).selectOption('All (10)');
 		await page.getByLabel('Hide code that runs several times').check();
 		await page.getByLabel('Hide probable results of others').check();

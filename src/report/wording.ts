@@ -51,6 +51,12 @@ export function verdictDetails(report: DiffReport): string {
 				: `${results} of them are probably results of others.`,
 		);
 	}
+	const doubtful = findings.filter(({ doubt, consequenceOf }) => doubt && consequenceOf === undefined).length;
+	if (doubtful > 0) {
+		sentences.push(
+			`${doubtful} ${results > 0 ? 'more ' : 'of them '}${doubtful === 1 ? 'is' : 'are'} probably no bug${doubtful === 1 ? '' : 's'}.`,
+		);
+	}
 	if (reorderings.length > 0) {
 		sentences.push(`${count(reorderings.length, 'part')} of the code ran in a different order.`);
 	}
@@ -203,6 +209,24 @@ function callbackName({ path }: Finding): string {
 	return first?.type === 'async' ? describeCause(first.cause) : 'callback';
 }
 
+/** Why a listener never ran, as a sentence without a period. */
+export function describeTooLate({ tooLate }: Finding): string | undefined {
+	if (!tooLate) return undefined;
+	return `in ${tooLate.in.toUpperCase()}, \`${tooLate.event}\` had already happened when the listener was added`;
+}
+
+/** Why a finding is probably no bug. */
+export function describeDoubt({ doubt }: Finding): string | undefined {
+	switch (doubt) {
+		case 'extra-code':
+			return 'only B loads this script, so it can be a part of what B adds on purpose';
+		case 'timing':
+			return "it doesn't happen when the user waits before each step, so it's a race that a fast user can still cause";
+		case undefined:
+			return undefined;
+	}
+}
+
 /** Listeners are removed, and everything else is canceled. */
 function cancelVerb({ path }: Finding): 'cancel' | 'remove' {
 	const [first] = path;
@@ -328,6 +352,11 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 		];
 	}
 	const fn = a ?? b;
+	const { tooLate } = finding;
+	if (tooLate) {
+		const version = tooLate.in.toUpperCase();
+		return phrase`Open ${line}, and find out why ${version} adds ${fn ?? 'the listener'} so late, or why \`${tooLate.event}\` happens so early there.`;
+	}
 	const sometimes = scope ? `, ${scope === 'some-calls' ? 'in some calls' : 'at some point'},` : '';
 	switch (kind) {
 		case 'missing':

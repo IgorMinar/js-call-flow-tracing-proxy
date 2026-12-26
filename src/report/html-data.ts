@@ -9,11 +9,14 @@ import {
 	type PrintableValues,
 	ReportView,
 } from './report-view.ts';
+import { formatIssue } from './issue.ts';
 import {
 	describeCause,
 	describeCounts,
+	describeDoubt,
 	describeLoop,
 	describeRepeat,
+	describeTooLate,
 	errorAfter,
 	headline,
 	KIND_LABELS,
@@ -97,7 +100,14 @@ export interface FindingData {
 	error?: string;
 	/** An exception that it probably led to, and the index of the finding about it. */
 	leadsTo?: { finding: number; error: string };
+	/** Why the listener never ran. */
+	tooLate?: string;
+	doubt?: { label: string; reason: string };
 	values?: PrintableValues[];
+	/** The start of a test for testharness.js. */
+	test?: string[];
+	/** A bug report in Markdown. Results of others have none. */
+	issue?: string;
 	source?: {
 		side: 'a' | 'b';
 		place: string;
@@ -213,6 +223,9 @@ export class ReportDataBuilder {
 		const counts = describeCounts(finding);
 		const { a, b } = sides(finding);
 		const values = finding.values?.map((value) => this.#view.valueDifference(value));
+		const tooLate = describeTooLate(finding);
+		const doubt = describeDoubt(finding);
+		const test = this.#view.draftedTest(finding);
 		const excerpt = this.#view.findingExcerpt(finding, { before: 3, after: 6, width: 160 });
 		const range = excerpt?.source.ranges[0];
 		const position = excerpt && range && excerpt.source.text.positionAt(range.offset);
@@ -234,7 +247,11 @@ export class ReportDataBuilder {
 			...(loop === undefined ? {} : { loop }),
 			...(counts === undefined ? {} : { counts }),
 			contexts,
+			...(tooLate ? { tooLate } : {}),
+			...(doubt ? { doubt: { label: finding.doubt === 'timing' ? 'timing' : 'only in B', reason: doubt } } : {}),
 			...(values ? { values } : {}),
+			...(test ? { test } : {}),
+			...(consequenceOf === undefined && withFiles ? { issue: formatIssue(this.#report, this.#view, finding) } : {}),
 			...(consequenceOf === undefined ? {} : { consequenceOf }),
 			...(error === undefined ? {} : { error: printable(error, 1000) }),
 			...(leadsTo ? { leadsTo: { ...leadsTo, error: printable(leadsTo.error, 1000) } } : {}),
