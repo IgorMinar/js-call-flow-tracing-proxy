@@ -12,6 +12,7 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
 
 - `compare` records both versions and reports where they diverge. The exit code is 0 if they are equivalent, 1 if they diverge, 2 after an error, and 3 if the result is inconclusive.
 - `compare --explain` also shows the values that made them diverge, such as `event.target` being `<wf-document>` instead of `#document`, and the start of a test that reproduces it. In a loop, it shows the steps that differ. With a scenario, it tells real differences from races with a fast user.
+- `--title Checkout` gives the HTML report a heading.
 - `--label-a native --label-b "web fragment (wf)"` gives the versions names, which reports use instead of A and B. The shortcut in parentheses is optional.
 - `--issues issues.md` writes a bug report for each likely bug, ready to paste into an issue. The HTML report has a button for the same.
 - The report says when a listener never ran because `load`, `DOMContentLoaded` or `pageshow` had already happened, and which differences are likely not bugs.

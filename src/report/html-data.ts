@@ -66,6 +66,8 @@ export interface EmbeddedPlace {
 
 export interface ReportData {
 	verdict: Verdict;
+	/** What the user calls the comparison. */
+	title?: string;
 	headline: RichText;
 	details: RichText;
 	/** When the first recording started, as an ISO date. */
@@ -232,12 +234,13 @@ export class ReportDataBuilder {
 		this.#editor = editor;
 	}
 
-	build(trees?: { a: Iterable<TreeLine>; b: Iterable<TreeLine> }): ReportData {
+	build(trees?: { a: Iterable<TreeLine>; b: Iterable<TreeLine> }, title?: string): ReportData {
 		const report = this.#report;
 		const { unmatched } = report;
 		const { versions } = this.#view;
 		return {
 			verdict: report.verdict,
+			...(title && { title: printable(title) }),
 			headline: this.#text(headline(report)),
 			details: this.#text(verdictDetails(report)),
 			...(this.#view.recordedAt && { recordedAt: this.#view.recordedAt }),

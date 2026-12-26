@@ -99,7 +99,7 @@ export function renderReport(data: ReportData): void {
 	/** For example `web fragment (wf)`. */
 	function fullName(name: 'a' | 'b'): Child[] {
 		const { name: long, short } = data.modes[name];
-		return [version(name), short !== long && ` (${short})`];
+		return [version(name), short !== long && [' ', el('span', { class: `version ${name}` }, `(${short})`)]];
 	}
 
 	function functionName(fn: FunctionData): Child {
@@ -1109,8 +1109,9 @@ export function renderReport(data: ReportData): void {
 		);
 	}
 
+	const REPORT_NAME = 'Execution comparison report';
 	const verdicts = { equivalent: 'No difference', diverged: 'Different', inconclusive: 'No clear answer' };
-	document.title = plainText(data.headline);
+	document.title = (data.title ? `${data.title}: ` : '') + plainText(data.headline);
 	const about = [
 		data.recordedAt !== undefined &&
 			new Date(data.recordedAt).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' }),
@@ -1119,9 +1120,12 @@ export function renderReport(data: ReportData): void {
 	document
 		.querySelector('header')!
 		.append(
-			el('p', { class: 'kind' }, 'Execution comparison report'),
-			el('h1', {}, version('a'), ' and ', fullName('b')),
-			el('p', { class: 'muted' }, about.join(' \u00B7 ')),
+			...[
+				el('h1', {}, data.title ?? REPORT_NAME),
+				data.title !== undefined && el('p', { class: 'kind' }, REPORT_NAME),
+				el('p', { class: 'muted' }, about.join(' \u00B7 ')),
+				el('div', { class: 'sides' }, modeSummary('a'), modeSummary('b')),
+			].filter((child) => child !== false),
 		);
 	const summary = el(
 		'section',
@@ -1135,7 +1139,6 @@ export function renderReport(data: ReportData): void {
 		el('p', { class: 'headline' }, sentence(data.headline)),
 		notesInHeader.map((note) => el('p', {}, note)),
 		el('p', {}, sentence(data.details)),
-		el('div', { class: 'sides' }, modeSummary('a'), modeSummary('b')),
 	);
 	document.querySelector('main')!.append(summary, ...sections.map(({ element }) => element));
 	if (sections.length > 1) installContents();

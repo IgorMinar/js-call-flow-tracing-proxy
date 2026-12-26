@@ -71,7 +71,8 @@ export default async (page) => {
 js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 --scenario checkout.mjs --html report.html
 ```
 
-- `--html <file>` writes a report that works offline, and `--json` prints everything for other tools.
+- `--html <file>` writes a report that works offline, and `--title Checkout` gives it a heading.
+- `--json` prints everything for other tools.
 - `--label-a native --label-b "web fragment (wf)"` gives the versions names. Reports then use them instead of A and B. The part in parentheses is optional: a shortcut for places with little room, such as the lines of a diff.
 - `--issues <file>` writes a bug report in Markdown for each likely bug, see [File an issue](#file-an-issue).
 - `--transparent <pattern>` hides code, such as a library that only one version has. What it calls counts as called by its caller. The pattern is a part of the URL, or of the path in a source map: `--transparent node_modules/react`. If only one version loads a script, the report suggests a pattern for it, unless it would also hide code of the other version. For [Web Fragments](https://web-fragments.dev), use `--preset web-fragments`.

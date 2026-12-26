@@ -40,12 +40,15 @@ header p {
 	margin: 0;
 }
 header .kind {
-	color: var(--muted);
+	font-size: 1.15rem;
 	font-weight: 600;
 }
+header .sides {
+	margin: 1.25rem 0 0;
+}
 h1 {
-	margin: 0.15rem 0 0.35rem;
-	font-size: 1.9rem;
+	margin: 0 0 0.15rem;
+	font-size: 2.1rem;
 	line-height: 1.3;
 }
 h2 {

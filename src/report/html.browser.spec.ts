@@ -79,10 +79,10 @@ describe.each([
 			'A and B diverge in Cart#render: A calls renderInDocument, but B calls renderInShadow.',
 		);
 		expect(await headings(page)).toEqual([
-			'A and B',
-			'Summary Different',
+			'Execution comparison report',
 			'A shop.example',
 			'B shop.example',
+			'Summary Different',
 			'Differences (11)',
 			'Calls around #1',
 			'Different order (2)',
@@ -93,7 +93,7 @@ describe.each([
 			'Source files',
 		]);
 		expect(await page.locator('header').innerText()).toMatch(
-			/^Execution comparison report\n+A and B\n+.* 2026 at .* \u00B7 js-call-flow-tracing-proxy \d/,
+			/^Execution comparison report\n+.* 2026 at .* \u00B7 js-call-flow-tracing-proxy \d/,
 		);
 		expect(await page.locator('.headline').innerText()).toBe(await page.title());
 		expect(await page.locator('#finding-1 .change').allInnerTexts()).toEqual([
@@ -157,7 +157,12 @@ describe.each([
 
 	it('is short when nothing differs, and explains when there is no clear answer', async () => {
 		let page = await open(equivalentReport(), {});
-		expect(await headings(page)).toEqual(['A and B', 'Summary No difference', 'A shop.example', 'B shop.example']);
+		expect(await headings(page)).toEqual([
+			'Execution comparison report',
+			'A shop.example',
+			'B shop.example',
+			'Summary No difference',
+		]);
 		expect(await page.locator('.headline').innerText()).toBe('A and B made the same calls.');
 		expect(await page.getByRole('navigation').count()).toBe(0);
 		await page.close();
@@ -217,8 +222,11 @@ describe.each([
 		const report = divergedReport();
 		report.a.label = 'native';
 		report.b.label = 'web fragment (wf)';
-		const page = await open(report);
-		expect((await headings(page)).slice(0, 3)).toEqual(['native and web fragment (wf)', 'Summary Different', 'native']);
+		const page = await open(report, { recordings, trees: shopTrees(), title: 'Shop <v2>' });
+		expect((await headings(page)).slice(0, 3)).toEqual(['Shop <v2>', 'native', 'web fragment (wf)']);
+		expect(await page.title()).toMatch(/^Shop <v2>: native and web fragment diverge/);
+		expect(await page.locator('header').innerText()).toMatch(/^Shop <v2>\n+Execution comparison report\n/);
+		expect(await page.locator('header .version.b').allInnerTexts()).toEqual(['web fragment', '(wf)']);
 		expect(await page.locator('.headline').innerText()).toBe(
 			'native and web fragment diverge in Cart#render: native calls renderInDocument, but web fragment calls renderInShadow.',
 		);

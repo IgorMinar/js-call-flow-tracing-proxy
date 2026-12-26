@@ -45,6 +45,11 @@ export const REPORT_OPTIONS: readonly OptionDefinition[] = [
 	{ name: 'json', description: 'Print the complete report as JSON.' },
 	{ name: 'html', value: '<file>', description: 'Also write the report to an HTML file that works offline.' },
 	{
+		name: 'title',
+		value: '<text>',
+		description: 'The main heading of the HTML report, such as the name of the application.',
+	},
+	{
 		name: 'issues',
 		value: '<file>',
 		description:
@@ -77,6 +82,7 @@ interface Labels {
 export interface ReportOptions {
 	format: 'text' | 'json';
 	htmlFile: string | undefined;
+	title: string | undefined;
 	issuesFile: string | undefined;
 	maxFindings: number | undefined;
 	transparent: TransparentRule | undefined;
@@ -91,12 +97,16 @@ export function readReportOptions(args: ParsedArguments): ReportOptions {
 	const isUnlimited = args.get('max-findings') === 'all';
 	const htmlFile = args.get('html');
 	const issuesFile = args.get('issues');
+	const title = args.get('title');
+	if (title !== undefined && htmlFile === undefined) throw new UsageError('--title needs --html');
+	if (title?.trim() === '') throw new UsageError('--title needs a text');
 	for (const file of [htmlFile, issuesFile]) {
 		if (file !== undefined) checkWritable(file);
 	}
 	return {
 		format: args.has('json') ? 'json' : 'text',
 		htmlFile,
+		title,
 		issuesFile,
 		maxFindings: isUnlimited ? Infinity : args.getNumber('max-findings', { min: 1 }),
 		transparent: readTransparentRule(args),
@@ -154,7 +164,7 @@ export async function report(
 	terminal: Terminal,
 	observe?: (focus: string[], comparePaused: ComparePaused) => Promise<Observations>,
 ): Promise<number> {
-	const { format, htmlFile, issuesFile, maxFindings, transparent, labels } = options;
+	const { format, htmlFile, title, issuesFile, maxFindings, transparent, labels } = options;
 	const [recordingsA, recordingsB] = [readAll(a, labels?.a), readAll(b, labels?.b)];
 	const recordings = [...recordingsA, ...recordingsB];
 	const comparison = { ...(transparent && { transparent }) };
@@ -177,7 +187,9 @@ export async function report(
 	);
 	if (htmlFile !== undefined) {
 		// It contains source code of the application, so other users of this computer can't read it.
-		writeFileSync(htmlFile, formatHtml(result, { recordings, trees }), { mode: 0o600 });
+		writeFileSync(htmlFile, formatHtml(result, { recordings, trees, ...(title !== undefined && { title }) }), {
+			mode: 0o600,
+		});
 	}
 	if (issuesFile !== undefined) writeFileSync(issuesFile, formatIssues(result, recordings), { mode: 0o600 });
 	return VERDICT_EXIT_CODES[result.verdict];

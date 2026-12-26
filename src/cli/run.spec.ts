@@ -67,6 +67,7 @@ describe('labels', () => {
 	it.each([
 		['the same name twice', ['--label-a', 'x', '--label-b', 'x (y)'], 'different names'],
 		['an empty name', ['--label-b', ' '], '--label-b needs a name'],
+		['a title without an HTML report', ['--title', 'Shop'], '--title needs --html'],
 	])('fails for %s', async (_, labels, message) => {
 		const { exitCode, stderr } = await run('diff', folder, folder, ...labels);
 		expect(exitCode).toBe(2);

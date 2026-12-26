@@ -9,6 +9,8 @@ import { ReportView } from './report-view.ts';
 export type { EditorOptions, TreeLine } from './html-data.ts';
 
 export interface HtmlReportOptions {
+	/** The main heading, such as the name of the application. */
+	title?: string;
 	/** The recordings that were compared. Without them, the report has no source code. */
 	recordings?: readonly Recording[];
 	/**
@@ -25,6 +27,7 @@ export interface HtmlReportOptions {
  *
  * ```ts
  * const html = formatHtml(report, {
+ * 	title: 'Checkout',
  * 	recordings,
  * 	editor: { url: 'vscode://file{path}:{line}:{column}', root: '/home/me/shop' },
  * });
@@ -32,7 +35,7 @@ export interface HtmlReportOptions {
  */
 export function formatHtml(report: DiffReport, options: HtmlReportOptions = {}): string {
 	const view = new ReportView(report, options.recordings ?? []);
-	const data = new ReportDataBuilder(report, view, options.editor).build(options.trees);
+	const data = new ReportDataBuilder(report, view, options.editor).build(options.trees, options.title);
 	// The parser changes line breaks to `\n` before the browser checks the hashes of the policy.
 	const style = STYLE.replaceAll('\r\n', '\n');
 	const script = `(${renderReport.toString()})(JSON.parse(document.getElementById('data').textContent));`.replaceAll(
