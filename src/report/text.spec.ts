@@ -58,7 +58,9 @@ describe('formatText', () => {
 		expect(late).toMatch(/next: Open .*, and find out why B adds .* so late, or why `load` happens so early there\./);
 
 		const race = formatText(reportWith({ doubt: 'timing' }));
-		expect(race).toContain('Found 1 difference in 5 recordings of A and 5 of B. 1 of them is likely not a bug.');
+		expect(race).toContain(
+			'Comparing 5 recordings of A with 5 of B found only this difference, and it is likely not a bug.',
+		);
 		expect(race).toContain("\n  doubt: it doesn't happen when the user waits before each step, so it's a race");
 		expect(formatText(reportWith({ doubt: 'extra-code' }))).toContain('\n  doubt: only B loads this script, so');
 	});
@@ -192,7 +194,7 @@ describe('formatText', () => {
 		])('%s', (sentence, finding) => {
 			expect(line('what', finding)).toBe(sentence);
 			const [, place, difference] = /^In (.*?), (.*)$/.exec(sentence)!;
-			expect(line('summary', finding)).toBe(`A and B diverge in ${place}: ${difference}.`);
+			expect(line('summary', finding)).toBe(`A and B start to diverge in ${place}: ${difference}.`);
 			if (!line('what', finding)!.startsWith('In `load`, A calls `parse` once')) {
 				expect(line('what', { ...finding, scope: 'some-point' })).toBe(`At some point in ${place}, ${difference}`);
 			}
@@ -315,22 +317,27 @@ describe('formatText', () => {
 		report.b.label = 'as a web fragment';
 		const text = formatText(report, { recordings });
 		expect(text).toContain(
-			'summary: "native" and "as a web fragment" diverge in `r#render`: "native" calls `r#render > function 2`, but "as a web fragment" calls `r#render > function 1`.',
+			'summary: "native" and "as a web fragment" start to diverge in `r#render`: "native" calls `r#render > function 2`, but "as a web fragment" calls `r#render > function 1`.',
 		);
 		expect(text).toContain('\na: native, 5 recordings, ');
 		const sentences = text.match(/^(?:summary|details| {2}(?:what|doubt|counts|next)): .*/gm)!;
 		expect(sentences.filter((line) => /\b[AB]\b/.test(line))).toEqual([]);
 	});
 
-	it('says how many findings are likely side effects of others', () => {
+	it('says how many more findings there are, and what they likely are', () => {
 		const [first] = divergedReport().findings;
 		const details = (...causes: (number | undefined)[]): string => {
 			const findings = causes.map((consequenceOf) => ({ ...first!, consequenceOf }));
 			return /^details: (.*)$/m.exec(formatText({ ...equivalentReport(), verdict: 'diverged', findings }))![1]!;
 		};
-		expect(details(undefined, undefined)).toBe('Found 2 differences in 5 recordings of A and 5 of B.');
-		expect(details(undefined, 0)).toContain('of B. 1 of them is likely a side effect of another one.');
-		expect(details(undefined, 0, 0)).toContain('of B. 2 of them are likely side effects of others.');
+		expect(details(undefined, undefined)).toBe(
+			'Comparing 5 recordings of A with 5 of B found 1 more difference: 1 likely bug.',
+		);
+		expect(details(undefined)).toBe('Comparing 5 recordings of A with 5 of B found only this difference.');
+		expect(details(undefined, 0)).toContain('found 1 more difference: 1 likely side effect.');
+		expect(details(undefined, undefined, undefined, 0, 0)).toContain(
+			'found 4 more differences: 2 likely bugs and 2 likely side effects.',
+		);
 	});
 
 	it('says which version the source code is from', () => {
@@ -409,7 +416,7 @@ describe('formatText', () => {
 				.slice(2, 4);
 		expect(summary({ repeats: [], reorderings: [], noise: [], b: divergedReport().a })).toEqual([
 			'summary: A and B made the same calls.',
-			'details: Compared 5 recordings of A and 5 of B.',
+			'details: Compared 5 recordings of A with 5 of B.',
 		]);
 		const [all, details] = summary({});
 		expect(all).toBe(

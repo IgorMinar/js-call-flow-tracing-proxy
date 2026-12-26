@@ -44,29 +44,14 @@ export function headline(report: DiffReport): Phrase {
 			return [["These recordings don't give a clear answer yet.", ...report.notes.slice(0, 1)].join(' ')];
 		case 'diverged':
 			if (!first) return phrase`${A} and ${B} ran differently.`;
-			return phrase`${A} and ${B} diverge ${scopeOf(first)}: ${difference(first)}.`;
+			return phrase`${A} and ${B} start to diverge ${scopeOf(first)}: ${difference(first)}.`;
 	}
 }
 
 /** What the verdict is based on, in one or two sentences. */
 export function verdictDetails(report: DiffReport): Phrase {
-	const { a, b, findings, reorderings, repeats, noise } = report;
-	const start = findings.length > 0 ? `Found ${count(findings.length, 'difference')} in` : 'Compared';
+	const { a, b, reorderings, repeats, noise } = report;
 	const sentences: string[] = [];
-	const results = findings.filter(({ consequenceOf }) => consequenceOf !== undefined).length;
-	if (results > 0) {
-		sentences.push(
-			results === 1
-				? '1 of them is likely a side effect of another one.'
-				: `${results} of them are likely side effects of others.`,
-		);
-	}
-	const doubtful = findings.filter(({ doubt, consequenceOf }) => doubt && consequenceOf === undefined).length;
-	if (doubtful > 0) {
-		sentences.push(
-			`${doubtful} ${results > 0 ? 'more ' : 'of them '}${doubtful === 1 ? 'is likely not a bug' : 'are likely not bugs'}.`,
-		);
-	}
 	if (reorderings.length > 0) {
 		sentences.push(`${count(reorderings.length, 'part')} of the code ran in a different order.`);
 	}
@@ -83,7 +68,32 @@ export function verdictDetails(report: DiffReport): Phrase {
 		sentences.push(`${warnings === 1 ? 'A warning says' : `${warnings} warnings say`} what the recordings may miss.`);
 	}
 	const others = sentences.map((sentence) => ` ${sentence}`).join('');
-	return phrase`${start} ${count(a.recordings, 'recording')} of ${A} and ${b.recordings.toLocaleString('en-US')} of ${B}.${others}`;
+	const compared = phrase`${count(a.recordings, 'recording')} of ${A} with ${b.recordings.toLocaleString('en-US')} of ${B}`;
+	const found = findingCounts(report);
+	return found ? phrase`Comparing ${compared} found ${found}.${others}` : phrase`Compared ${compared}.${others}`;
+}
+
+/** For example "11 more differences: 4 likely bugs, 2 likely not bugs, and 5 likely side effects". */
+function findingCounts({ verdict, findings }: DiffReport): string | undefined {
+	if (verdict === 'inconclusive') {
+		return findings.length > 0 ? `${count(findings.length, 'difference')} without enough evidence` : undefined;
+	}
+	const [first, ...others] = findings;
+	if (!first) return undefined;
+	const doubt = first.doubt ? ', and it is likely not a bug' : '';
+	if (others.length === 0) return `only this difference${doubt}`;
+	const effects = others.filter(({ consequenceOf }) => consequenceOf !== undefined).length;
+	const doubtful = others.filter((finding) => finding.doubt && finding.consequenceOf === undefined).length;
+	const bugs = others.length - effects - doubtful;
+	const groups = [
+		...(bugs > 0 ? [count(bugs, 'likely bug')] : []),
+		...(doubtful > 0
+			? [doubtful === 1 ? '1 likely not a bug' : `${doubtful.toLocaleString('en-US')} likely not bugs`]
+			: []),
+		...(effects > 0 ? [count(effects, 'likely side effect')] : []),
+	];
+	const list = new Intl.ListFormat('en-US').format(groups);
+	return `${others.length.toLocaleString('en-US')} more ${others.length === 1 ? 'difference' : 'differences'}: ${list}`;
 }
 
 /** What a finding says, as a sentence without a period. */

@@ -10,7 +10,7 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000
 
 ```
 verdict: diverged
-summary: A and B diverge in `Widget#start`: only A calls `Widget#finish`.
+summary: A and B start to diverge in `Widget#start`: only A calls `Widget#finish`.
 
 #1 missing, start here
   what: In `Widget#start`, only A calls `Widget#finish`
