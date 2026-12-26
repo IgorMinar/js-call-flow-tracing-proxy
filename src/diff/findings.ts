@@ -175,7 +175,7 @@ function describeDifference(a: ComparedMode, b: ComparedMode, difference: Placed
 	// An exception is described where it was caught.
 	const place = caught !== undefined ? tree.parent[caught]! : operation === 'value' ? node : parent;
 	const lastCommon = caught !== undefined ? childBefore(tree, caught) : operation === 'value' ? -1 : after;
-	const path = describer.pathFrom(place);
+	const path = describer.pathFrom(place, caught ?? node);
 	const isOneCall = operation !== 'replaced' && operation !== 'order';
 	if (tree.type[node] === NodeType.Registration && isOneCall) {
 		// Say that the callback is scheduled and not called.

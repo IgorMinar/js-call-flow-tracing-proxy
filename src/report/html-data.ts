@@ -6,6 +6,7 @@ import type {
 	FunctionRef,
 	ModeSummary,
 	PathStep,
+	Reordering,
 	StepDifference,
 	ValueDifference,
 	Verdict,
@@ -19,6 +20,7 @@ import {
 	printableCode,
 	ReportView,
 } from './report-view.ts';
+import { lengthOf } from '../diff/long-paths.ts';
 import { TOOL_VERSION } from '../tool.ts';
 import { formatIssue } from './issue.ts';
 import {
@@ -32,6 +34,7 @@ import {
 	describeValues,
 	errorAfter,
 	headline,
+	leftOut,
 	isCode,
 	isPlace,
 	isVersion,
@@ -82,7 +85,8 @@ export interface ReportData {
 	functions: FunctionData[];
 	findings: FindingData[];
 	kindLabels: Record<FindingKind, RichText>;
-	reorderings: { description: string; a: PathData; b: PathData }[];
+	/** The ones of kind `scripts` are lists of scripts, in the order in which they ran. */
+	reorderings: { kind: Reordering['kind']; description: string; a: PathData; b: PathData }[];
 	/** One sentence for each. */
 	repeats: RichText[];
 	noise: { path: PathData; count: number }[];
@@ -110,14 +114,19 @@ export interface FunctionData extends PlaceData {
 	/** Undefined for an anonymous function. */
 	name?: string;
 	isTopLevel?: true;
+	/** It isn't the application's own code. */
+	isLibrary?: true;
 	/** The script that the browser received, when `place` is in an authored file. */
 	served?: string;
 	url?: string;
 	editor?: string;
 }
 
-/** Outermost first. */
-export type PathData = (string | number)[];
+/**
+ * Innermost first, like a call stack. A number is a function, and a string is the script or event that started it all.
+ * What comes after an async hop scheduled what comes before it.
+ */
+export type PathData = (number | string | { async: RichText } | { leftOut: string })[];
 
 export interface FindingData {
 	kind: FindingKind;
@@ -134,6 +143,8 @@ export interface FindingData {
 	/** Whether the function in `a` and `b` is at this place in A and B. Otherwise it's only there in the other version. */
 	hasPlace: { a: boolean; b: boolean };
 	path: PathData;
+	/** The length of the path, with the steps that were left out. */
+	pathLength: number;
 	next: RichText;
 	/** What repeats the code around it. */
 	loop?: string;
@@ -174,6 +185,7 @@ export interface ValueData {
 	in: number;
 	a: string[];
 	b: string[];
+	moreValues?: { a: number; b: number };
 	shared?: 'a' | 'b';
 	steps?: StepDifference[];
 	hasMoreSteps?: true;
@@ -263,10 +275,11 @@ export class ReportDataBuilder {
 			notes: report.notes.map((note) => printable(note, 1000)),
 			findings: report.findings.map((finding, index) => this.#finding(finding, index)),
 			kindLabels: this.#kindLabels(),
-			reorderings: report.reorderings.map(({ description, a, b }) => ({
+			reorderings: report.reorderings.map(({ kind, description, a, b }) => ({
+				kind,
 				description: printable(description, 1000),
-				a: this.#path(a),
-				b: this.#path(b),
+				a: this.#path(kind === 'scripts' ? a.toReversed() : a),
+				b: this.#path(kind === 'scripts' ? b.toReversed() : b),
 			})),
 			repeats: report.repeats.map((repeat) => this.#text(describeRepeat(repeat))),
 			noise: report.noise.map(({ path, count }) => ({ path: this.#path(path), count })),
@@ -290,7 +303,7 @@ export class ReportDataBuilder {
 	}
 
 	#value(difference: ValueDifference, embed: { withFiles: boolean }): ValueData {
-		const { a, b, shared, steps, hasMoreSteps, ...value } = this.#view.valueDifference(difference);
+		const { a, b, moreValues, shared, steps, hasMoreSteps, ...value } = this.#view.valueDifference(difference);
 		const { expression, startsHere } = value;
 		const at = this.#fn({ name: expression, location: difference.location }, embed);
 		return {
@@ -299,6 +312,7 @@ export class ReportDataBuilder {
 			in: this.#fn(value.in, embed),
 			a,
 			b,
+			...(moreValues && { moreValues }),
 			...(shared && { shared }),
 			...(steps && { steps }),
 			...(hasMoreSteps && { hasMoreSteps }),
@@ -311,6 +325,8 @@ export class ReportDataBuilder {
 		const embed = { withFiles };
 		const { kind, changed, after, contexts, consequenceOf, error } = finding;
 		const leadsTo = errorAfter(this.#report.findings, index);
+		// If only one version schedules a callback, the path starts with it. It didn't lead to anything there.
+		const path = finding.path[0]?.type === 'async' ? finding.path.slice(1) : finding.path;
 		const loop = describeLoop(finding);
 		const counts = describeCounts(finding);
 		const { a, b } = sides(finding);
@@ -345,7 +361,8 @@ export class ReportDataBuilder {
 			a: this.#text(a, embed),
 			b: this.#text(b, embed),
 			hasPlace: { a: finding.a !== undefined, b: finding.b !== undefined },
-			path: this.#path(finding.path, embed),
+			path: this.#path(path, embed),
+			pathLength: lengthOf(this.#view.withoutRepeatedScript(path)),
 			// The place to open is the one that the source code is from.
 			next: this.#text(next, embed).map((part) =>
 				typeof part === 'object' && 'place' in part && sourcePlace?.place === part.place ? sourcePlace : part,
@@ -400,10 +417,15 @@ export class ReportDataBuilder {
 	}
 
 	#path(path: readonly PathStep[], options?: { withFiles: boolean }): PathData {
-		return this.#view
-			.withoutRepeatedScript(path)
-			.map((step) => this.#step(step, options))
-			.reverse();
+		return this.#view.withoutRepeatedScript(path).map((step, index, steps) => {
+			if (step.type === 'left-out') return { leftOut: leftOut(step.count) };
+			if (step.type !== 'async') return this.#step(step, options);
+			const previous = steps[index - 1];
+			const isAwait = step.cause === 'await' && previous?.type === 'call';
+			return {
+				async: isAwait ? ['await in ', this.#fn(previous.fn, options)] : [printable(describeCause(step.cause))],
+			};
+		});
 	}
 
 	#step(step: PathStep, options?: { withFiles: boolean }): string | number {
@@ -414,6 +436,8 @@ export class ReportDataBuilder {
 				return printable(describeCause(step.cause));
 			case 'root':
 				return printable(step.label);
+			case 'left-out':
+				return leftOut(step.count);
 		}
 	}
 
@@ -433,6 +457,7 @@ export class ReportDataBuilder {
 			place: formatPlace(place),
 			short: formatShortPlace(place),
 			...(this.#view.isTopLevel(fn) ? { isTopLevel: true } : {}),
+			...(this.#view.isLibrary(fn) ? { isLibrary: true } : {}),
 			...(source ? { embedded: this.#embed(source, source.ranges[0]!.offset) } : {}),
 			...(original ? { served: formatPlace(this.#view.servedPlace(fn)) } : {}),
 			...(link(url).href ? { url: link(url).href! } : {}),

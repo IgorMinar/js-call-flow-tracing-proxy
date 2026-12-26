@@ -5,9 +5,18 @@ import { pathToFileURL } from 'node:url';
 import { type Browser, chromium, firefox, type Page, webkit } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { DiffReport, Finding, PathStep } from '../diff/types.ts';
+import type { Recording } from '../trace/types.ts';
 import { formatHtml, type HtmlReportOptions, type TreeLine } from './html.ts';
 import { enrichReport } from './source-maps.ts';
-import { divergedReport, equivalentReport, inconclusiveReport, SHOP, shopTrees } from './test-fixtures.ts';
+import {
+	APP_URL,
+	divergedReport,
+	equivalentReport,
+	functionRef,
+	inconclusiveReport,
+	SHOP,
+	shopTrees,
+} from './test-fixtures.ts';
 
 const DESKTOP = { width: 1200, height: 900 };
 const PHONE = { width: 390, height: 844 };
@@ -53,7 +62,7 @@ describe.each([
 		colorScheme: 'light' | 'dark' = 'light',
 	): Promise<Page> {
 		const file = path.join(folder, 'report.html');
-		await writeFile(file, formatHtml(enrichReport(report, recordings), options));
+		await writeFile(file, formatHtml(enrichReport(report, options.recordings ?? recordings), options));
 		const url = pathToFileURL(file).href;
 
 		page = await browser.newPage({ viewport, colorScheme });
@@ -105,10 +114,10 @@ describe.each([
 			'renderInShadow',
 			'renderInDocument',
 		]);
-		expect(await page.locator('#finding-1 .path li').allInnerTexts()).toEqual([
+		expect(await stackOf(page, 1)).toEqual([
+			'Cart#render | cart.ts:22',
+			'Cart#load | cart.ts:12',
 			'the script /assets/app.js',
-			'Cart#load cart.ts',
-			'Cart#render',
 		]);
 		expect(await page.locator('#repeats li').allInnerTexts()).toEqual([
 			'pollStock calls updateStock 3 times in A, and 30 to 32 times in B',
@@ -264,12 +273,21 @@ describe.each([
 				hasMoreSteps: true,
 			},
 			{ ...value, in: other, expression: 'arguments[0]', a: ['"click"'], b: ['"error"'], shared: 'a' },
+			{
+				...value,
+				in: other,
+				expression: 'arguments[1]',
+				a: ['1'],
+				b: ['2', '3'],
+				shared: 'b',
+				moreValues: { a: 0, b: 7 },
+			},
 		];
 		const page = await open(report);
 		const text = await page.locator('#finding-1 .body').innerText();
 		expect(text).toContain('These are from all calls of the function that the expression is in');
 		expect(text.match(/^Inside .*$/gm)).toEqual(['Inside Cart#render:', 'Inside other:']);
-		const [values, steps, shared] = await page.locator('#finding-1 .value').all();
+		const [values, steps, shared, several] = await page.locator('#finding-1 .value').all();
 		expect((await values!.innerText()).split(/\s*\n\s*/)).toEqual([
 			'event.target starts here What it is computed from is the same.',
 			'\u2212',
@@ -286,6 +304,7 @@ describe.each([
 			'+',
 			'B  "error"',
 		]);
+		expect(await several!.innerText()).toMatch(/several values, also in A:\s+2\s+3\s+7 more$/);
 		expect(await steps!.innerText()).toMatch(/There can be more steps that differ\.$/);
 		const rows = await steps!.locator('tr').allInnerTexts();
 		expect(rows.map((row) => row.split(/\s*\t\s*/))).toEqual([
@@ -295,6 +314,88 @@ describe.each([
 			['Step 9', 'not reached', 'null'],
 		]);
 		expect(await page.evaluate(lowContrastTexts)).toEqual([]);
+		expect(problems).toEqual([]);
+	});
+
+	it('shows the path as a call stack, with async boundaries and without the calls inside of libraries', async () => {
+		const report = divergedReport();
+		const [finding] = report.findings;
+		const own = report.findings.flatMap(({ path }) => path).find((step) => step.type === 'call')!;
+		// The same shop, but its analytics are a library.
+		const shop: Recording = {
+			...SHOP,
+			readSourceMap: (hash) =>
+				SHOP.readSourceMap(hash)?.replace('../src/analytics.ts', '../node_modules/stats/index.ts'),
+		};
+		const library: PathStep = { type: 'call', fn: functionRef(SHOP, APP_URL, 'function n()') };
+		const calls = (count: number): PathStep[] => Array<PathStep>(count).fill(library);
+		finding!.path = [
+			...calls(9),
+			own,
+			{ type: 'async', cause: 'await' },
+			...calls(5),
+			{ type: 'left-out', count: 1000 },
+			{ type: 'async', cause: 'timeout' },
+			...calls(2),
+			own,
+			{ type: 'root', label: 'click event on button#buy' },
+		];
+		const page = await open(report, { recordings: [shop] });
+		const body = page.locator('#finding-1');
+		await body.getByText('Call stack (1,021 steps)').click();
+		const row = 'sendQueue | index.ts:8';
+		expect(await stackOf(page, 1)).toEqual([
+			// The one more is shown, because a button would take the same space.
+			...Array<string>(9).fill(row),
+			'Cart#render | cart.ts:22',
+			'async: await in Cart#render',
+			'Show 5 library calls',
+			'(1,000 steps left out)',
+			'async: setTimeout callback',
+			row,
+			row,
+			'Cart#render | cart.ts:22',
+			'click event on button#buy',
+		]);
+		expect(await body.locator('[aria-current]').innerText()).toContain('sendQueue');
+		expect(await page.evaluate(lowContrastTexts)).toEqual([]);
+
+		await body.getByRole('button', { name: 'Show 5 library calls' }).click();
+		expect((await stackOf(page, 1)).slice(11, 16)).toEqual(Array(5).fill(row));
+		expect(await page.evaluate('document.activeElement.textContent')).toContain('sendQueue');
+		expect(problems).toEqual([]);
+	});
+
+	it('starts the stack with the function that schedules a callback, and finds findings by their async steps', async () => {
+		const report = divergedReport();
+		const [first] = report.findings;
+		first!.path = [{ type: 'async', cause: 'timeout' }, ...first!.path];
+		const page = await open(report);
+		expect((await stackOf(page, 1))[0]).toBe('Cart#render | cart.ts:22');
+		expect(await page.locator('#finding-1 .stack [aria-current]').count()).toBe(1);
+		await page.getByLabel('Function or file').fill('readystatechange listener');
+		expect(await page.locator('.finding .index').allInnerTexts()).toEqual(['#4', '#11']);
+		expect(problems).toEqual([]);
+	});
+
+	it('lists scripts in the order in which they ran', async () => {
+		const page = await open(divergedReport());
+		const order = page.locator('#order details').last();
+		await order.locator('summary').click();
+		expect(await order.innerText()).toContain('In the order in which they ran:');
+		const rows = await order.locator('.side.a li').allInnerTexts();
+		expect(rows.map((row) => row.replace(/.*\//, ''))).toEqual(['app.js', 'widget.js?key=1']);
+	});
+
+	it('shortens the stack of a recursion', async () => {
+		const report = divergedReport();
+		const [finding] = report.findings;
+		finding!.path = Array.from({ length: 100 }, () => finding!.path[0]!);
+		const page = await open(report);
+		await page.getByText('Call stack (100 steps)').click();
+		const rows = await stackOf(page, 1);
+		expect(rows).toHaveLength(25);
+		expect(rows[20]).toBe('Show 76 more calls');
 		expect(problems).toEqual([]);
 	});
 
@@ -481,6 +582,15 @@ describe.each([
 });
 
 /** Opens everything that is closed at first, also what is in it. */
+/** The rows of a call stack, as `function | place`. */
+function stackOf(page: Page, finding: number): Promise<string[]> {
+	return page
+		.locator(`#finding-${finding} .stack li`)
+		.evaluateAll((rows) =>
+			rows.map((row) => Array.from(row.children, (part) => part.textContent).join(' | ') || row.textContent),
+		);
+}
+
 async function openAll(page: Page): Promise<void> {
 	while ((await page.locator('details:not([open])').count()) > 0) {
 		await page.evaluate(() => {

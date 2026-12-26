@@ -562,7 +562,14 @@ export function placeName(step: PathStep): FunctionRef | string {
 			return withArticle(describeCause(step.cause));
 		case 'root':
 			return step.label;
+		case 'left-out':
+			return leftOut(step.count);
 	}
+}
+
+/** For steps in the middle of a long path. */
+export function leftOut(steps: number): string {
+	return `(${count(steps, 'step')} left out)`;
 }
 
 const CAUSES: Record<string, string> = {

@@ -23,9 +23,12 @@ export function renderReport(data: ReportData): void {
 	const TREE_ROWS_AT_ONCE = 100;
 	const CALLERS_IN_TREE = 8;
 	const MORE_CALLERS_IN_TREE = 20;
-	const LONGEST_PATH = 24;
-	/** Longer paths are closed at first. */
-	const LONGEST_OPEN_PATH = 6;
+	/** The first rows of a stack are always there, also for libraries, because they are next to the difference. */
+	const INNERMOST_IN_STACK = 8;
+	const OWN_CALLS_IN_STACK = 20;
+	const OUTERMOST_IN_STACK = 4;
+	/** Longer stacks are closed at first. */
+	const LONGEST_OPEN_STACK = 6;
 
 	type Child = Node | string | undefined | false | Child[];
 
@@ -102,15 +105,15 @@ export function renderReport(data: ReportData): void {
 		return [version(name), short !== long && [' ', el('span', { class: `version ${name}` }, `(${short})`)]];
 	}
 
-	function functionName(fn: FunctionData): Child {
+	function functionName(fn: FunctionData, anonymous: string = `the function at ${fn.short}`): Child {
 		if (fn.isTopLevel) return fn.name;
-		return fn.name ? el('code', {}, fn.name) : el('span', { class: 'anonymous' }, `the function at ${fn.short}`);
+		return fn.name ? el('code', {}, fn.name) : el('span', { class: 'anonymous' }, anonymous);
 	}
 
-	function functionLink(fn: FunctionData): Child {
+	function functionLink(fn: FunctionData, anonymous?: string): Child {
 		if (fn.isTopLevel) return fn.name;
 		const tip = fn.served ? `${fn.place}\nServed as ${fn.served}` : fn.place;
-		return placeLink(functionName(fn), fn, tip, fn.url);
+		return placeLink(functionName(fn, anonymous), fn, tip, fn.url);
 	}
 
 	/** A sentence with the names of functions and versions. `withLinks` leads to the functions. */
@@ -120,7 +123,7 @@ export function renderReport(data: ReportData): void {
 			if (typeof part === 'string') {
 				return part.split(/`([^`]+)`/).map((piece, index) => (index % 2 ? el('code', {}, piece) : piece));
 			}
-			if (!isObject(part)) return (withLinks ? functionLink : functionName)(data.functions[part]!);
+			if (!isObject(part)) return withLinks ? functionLink(data.functions[part]!) : functionName(data.functions[part]!);
 			if ('code' in part) return el('code', {}, part.code);
 			return 'version' in part ? version(part.version) : placeLink(part.short, part, part.place);
 		});
@@ -180,38 +183,62 @@ export function renderReport(data: ReportData): void {
 		});
 	}
 
-	/** Outermost first. The name of a file is only there when it changes. */
-	function path(steps: PathData): HTMLElement {
-		const list = el('ol', { class: 'path' });
-		let lastFile: string | undefined;
-		const items = steps.map((step) => {
-			if (typeof step === 'string') return el('li', { class: 'cause' }, step);
-			const fn = data.functions[step]!;
-			const file = fn.isTopLevel ? undefined : fn.short.replace(/:\d+:\d+$/, '');
-			const isNew = file !== lastFile && fn.name !== undefined;
-			lastFile = file;
-			return el(
-				'li',
-				{ class: 'call' },
-				functionLink(fn),
-				isNew && file !== undefined && [' ', el('span', { class: 'file-name' }, file)],
-			);
-		});
-		if (items.length <= LONGEST_PATH) {
-			list.append(...items);
-			return list;
+	/** Like the call stack of a debugger: innermost first, with async boundaries, and with closed groups of library code. */
+	function stack(steps: PathData): HTMLElement {
+		const list = el('ol', { class: 'stack' });
+		const isOwn = (step: PathData[0]): boolean => typeof step === 'number' && !data.functions[step]!.isLibrary;
+		const ownCount = steps.filter(isOwn).length;
+		let own = 0;
+		/** Rows that a button shows. */
+		let hidden: { row: HTMLElement; isLibrary: boolean }[] = [];
+		const flush = (): void => {
+			// A button takes as much space as one or two functions.
+			list.append(...(hidden.length > 2 ? [moreButton(hidden)] : hidden.map(({ row }) => row)));
+			hidden = [];
+		};
+		for (const [index, step] of steps.entries()) {
+			const row = stackRow(step, index);
+			if (isOwn(step)) own++;
+			const isLibrary = typeof step === 'number' && !isOwn(step);
+			const isOneOfMany = isOwn(step) && own > OWN_CALLS_IN_STACK && own <= ownCount - OUTERMOST_IN_STACK;
+			if (index >= INNERMOST_IN_STACK && (isLibrary || isOneOfMany)) hidden.push({ row, isLibrary });
+			else {
+				flush();
+				list.append(row);
+			}
 		}
-		const hidden = items.slice(4, items.length - LONGEST_PATH + 4);
+		flush();
+		return list;
+	}
+
+	function stackRow(step: PathData[0], index: number): HTMLElement {
+		if (typeof step === 'string') return el('li', { class: 'cause' }, step);
+		if (typeof step === 'object') {
+			return 'async' in step
+				? el('li', { class: 'async' }, el('span', {}, 'async: ', sentence(step.async)))
+				: el('li', { class: 'muted' }, step.leftOut);
+		}
+		const fn = data.functions[step]!;
+		return el(
+			'li',
+			{ class: 'call', ...(index === 0 && { 'aria-current': 'location' }) },
+			functionLink(fn, 'anonymous'),
+			!fn.isTopLevel && el('span', { class: 'file-name' }, fn.short.replace(/:\d+$/, '')),
+		);
+	}
+
+	function moreButton(hidden: { row: HTMLElement; isLibrary: boolean }[]): HTMLElement {
+		const noun = hidden.every(({ isLibrary }) => isLibrary) ? 'library call' : 'more call';
 		const more = el('li', { class: 'more' });
 		more.append(
-			button(`Show ${count(hidden.length, 'more step')}`, () => {
-				more.replaceWith(...hidden);
-				hidden[0]!.tabIndex = -1;
-				hidden[0]!.focus();
+			button(`Show ${count(hidden.length, noun)}`, () => {
+				const [first] = hidden;
+				more.replaceWith(...hidden.map(({ row }) => row));
+				first!.row.tabIndex = -1;
+				first!.row.focus();
 			}),
 		);
-		list.append(...items.slice(0, 4), more, ...items.slice(items.length - LONGEST_PATH + 4));
-		return list;
+		return more;
 	}
 
 	// --- Findings
@@ -325,26 +352,29 @@ export function renderReport(data: ReportData): void {
 
 	/** What `--explain` found. */
 	function valueDiffs(values: ValueData[], about: string): Child[] {
-		const list = (texts: string[]): Child =>
-			texts.length === 1
-				? el('code', {}, texts[0]!)
-				: [
-						'several values:',
-						el(
-							'ul',
-							{},
-							texts.map((text) => el('li', {}, el('code', {}, text))),
-						),
-					];
+		const list = (texts: string[], more: number | undefined, sharedWith: 'a' | 'b' | undefined): Child[] => {
+			const note = sharedWith && [el('span', { class: 'muted' }, 'also in '), shortVersion(sharedWith)];
+			if (texts.length === 1) return [el('code', {}, texts[0]!), note && [' ', note]];
+			const items = texts.map((text) => el('li', {}, el('code', {}, text)));
+			return [
+				'several values',
+				note && [', ', note],
+				':',
+				el('ul', {}, items, !!more && el('li', { class: 'muted' }, `${more} more`)),
+			];
+		};
 		return [
 			el('h5', {}, 'Values that differ'),
 			el('p', { class: 'muted' }, about),
-			values.map(({ expression, at, in: caller, a, b, shared, steps, hasMoreSteps, startsHere }, index) => {
+			values.map(({ expression, at, in: caller, a, b, moreValues, shared, steps, hasMoreSteps, startsHere }, index) => {
 				const fn = data.functions[at]!;
 				const isFirstOfFunction = caller !== values[index - 1]?.in;
-				const note = (side: 'a' | 'b'): Child =>
-					side === shared && [' ', el('span', { class: 'muted' }, 'also in ', shortVersion(side === 'a' ? 'b' : 'a'))];
-				const diff = el('div', { class: 'changes' }, change('a', list(a), note('a')), change('b', list(b), note('b')));
+				const diff = el(
+					'div',
+					{ class: 'changes' },
+					change('a', list(a, moreValues?.a, shared === 'a' ? 'b' : undefined)),
+					change('b', list(b, moreValues?.b, shared === 'b' ? 'a' : undefined)),
+				);
 				const value = el(
 					'div',
 					{ class: 'value' },
@@ -451,7 +481,7 @@ export function renderReport(data: ReportData): void {
 			loop !== undefined && ` It's in ${loop}.`,
 			counts !== undefined && [' In total: ', sentence(counts), '.'],
 		].filter(Boolean);
-		const steps = finding.path.length;
+		const steps = finding.pathLength;
 		return [
 			findingDiff(finding),
 			finding.reason && el('p', {}, sentence(capitalized(finding.reason), true), '.'),
@@ -476,9 +506,15 @@ export function renderReport(data: ReportData): void {
 			finding.test && testDraft(finding.test),
 			el(
 				'details',
-				{ class: 'more-about', ...(steps <= LONGEST_OPEN_PATH && { open: '' }) },
-				el('summary', {}, `How the code got there (${count(steps, 'step')})`),
-				path(finding.path),
+				{ class: 'more-about', ...(steps <= LONGEST_OPEN_STACK && { open: '' }) },
+				el('summary', {}, `Call stack (${count(steps, 'step')})`),
+				finding.path.some((step) => typeof step === 'object' && 'async' in step) &&
+					el(
+						'p',
+						{ class: 'muted' },
+						"Below an async line is the code that led to the call above it. It wasn't on the stack anymore.",
+					),
+				stack(finding.path),
 				notes.length > 0 && el('p', { class: 'muted' }, notes),
 			),
 		];
@@ -592,7 +628,13 @@ export function renderReport(data: ReportData): void {
 		const list = el('div', { class: 'findings' });
 
 		const searchText = ({ finding }: { finding: FindingData }): string =>
-			[...finding.title, ...finding.path]
+			[
+				...finding.title,
+				...finding.path.flatMap((step) => {
+					if (typeof step !== 'object') return [step];
+					return 'async' in step ? step.async : [];
+				}),
+			]
 				.map((part) =>
 					typeof part === 'number' ? `${data.functions[part]!.name} ${data.functions[part]!.place}` : plainText([part]),
 				)
@@ -1029,16 +1071,17 @@ export function renderReport(data: ReportData): void {
 				{ class: 'muted' },
 				'The same code ran in both versions, but at another time or called from another place.',
 			),
-			data.reorderings.map(({ description, a, b }) =>
+			data.reorderings.map(({ kind, description, a, b }) =>
 				el(
 					'details',
 					{},
 					el('summary', {}, el('h3', {}, description)),
+					kind === 'scripts' && el('p', { class: 'muted' }, 'In the order in which they ran:'),
 					el(
 						'div',
 						{ class: 'sides' },
 						(['a', 'b'] as const).map((name) =>
-							el('div', { class: `side ${name}` }, el('h4', {}, version(name)), path(name === 'a' ? a : b)),
+							el('div', { class: `side ${name}` }, el('h4', {}, version(name)), stack(name === 'a' ? a : b)),
 						),
 					),
 				),
@@ -1075,7 +1118,7 @@ export function renderReport(data: ReportData): void {
 				{},
 				el('summary', {}, 'Show the ignored differences'),
 				data.noise.map((item) =>
-					el('div', { class: 'ignored' }, el('p', {}, count(item.count, 'time')), path(item.path)),
+					el('div', { class: 'ignored' }, el('p', {}, count(item.count, 'time')), stack(item.path)),
 				),
 			),
 		);

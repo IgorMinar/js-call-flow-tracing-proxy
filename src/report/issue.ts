@@ -10,6 +10,7 @@ import {
 	describeReason,
 	describeTooLate,
 	describeValues,
+	leftOut,
 	headline,
 	isCode,
 	isPlace,
@@ -118,7 +119,7 @@ export function formatIssue(report: DiffReport, view: ReportView, finding: Findi
 		);
 	}
 	if (path.length > 0) {
-		lines.push('', '## How the code got there', '', 'Innermost first:', '');
+		lines.push('', '## Call stack', '', 'Innermost first:', '');
 		lines.push(...path.map((step) => `1. ${stepText(view, step)}`));
 	}
 	const recordings = `${count(report.a.recordings, 'recording')} of ${versions.a} and ${report.b.recordings} of ${versions.b}`;
@@ -140,7 +141,8 @@ function mode({ label }: ModeSummary, name: string): string {
 
 function stepText(view: ReportView, step: PathStep): string {
 	if (step.type === 'call') return functionText(view, step.fn, true);
-	return text(printable(step.type === 'async' ? describeCause(step.cause) : step.label));
+	if (step.type === 'left-out') return leftOut(step.count);
+	return step.type === 'async' ? `*async: ${text(printable(describeCause(step.cause)))}*` : text(printable(step.label));
 }
 
 function functionText(view: ReportView, fn: FunctionRef, withPlace: boolean): string {

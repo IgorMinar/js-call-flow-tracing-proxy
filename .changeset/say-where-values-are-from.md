@@ -11,7 +11,7 @@ If one version has no values of its own, the report listed the ones that both ha
 ```
     `arguments[0]` (/zone.js:1382:33), in `addEventListener`
       a: "click" (also in b)
-      b: several values: "error"; "popstate"
+      b: several values: "error"; "abort"
 ```
 
 A list with more than five values now says how many are missing. In JSON, these are the new fields `shared` and `moreValues` of a value.

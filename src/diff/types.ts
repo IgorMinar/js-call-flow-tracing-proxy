@@ -20,9 +20,14 @@ export interface FunctionRef {
 /** One step of the way from a finding up to the script or event that led to it, innermost first. */
 export type PathStep =
 	| { type: 'call'; fn: FunctionRef }
-	/** An async hop: the steps after this one scheduled the steps before it. */
+	/**
+	 * An async hop: the steps after this one scheduled the steps before it. With the cause `await`, the function before
+	 * this step went on after an `await`, and the steps after it are the ones that called the function.
+	 */
 	| { type: 'async'; cause: string }
-	| { type: 'root'; label: string };
+	| { type: 'root'; label: string }
+	/** Steps in the middle of a very long path. */
+	| { type: 'left-out'; count: number };
 
 export type FindingKind =
 	/** A call that only happens in A. */

@@ -70,6 +70,7 @@ export class ReportView {
 	readonly versions: VersionNames;
 	readonly #report: DiffReport;
 	readonly #recordings: readonly Recording[];
+	readonly #authoredPaths: AuthoredPaths;
 	readonly #origins: Set<string>;
 	readonly #filesWithoutLabel: Map<string, string[]> = new Map();
 	/** What each part of the findings' sentences stands for, by the text of the sentence. */
@@ -82,6 +83,7 @@ export class ReportView {
 		this.versions = { a: printable(names.a), b: printable(names.b), short };
 		this.#report = report;
 		this.#recordings = recordings;
+		this.#authoredPaths = new AuthoredPaths(recordings);
 		this.#origins = new Set([report.a.url, report.b.url].map((url) => parseUrl(url)?.origin ?? ''));
 	}
 
@@ -136,6 +138,13 @@ export class ReportView {
 	/** True for the top level of a script, which runs like a function but isn't one. */
 	isTopLevel(fn: FunctionRef): boolean {
 		return fn.name === TOP_LEVEL || this.sources.record(fn)?.kind === 'toplevel';
+	}
+
+	/** Whether a package manager has installed the function, so it's not the application's own code. */
+	isLibrary(fn: FunctionRef): boolean {
+		const script = this.sources.script(fn.location.script);
+		const record = this.sources.record(fn);
+		return script !== undefined && record !== undefined && this.#authoredPaths.isLibrary(script, record);
 	}
 
 	/** The code of a script starts at its top level, so the script itself is no other step. */

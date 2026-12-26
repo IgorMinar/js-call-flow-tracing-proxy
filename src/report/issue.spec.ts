@@ -40,6 +40,22 @@ describe('formatIssues()', () => {
 		expect(issue).toContain('\n## Environment\n');
 	});
 
+	it('has the call stack with its async boundaries', () => {
+		const location = { script: 'x', url: 'https://shop.example/x.js', line: 3, column: 4 };
+		const step = { type: 'call', fn: { name: 'f', location } } as const;
+		const issue = issuesFor({
+			path: [
+				step,
+				{ type: 'async', cause: 'on:click' },
+				{ type: 'left-out', count: 2 },
+				{ type: 'root', label: 'the page' },
+			],
+		});
+		expect(issue).toContain(
+			'\n## Call stack\n\nInnermost first:\n\n1. `f` (`/x.js:3:4`)\n1. *async: click listener*\n1. (2 steps left out)\n1. the page\n',
+		);
+	});
+
 	it('says why only one version makes the call', () => {
 		const location = { script: 'x', url: 'https://shop.example/x.js', line: 3, column: 4 };
 		const issue = issuesFor({

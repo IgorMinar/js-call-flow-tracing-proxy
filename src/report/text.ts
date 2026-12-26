@@ -35,7 +35,8 @@
  *   places: number of places with the same difference             (only when there are several)
  *   side effect of: #N                                            (only when an earlier finding probably caused it)
  *   path, innermost first:
- *     one line for each caller. `~` starts a callback, which the lines below it scheduled
+ *     one line for each caller. `~` starts a callback, which the lines below it scheduled. `~ await` says that the
+ *     function above it went on after an `await`, and the lines below it called the function
  *   source in a: file                                             (or `in b`)
  *   > 20 | lines of source code. `>` marks a line to look at, and `^` below it the exact place
  *   values: what they are, and what is left out                   (only with `--explain`, and when there are any)
@@ -70,6 +71,7 @@
  * position in the file that the browser received: `name (src/cart.ts:20:1, served as /app.js:1:5120)`.
  */
 import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep } from '../diff/types.ts';
+import { shortenPath } from '../diff/long-paths.ts';
 import type { Recording } from '../trace/types.ts';
 import { formatPlace, printable, ReportView } from './report-view.ts';
 import {
@@ -87,6 +89,7 @@ import {
 	isCode,
 	isPlace,
 	isVersion,
+	leftOut,
 	nextStep,
 	type Phrase,
 	verdictDetails,
@@ -101,7 +104,7 @@ export interface TextReportOptions {
 	seeAll?: string;
 }
 
-const LONGEST_PATH = 24;
+const LONGEST_PATH = { innermost: 20, outermost: 4, hops: 5 };
 
 /**
  * Renders the report as plain text. The format is described at the top of this file.
@@ -335,12 +338,7 @@ class TextReport {
 	}
 
 	#path(path: readonly PathStep[]): string[] {
-		const steps = this.#view.withoutRepeatedScript(path).map((step) => this.#step(step));
-		if (steps.length <= LONGEST_PATH) return steps;
-		const outermost = 4;
-		const innermost = LONGEST_PATH - outermost;
-		const leftOut = `(${count(steps.length - LONGEST_PATH, 'step')} left out)`;
-		return [...steps.slice(0, innermost), leftOut, ...steps.slice(-outermost)];
+		return shortenPath(this.#view.withoutRepeatedScript(path), LONGEST_PATH).map((step) => this.#step(step));
 	}
 
 	#step(step: PathStep): string {
@@ -351,6 +349,8 @@ class TextReport {
 				return `~ ${printable(describeCause(step.cause))}`;
 			case 'root':
 				return printable(step.label);
+			case 'left-out':
+				return leftOut(step.count);
 		}
 	}
 

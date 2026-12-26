@@ -65,6 +65,14 @@ describe('formatText', () => {
 		expect(formatText(reportWith({ doubt: 'extra-code' }))).toContain('\n  doubt: only B loads this script, so');
 	});
 
+	it('keeps the async hops of a very long path', () => {
+		const calls = Array.from({ length: 100 }, (_, index) => call(named(`step${index}`)));
+		const path = [...calls.slice(0, 50), { type: 'async', cause: 'timeout' } as const, ...calls.slice(50)];
+		expect(formatText(reportWith({ path }))).toMatch(
+			/\n {4}\(29 steps left out\)\n {4}step49 .*\n {4}~ setTimeout callback\n {4}step50 .*\n {4}\(45 steps left out\)\n/,
+		);
+	});
+
 	it('shortens a very long path in the middle', () => {
 		const path = Array.from({ length: 1000 }, (_, index) => call(named(`step${index}`)));
 		const text = formatText(reportWith({ path }));

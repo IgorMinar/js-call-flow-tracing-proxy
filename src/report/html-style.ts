@@ -389,22 +389,56 @@ table.steps .version {
 	grid-template-columns: 2rem minmax(0, 1fr);
 }
 
-/* Paths and trees */
-.path {
+/* Call stacks and trees */
+.stack {
 	margin: 0.4rem 0;
 	padding: 0;
 	list-style: none;
 }
-.path li {
-	padding: 0.15rem 0 0.15rem 0.9rem;
-	border-left: 2px solid var(--line);
+.stack li {
+	padding: 0.15rem 0.5rem 0.15rem 1.4rem;
 }
-.path .cause,
+.stack .call {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	column-gap: 1.5rem;
+}
+.stack .call:hover {
+	background: var(--panel);
+}
+/* The function with the difference, marked like the one in which a debugger has stopped. */
+.stack [aria-current] {
+	position: relative;
+	background: var(--marked-line);
+}
+.stack [aria-current]::before {
+	content: '\\25B8' / '';
+	position: absolute;
+	left: 0.35rem;
+}
+.stack .async {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	margin: 0.35rem 0;
+	padding-left: 0;
+	color: var(--muted);
+	font-size: 0.9rem;
+}
+.stack .async::before,
+.stack .async::after {
+	content: '';
+	flex: 1 0 0.9rem;
+	border-top: 1px solid var(--line);
+}
+.stack .async::before {
+	flex: 0 0 0.9rem;
+}
+.stack .cause,
 .tree .cause > .row {
 	font-style: italic;
-}
-.path li:last-child {
-	border-color: var(--text);
 }
 .tree {
 	overflow-x: auto;
@@ -560,7 +594,6 @@ summary h4 {
 	margin: 0.5rem 0;
 }
 .file-name {
-	margin-left: 0.4rem;
 	color: var(--muted);
 	font-size: 0.8rem;
 }

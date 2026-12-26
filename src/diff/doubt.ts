@@ -50,6 +50,7 @@ function isStillThere(finding: Finding, { findings, repeats, noise }: DiffReport
 
 function placeKey(step: PathStep): string {
 	if (step.type === 'call') return functionKey(step.fn);
+	if (step.type === 'left-out') return '';
 	return step.type === 'async' ? step.cause : step.label;
 }
 

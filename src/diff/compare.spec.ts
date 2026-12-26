@@ -13,6 +13,7 @@ import type { DiffReport, Finding, PathStep } from './types.ts';
 
 function stepText(step: PathStep): string {
 	if (step.type === 'call') return step.fn.name;
+	if (step.type === 'left-out') return `(${step.count} steps left out)`;
 	return step.type === 'async' ? `~${step.cause}` : step.label.replace('https://example.test/', '');
 }
 
@@ -991,6 +992,50 @@ describe('compareRecordings', () => {
 		])('are not only about the await if the other one %s', (_, a, b, expected) => {
 			expect(compareLoops(a, b).findings.map(findingText)).toEqual(expected);
 		});
+	});
+
+	it('says which function waited before a call', () => {
+		const waiting = (before: string, after: string): string[] =>
+			[
+				'>load~1',
+				call('render', ...call(before)),
+				'|1',
+				'<',
+				resume,
+				call('render', ...call(after)),
+				'<~1',
+				'.',
+			].flat();
+		const pathOf = (a: string[], b: string[]): string[] => compareMain(a, b).findings[0]!.path.map(stepText);
+		const callers = ['render', 'load', '~await', 'main', '(top level)', 'script app.js'];
+		expect(pathOf(waiting('same', 'show'), waiting('same', 'hide'))).toEqual(callers);
+		// Before the `await`, all functions are still on the stack.
+		expect(pathOf(waiting('show', 'same'), waiting('hide', 'same'))).not.toContain('~await');
+	});
+
+	it('says so if the function with the difference waited before', () => {
+		const load = (...after: string[]): string[] =>
+			['>load~1', call('fetchIt'), '|1', '<', resume, call('same'), after, '<~1', '.'].flat();
+		const pathOf = (a: string[], b: string[]): string[] => compareMain(a, b).findings[0]!.path.map(stepText);
+		const callers = ['load', '~await', 'main', '(top level)', 'script app.js'];
+		expect(pathOf(load(...call('show')), load())).toEqual(callers);
+		expect(pathOf(load(...call('show')), load(...call('hide')))).toEqual(callers);
+	});
+
+	it('finds the await of a call that is also made before it', () => {
+		const load = (after: string): string[] =>
+			[
+				'>load~1',
+				call('render', ...call('same')),
+				'|1',
+				'<',
+				resume,
+				call('render', ...call(after)),
+				'<~1',
+				'.',
+			].flat();
+		const { findings } = compareMain(load('same'), load('other'));
+		expect(findings[0]!.path.map(stepText)).toContain('~await');
 	});
 
 	it('ignores whether a loop starts with an await, because each iteration can have one or not', () => {
