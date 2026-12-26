@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DiffReport, Finding, FunctionRef } from '../diff/types.ts';
+import type { CallReason, DiffReport, Finding, FunctionRef } from '../diff/types.ts';
 import { formatIssues } from './issue.ts';
 import { enrichReport } from './source-maps.ts';
 import { divergedReport, equivalentReport, SHOP } from './test-fixtures.ts';
@@ -51,13 +51,18 @@ describe('formatIssues()', () => {
 		const reason = { kind: 'callee', expression: 'shop.push', location, missingIn: 'b' } as const;
 		const report = enrichReport(divergedReport(), recordings);
 		const { consequenceOf: _, ...missing } = report.findings.find(({ kind }) => kind === 'missing')!;
-		const issueWith = (instead?: FunctionRef): string => {
-			const finding: Finding = { ...missing, reason: { ...reason, ...(instead && { instead }) } };
+		type Alternatives = (CallReason & { kind: 'callee' })['alternatives'];
+		const issueWith = (alternatives: Alternatives, instead?: FunctionRef): string => {
+			const finding: Finding = { ...missing, reason: { ...reason, alternatives, ...(instead && { instead }) } };
 			return formatIssues({ ...report, findings: [finding] }, recordings);
 		};
-		expect(issueWith()).toContain('- **B** (`shop.example`) calls another function instead.\n');
-		expect(issueWith({ name: 'track', location })).toContain('- **B** (`shop.example`) calls `track` instead.\n');
-		expect(issueWith(missing.a)).toContain('- **B** (`shop.example`) calls another `trackView`.\n');
+		const track = { name: 'track', location };
+		const native = { from: 'browser', name: 'push', ofAnotherFrame: true } as const;
+		expect(issueWith([track], track)).toContain('- **B** (`shop.example`) calls `track` instead.\n');
+		expect(issueWith([missing.a!], missing.a)).toContain('- **B** (`shop.example`) calls another `trackView`.\n');
+		expect(issueWith([native, track])).toContain(
+			"- **B** (`shop.example`) calls the browser's `push` of another frame or `track` instead.\n",
+		);
 	});
 
 	it('explains a listener that came too late, with a test', () => {

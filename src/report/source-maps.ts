@@ -218,7 +218,11 @@ export function* functionsIn(report: DiffReport): Generator<FunctionRef> {
 	for (const finding of report.findings) {
 		yield* inSteps([finding.in, ...finding.path]);
 		for (const value of finding.values ?? []) yield value.in;
-		if (finding.reason?.kind === 'callee' && finding.reason.instead) yield finding.reason.instead;
+		if (finding.reason?.kind === 'callee') {
+			const { instead, alternatives } = finding.reason;
+			if (instead) yield instead;
+			for (const fn of alternatives) if ('location' in fn) yield fn;
+		}
 		for (const fn of [finding.changed, finding.after, finding.a, finding.b]) if (fn) yield fn;
 	}
 	for (const { a, b } of report.reorderings) yield* inSteps([...a, ...b]);

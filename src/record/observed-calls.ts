@@ -28,7 +28,7 @@ export type ObservedStep =
 			end: number;
 			/** In words, such as `<button#save>`. Undefined if the expression had too many different values. */
 			value?: string;
-			/** The recorded function that the value is. Functions of the browser, bound functions and proxies have none. */
+			/** The recorded function that the value is. For others, `value` says what is known, see `probes.ts`. */
 			fn?: ObservedFunction;
 	  }
 	/** A recorded function ran. The code called it, or a function of the browser did. */

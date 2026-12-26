@@ -299,6 +299,7 @@ describe.each([
 			kind: 'callee',
 			missingIn: 'b',
 			instead: fn,
+			alternatives: [fn],
 		};
 		const page = await open(report);
 		await openAll(page);

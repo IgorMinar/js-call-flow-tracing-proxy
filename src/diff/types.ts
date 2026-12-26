@@ -150,11 +150,30 @@ export type CallReason =
 			/** The mode in which the function of the finding doesn't run. */
 			missingIn: 'a' | 'b';
 			/**
-			 * What runs there instead, also if it's hidden from the comparison. Undefined if it isn't always the same recorded
-			 * function. It can also be a function of the browser, or code that isn't recorded.
+			 * What runs there instead, also if it's hidden from the comparison. Undefined if it isn't recorded, or not always
+			 * the same function.
 			 */
 			instead?: FunctionRef;
+			/** All functions that run there instead, also the ones that aren't recorded. The most common one comes first. */
+			alternatives: (FunctionRef | UnrecordedFunction)[];
 	  };
+
+/** A function that has no source code in the recordings. */
+export interface UnrecordedFunction {
+	/**
+	 * - `browser`: the browser has it, such as `addEventListener`.
+	 * - `script`: it's from a script that isn't recorded, for example because of `--exclude`.
+	 * - `unknown`: nobody can tell from the outside. Usually, it's a bound function or a proxy.
+	 */
+	from: 'browser' | 'script' | 'unknown';
+	/** Empty if it has none. */
+	name: string;
+	/**
+	 * It belongs to the browser window of another frame than the code that calls it. Each frame has its own functions, so
+	 * it doesn't have the changes that scripts made to the one of their frame.
+	 */
+	ofAnotherFrame?: true;
+}
 
 /** An expression whose value depends on the version. */
 export interface ValueDifference {

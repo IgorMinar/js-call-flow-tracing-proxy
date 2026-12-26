@@ -34,6 +34,7 @@ export type {
 	Reordering,
 	RepeatDifference,
 	SourceLocation,
+	UnrecordedFunction,
 	Verdict,
 } from './diff/types.ts';
 export type { BrowserName } from './record/browsers.ts';

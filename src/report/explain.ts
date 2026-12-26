@@ -288,8 +288,10 @@ function addReasons(
 				location: { ...location, ...(original && { original }) },
 			};
 			if (found.kind === 'callee') {
-				finding.reason = { kind: 'callee', ...what, missingIn: other };
-				if (found.instead) finding.reason.instead = found.instead;
+				const { alternatives } = found;
+				const [first, ...others] = alternatives;
+				const instead = first && 'location' in first && others.length === 0 ? { instead: first } : {};
+				finding.reason = { kind: 'callee', ...what, missingIn: other, ...instead, alternatives };
 				break;
 			}
 			const values = { a: found.withTarget, b: found.withoutTarget };

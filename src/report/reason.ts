@@ -6,7 +6,7 @@
  * reason would be worse than none, so it only says something if all recordings agree and nothing is left open.
  */
 
-import type { FunctionRef } from '../diff/types.ts';
+import type { FunctionRef, UnrecordedFunction } from '../diff/types.ts';
 import { hasOptionalPart, withoutParentheses, type Node } from '../instrument/syntax.ts';
 import type { ObservedCall, ObservedStep } from '../record/observed-calls.ts';
 import type { FunctionRecord } from '../trace/types.ts';
@@ -28,7 +28,7 @@ export type FoundReason =
 	/** The condition, with the values that decided. */
 	| { kind: 'condition'; start: number; end: number; withTarget: string[]; withoutTarget: string[] }
 	/** What is called, and what runs in the version without the target. */
-	| { kind: 'callee'; start: number; end: number; instead?: FunctionRef };
+	| { kind: 'callee'; start: number; end: number; alternatives: (FunctionRef | UnrecordedFunction)[] };
 
 /** Where the function makes the call. */
 interface Site {
@@ -134,7 +134,7 @@ class ReasonFinder {
 		};
 	}
 
-	/** Both versions get to the call. Finds out whether it's certain that another function runs, and which one. */
+	/** Both versions get to the call. Finds out whether it's certain that other functions run, and which ones. */
 	otherCallee(withoutTarget: ObservedCall[]): FoundReason | undefined {
 		const { node } = this.#site!;
 		const { target } = this.#divergence;
@@ -143,13 +143,19 @@ class ReasonFinder {
 		const callee = withoutParentheses(call.callee);
 		const own = this.#neededValues.flatMap((values) => values.seen(callee));
 		const others = withoutTarget.flatMap((call) => this.#valuesOf(call).seen(callee));
-		const [first] = others;
 		// The target can also be something that the called function runs, such as a callback, a getter or a trap of a proxy.
 		if (own.some(({ fn }) => fn?.textHash !== target.textHash)) return undefined;
-		if (!first) return undefined;
-		const isSame = others.every(({ fn }) => fn?.textHash === first.fn?.textHash);
+		if (others.length === 0) return undefined;
 		const { start, end } = callee;
-		return { kind: 'callee', start, end, ...(isSame && first.fn && { instead: first.fn.ref }) };
+		const functions = others.map(({ fn, value }) => {
+			if (fn) return { key: `recorded ${fn.textHash}`, fn: fn.ref };
+			const unrecorded = unrecordedFunction(value);
+			return { key: JSON.stringify(unrecorded), fn: unrecorded };
+		});
+		const alternatives = [...Map.groupBy(functions, ({ key }) => key).values()]
+			.toSorted((x, y) => y.length - x.length)
+			.map(([first]) => first!.fn);
+		return { kind: 'callee', start, end, alternatives };
 	}
 
 	#valuesOf({ steps }: ObservedCall): Values {
@@ -356,6 +362,17 @@ function textOf(conditions: readonly Condition[]): string {
 function keyOf({ node }: Test): string {
 	return `${node.start}:${node.end}`;
 }
+
+/** Reads the words for a function that isn't recorded. */
+function unrecordedFunction(value = ''): UnrecordedFunction {
+	const { groups } = UNRECORDED.exec(value) ?? {};
+	if (!groups) return { from: 'unknown', name: '' };
+	const { name = '', browser, frame } = groups;
+	return { from: browser ? 'browser' : 'script', name, ...(frame && { ofAnotherFrame: true }) };
+}
+
+const UNRECORDED =
+	/^function(?: (?<name>.*))? of (?:(?<browser>the browser)(?<frame> in another frame)?|another script)$/s;
 
 function isSeen(step: ObservedStep): step is Seen {
 	return step.type === 'seen';

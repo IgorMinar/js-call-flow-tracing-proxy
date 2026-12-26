@@ -401,18 +401,45 @@ describe('the report', () => {
 		);
 	});
 
+	it.each([
+		[{ from: 'browser', name: 'push' }, "the browser's `push`", ''],
+		[
+			{ from: 'browser', name: 'push', ofAnotherFrame: true },
+			"the browser's `push` of another frame",
+			' Each frame has its own functions of the browser.',
+		],
+		[{ from: 'script', name: 'push' }, "`push` from a script that isn't recorded", ''],
+		[{ from: 'script', name: '' }, "a function without a name from a script that isn't recorded", ''],
+		[{ from: 'unknown', name: '' }, 'an unnamed function, such as a proxy', ''],
+	] as const)('says what is known about a function that is not recorded: %o', (alternative, words, note) => {
+		const text = textFor({
+			kind: 'callee',
+			expression: 'x.push',
+			location,
+			missingIn: 'b',
+			alternatives: [alternative],
+		});
+		expect(text).toContain(`, but in B, it runs another function: ${words}\n`);
+		expect(text).toContain(
+			`\n  next: Find out why \`x.push\` is another function in B. There, it's ${words}.${note}\n`,
+		);
+	});
+
 	it('has the function that runs instead, if it is known', () => {
 		const reason = { kind: 'callee', expression: 'history.push', location, missingIn: 'b' } as const;
 		const instead = { name: 'patched', location: { ...location, column: 35 } };
-		expect(textFor({ ...reason, instead })).toContain(
+		expect(textFor({ ...reason, instead, alternatives: [instead] })).toContain(
 			'\n  reason: both versions get to the call of `history.push` (/app.js:1:23), but in B, it runs another function: `patched` (/app.js:1:35)\n',
 		);
-		expect(textFor({ ...reason, instead })).toContain(
+		expect(textFor({ ...reason, instead, alternatives: [instead] })).toContain(
 			"\n  next: Find out why `history.push` is another function in B. There, it's `patched` (/app.js:1:35).\n",
 		);
-		expect(textFor(reason)).toContain(', but in B, it runs another function\n');
-		expect(textFor({ ...reason, missingIn: 'a' })).toContain(
-			'\n  next: Find out why `history.push` is another function in A.\n',
+		const several = [instead, ...['x', 'y', 'z'].map((name) => ({ from: 'browser', name }) as const)];
+		expect(textFor({ ...reason, alternatives: several.slice(0, 2) })).toContain(
+			", but in B, it runs one of several others: `patched` (/app.js:1:35) or the browser's `x`\n",
+		);
+		expect(textFor({ ...reason, missingIn: 'a', alternatives: several })).toContain(
+			"\n  next: Find out why `history.push` is another function in A. There, it's `patched` (/app.js:1:35), the browser's `x`, the browser's `y` or 1 more.\n",
 		);
 	});
 });

@@ -11,6 +11,7 @@ import type {
 	FunctionRef,
 	PathStep,
 	RepeatDifference,
+	UnrecordedFunction,
 } from '../diff/types.ts';
 import type { Place } from './report-view.ts';
 import { TOP_LEVEL } from './source-maps.ts';
@@ -262,9 +263,41 @@ export function describeReason({ reason }: Finding, placeOf: (fn: FunctionRef) =
 	if (reason.kind === 'condition') {
 		return phrase`decided by ${expression} (${place}): ${valuesOf(reason.a)} in ${A}, ${valuesOf(reason.b)} in ${B}`;
 	}
-	const { missingIn, instead } = reason;
-	const start = phrase`both versions get to the call of ${expression} (${place}), but in ${VERSIONS[missingIn]}, it runs another function`;
-	return instead ? phrase`${start}: ${instead} (${placeOf(instead)})` : start;
+	const { missingIn, alternatives } = reason;
+	const what = alternatives.length > 1 ? 'one of several others' : 'another function';
+	return phrase`both versions get to the call of ${expression} (${place}), but in ${VERSIONS[missingIn]}, it runs ${what}: ${describeAlternatives(alternatives, placeOf)}`;
+}
+
+/** How many functions to name. */
+const MAX_ALTERNATIVES = 3;
+
+/** The functions that run instead, for example "`patched` or the browser's `push`". */
+function describeAlternatives(
+	alternatives: readonly (FunctionRef | UnrecordedFunction)[],
+	placeOf?: (fn: FunctionRef) => Place,
+): Phrase {
+	const names = alternatives.slice(0, MAX_ALTERNATIVES).map((fn): Phrase => {
+		if (!('location' in fn)) return describeUnrecorded(fn);
+		return placeOf ? phrase`${fn} (${placeOf(fn)})` : [fn];
+	});
+	const more = alternatives.length - names.length;
+	if (more > 0) names.push([`${more} more`]);
+	return names.flatMap((name, i) => {
+		if (i === 0) return name;
+		return [i < names.length - 1 ? ', ' : ' or ', ...name];
+	});
+}
+
+/** For example "the browser's `addEventListener` of another frame". */
+function describeUnrecorded({ from, name, ofAnotherFrame }: UnrecordedFunction): Phrase {
+	switch (from) {
+		case 'browser':
+			return phrase`the browser's ${{ code: name }}${ofAnotherFrame ? ' of another frame' : ''}`;
+		case 'script':
+			return phrase`${name ? { code: name } : 'a function without a name'} from a script that isn't recorded`;
+		case 'unknown':
+			return ['an unnamed function, such as a proxy'];
+	}
 }
 
 function expressionOf({ expression }: CallReason): Code {
@@ -336,11 +369,10 @@ export function sides(finding: Finding): { a: Phrase; b: Phrase } {
 		if (isMoreOften(finding)) return phrase`${verb(called)} ${called} ${fn ? 'more' : 'less'} often`;
 		// The version gets to the call as well, so "doesn't call" would sound like a condition that differs.
 		if (!fn && reason?.kind === 'callee') {
-			const { instead } = reason;
-			if (!instead) return ['calls another function instead'];
-			return displayName(instead) === displayName(called)
+			const { instead, alternatives } = reason;
+			return instead && displayName(instead) === displayName(called)
 				? phrase`calls another ${instead}`
-				: phrase`calls ${instead} instead`;
+				: phrase`calls ${describeAlternatives(alternatives)} instead`;
 		}
 		return fn ? phrase`${verb(fn)} ${fn}` : phrase`doesn't ${verb(called).slice(0, -1)} ${called}`;
 	};
@@ -423,10 +455,11 @@ export function nextStep(finding: Finding, { line, hidingPattern, placeOf }: Nex
 		return [`Look at #${consequenceOf + 1} first. This difference is likely a side effect of it.`];
 	}
 	if (reason?.kind === 'callee') {
-		const { missingIn, instead } = reason;
+		const { missingIn, alternatives } = reason;
+		const isOfAnotherFrame = alternatives.some((fn) => 'ofAnotherFrame' in fn);
+		const frameNote = isOfAnotherFrame ? ' Each frame has its own functions of the browser.' : '';
 		// It often has the same name, because an assignment gives an anonymous function its name.
-		const other = instead ? phrase` There, it's ${instead} (${placeOf(instead)}).` : '';
-		return phrase`Find out why ${expressionOf(reason)} is another function in ${VERSIONS[missingIn]}.${other}`;
+		return phrase`Find out why ${expressionOf(reason)} is another function in ${VERSIONS[missingIn]}. There, it's ${describeAlternatives(alternatives, placeOf)}.${frameNote}`;
 	}
 	const start = finding.values?.find(({ startsHere, leadsToReason }) => startsHere && (!reason || leadsToReason));
 	if (reason && !start) {

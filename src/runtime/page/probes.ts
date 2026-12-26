@@ -24,7 +24,7 @@ import {
 	type Callable,
 } from './intrinsics.ts';
 import { DEPTH, LENGTH } from './event-log.ts';
-import { getterOf } from './patching.ts';
+import { getterOf, originalOf } from './patching.ts';
 
 /** An expression with more different values is a counter or something similar. */
 const MAX_VALUES = 20;
@@ -94,6 +94,7 @@ export function createProbes(agent: Agent, realm: Realm): Probes {
 	const { cells, events } = log;
 	const describe = createDescription(agent, realm.global);
 	const functionIdOf = createFunctionIds(realm.global);
+	const describeUnrecorded = createUnrecordedDescription(agent, realm.global);
 	const expressions = new Map<number, Expression>();
 	/** For each depth of the stack, the last step of each expression in the call that runs there. */
 	const calls: (Map<number, Step> | undefined)[] = [];
@@ -141,8 +142,9 @@ export function createProbes(agent: Agent, realm: Realm): Probes {
 	function writeEvent(expression: Expression, probe: number, value: unknown, text: string | undefined): void {
 		if (expression.eventCount === MAX_EVENTS) return;
 		if (++expression.eventCount === MAX_EVENTS) return connection.sendMessage({ type: 'cut', probe });
-		const textId = text === undefined ? 0 : log.stringId(text);
 		const functionId = isCallable(value) ? functionIdOf(value) : 0;
+		const words = (isCallable(value) && functionId === 0 && describeUnrecorded(value)) || text;
+		const textId = words === undefined ? 0 : log.stringId(words);
 		const position = log.reserve();
 		events[position] = Op.Seen;
 		events[position + 1] = probe;
@@ -207,6 +209,11 @@ function createTextOf(global: RealmGlobal): (fn: object) => string {
 	return asFunction((global.Function.prototype as { toString: (this: object) => string }).toString);
 }
 
+/** Whether a function's text is one of a class. A method can have a name such as `classNames`. */
+function isClass(text: string): boolean {
+	return startsWith(text, 'class') && includes(' \t\r\n{/', slice(text, 5, 6));
+}
+
 /** The hooks at the start of a function, whose first argument is the id of the function. */
 const ENTER_HOOKS = ' E A N U UA ';
 
@@ -219,7 +226,7 @@ function createFunctionIds(global: RealmGlobal): (fn: object) => number {
 	const ids = new WeakMap<object, number>();
 
 	function readId(text: string): number {
-		if (startsWith(text, 'class')) return 0;
+		if (isClass(text)) return 0;
 		let result = 0;
 		for (let at = indexOf(text, HOOK_PREFIX); at !== -1; at = indexOf(text, HOOK_PREFIX, at + 1)) {
 			const nameStart = at + HOOK_PREFIX.length;
@@ -246,6 +253,70 @@ function createFunctionIds(global: RealmGlobal): (fn: object) => number {
 }
 
 /**
+ * Returns a function that describes a function that isn't recorded: `function add of the browser`, `function add of the
+ * browser in another frame`, or `function add of another script`. `reason.ts` reads these words. Undefined for functions
+ * that it can't tell apart: bound functions, proxies and some others only have a text without a name.
+ */
+function createUnrecordedDescription({ originals }: Agent, global: RealmGlobal): (fn: object) => string | undefined {
+	const textOf = createTextOf(global);
+	// The application can replace `Function` later.
+	const functionPrototype = global.Function.prototype;
+	const descriptions = new WeakMap<object, string>();
+
+	/** The prototype of `HTMLElement` is `Element`, for example, so this looks for the one that all functions have. */
+	function isOfAnotherFrame(fn: object): boolean {
+		for (let prototype = getPrototypeOf(fn); isCallable(prototype); prototype = getPrototypeOf(prototype)) {
+			if (prototype === functionPrototype) return false;
+			const name = nativeName(textOf(prototype));
+			if (name === '') return true;
+			// The application has set it, and it could be a proxy.
+			if (name === undefined || name === PROXY_IN_WEBKIT) return false;
+		}
+		return false;
+	}
+
+	function read(fn: object): string {
+		// The runtime replaces some functions of the browser.
+		const original = originalOf(originals, fn);
+		const text = textOf(original);
+		const name = nativeName(text);
+		if (name === undefined) {
+			// The functions of recorded scripts that have no id are classes.
+			if (isClass(text) || includes(text, HOOK_PREFIX)) return '';
+			const ownName = nameOf(fn);
+			return `function${ownName && ` ${ownName}`} of another script`;
+		}
+		// Bound functions and proxies have no name in this text.
+		if (name === '' || name === PROXY_IN_WEBKIT) return '';
+		// It's no proxy, so nobody notices this. WebKit's text for a bound function is the one of the function itself, but
+		// it has another name, unless the application gave it the same one.
+		if (nameOf(original) !== name) return '';
+		return `function ${name} of the browser${isOfAnotherFrame(original) ? ' in another frame' : ''}`;
+	}
+
+	return (fn) => {
+		let description = weakMapGet(descriptions, fn);
+		if (description === undefined) weakMapSet(descriptions, fn, (description = read(fn)));
+		return description || undefined;
+	};
+}
+
+/** The name in WebKit's text for each proxy of a function. */
+const PROXY_IN_WEBKIT = 'ProxyObject';
+
+/** The name in `function name() { [native code] }`, or undefined for the text of any other function. */
+function nativeName(text: string): string | undefined {
+	const start = 'function';
+	const open = indexOf(text, '(');
+	const code = indexOf(text, '[native code]');
+	if (!startsWith(text, start) || open === -1 || code < open) return undefined;
+	// In a script, this text can only be in a string or a comment.
+	for (let i = open + 1; i < code; i++) if (!includes(') {\n', slice(text, i, i + 1))) return undefined;
+	const nameStart = start.length + (charCodeAt(text, start.length) === 32 ? 1 : 0);
+	return cut(slice(text, nameStart, open));
+}
+
+/**
  * Returns a function that describes a value for people: `"text"`, `#document`, `<button#save>` or `click event`. It only
  * uses getters of the browser, so it doesn't call code of the application, unless the value is a proxy.
  */
@@ -255,6 +326,9 @@ function createDescription({ dom }: Agent, global: RealmGlobal): (value: unknown
 	const hostOf = getterOf(global.ShadowRoot?.prototype, 'host');
 	const textOf = createTextOf(global);
 	const lengths = [global.NodeList, global.HTMLCollection].map((list) => getterOf(list?.prototype, 'length'));
+
+	// The application can replace `Function` later.
+	const functionPrototype = global.Function.prototype;
 
 	/** Calls a function that throws for objects of another type. */
 	function attempt<T>(read: (() => T) | undefined): T | undefined {
@@ -268,7 +342,7 @@ function createDescription({ dom }: Agent, global: RealmGlobal): (value: unknown
 	/** Every frame has its own `TypeError`, for example. */
 	function frameOf(fn: object): string {
 		const prototype = getPrototypeOf(fn);
-		if (!prototype || prototype === global.Function.prototype) return '';
+		if (!prototype || prototype === functionPrototype) return '';
 		const root = getOwnPropertyDescriptor(prototype, 'constructor')?.value;
 		if (typeof root === 'function' && nameOf(root) === 'Function') return ' of another frame';
 		return typeof prototype === 'function' ? frameOf(prototype) : '';

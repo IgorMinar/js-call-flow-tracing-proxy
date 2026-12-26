@@ -214,7 +214,9 @@ describeInBrowsers('values', (open) => {
 		});
 		const { events } = await finish();
 		expect(problems).toEqual([]);
-		const functions = events.filter((event) => event.type === 'seen' && event.value === 'function').slice(0, 5);
+		const functions = events
+			.filter((event) => event.type === 'seen' && event.value?.startsWith('function'))
+			.slice(0, 5);
 		const start = events.indexOf(functions[0]!);
 		const entered = events.slice(start).flatMap((event) => (event.type === 'enter' ? [event.fn] : []));
 		const [first, method, , nested] = entered;
@@ -224,6 +226,61 @@ describeInBrowsers('values', (open) => {
 			undefined,
 			undefined,
 			nested,
+		]);
+	});
+
+	it('says what a function is that is not recorded', async () => {
+		const caller = 'function call(f) { try { f(); } catch {} }';
+		const { finish, problems } = await open({
+			files: pageWith(
+				`
+				(0, eval)(${JSON.stringify(caller)});
+				let calls = 0;
+				const trap = () => { calls++; };
+				const proxy = new Proxy(Object, { get: trap, getPrototypeOf: trap, getOwnPropertyDescriptor: trap });
+				const own = Object.defineProperty(() => {}, 'name', { get: trap });
+				class Item { static get name() { return trap(); } }
+				const frame = frames[0];
+				const renamed = Object.defineProperty(open.bind(window), 'name', { value: 'other' });
+				Function = new Proxy(Function, { get: trap });
+				const functions = [
+					// The runtime replaces the first one, but not the second one.
+					addEventListener, document.querySelector, frame.EventTarget.prototype.addEventListener, frame.document.querySelector,
+					Object, addEventListener.bind(window), proxy, own, Item, () => '[native code]',
+					// They extend another function of the browser.
+					CustomEvent, HTMLElement, TypeError, frame.CustomEvent, frame.HTMLElement, frame.TypeError,
+					renamed,
+				];
+				for (const f of functions) call(f);
+				if (calls > 0) throw new Error('It called the application');
+				document.documentElement.dataset.done = '';`,
+				'<iframe></iframe>',
+			),
+			config: { focus: [hashOf(caller)] },
+		});
+		const { events } = await finish();
+		expect(problems).toEqual([]);
+		const values = events.flatMap((event) =>
+			event.type === 'seen' && event.value?.startsWith('function') ? [event.value] : [],
+		);
+		expect(values).toEqual([
+			'function addEventListener of the browser',
+			'function querySelector of the browser',
+			'function addEventListener of the browser in another frame',
+			'function querySelector of the browser in another frame',
+			'function Object of the browser',
+			'function',
+			'function',
+			'function',
+			'function',
+			'function',
+			'function CustomEvent of the browser',
+			'function HTMLElement of the browser',
+			'function TypeError of the browser',
+			'function CustomEvent of the browser in another frame',
+			'function HTMLElement of the browser in another frame',
+			'function TypeError of the browser in another frame',
+			'function',
 		]);
 	});
 

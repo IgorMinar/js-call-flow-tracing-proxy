@@ -111,6 +111,12 @@ The condition can also be the same. Then both versions get to the call, and anot
   reason: both versions get to the call of `shop.push` (/app.js:3:23), but in B, it runs another function: `shop.push` (/wrapper.js:1:36)
 ```
 
+A function of the browser has no source code, but the report names it, and says if it belongs to another frame. Each frame has its own functions, so that one doesn't have the changes that a script such as Zone.js made in this frame:
+
+```
+  reason: both versions get to the call of `button.addEventListener` (/app.js:3:23), but in B, it runs another function: the browser's `addEventListener` of another frame
+```
+
 The report only has a reason if all recordings agree and nothing is left open. For example, it has none in these cases:
 
 - The other version makes the call as well, but not as often.

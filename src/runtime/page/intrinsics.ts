@@ -40,11 +40,14 @@ export function getOwnPropertyDescriptor(object: object, name: PropertyKey): Pro
 	return descriptor && ({ __proto__: null, ...descriptor } as PropertyDescriptor);
 }
 
+// The application can replace `Function` later.
+const functionPrototype = Function.prototype;
+
 /** Turns a method into a function that takes `this` as its first argument. */
 export function asFunction<Self, Args extends unknown[], Result>(
 	method: (this: Self, ...args: Args) => Result,
 ): (self: Self, ...args: Args) => Result {
-	return Function.prototype.call.bind(method);
+	return functionPrototype.call.bind(method);
 }
 
 /** Reads a method of a prototype, as a function that takes `this` as its first argument. */

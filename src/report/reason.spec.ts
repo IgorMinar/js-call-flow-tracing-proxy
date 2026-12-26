@@ -5,8 +5,9 @@ import { instrumentSource } from '../instrument/test-helpers.ts';
 import { installTestRuntime } from '../instrument/test-runtime.ts';
 import type { ObservedCall, ObservedFunction, ObservedStep } from '../record/observed-calls.ts';
 import { functionName } from '../trace/names.ts';
+import type { FunctionRef, UnrecordedFunction } from '../diff/types.ts';
 import type { ScriptRecord } from '../trace/types.ts';
-import { findReason, type Target } from './reason.ts';
+import { findReason, type FoundReason, type Target } from './reason.ts';
 
 /** Functions that every test can call. Only the ones in `HELPERS` are recorded. */
 const HELPERS = `
@@ -19,6 +20,7 @@ const NOT_RECORDED = `
 	const native = { target() {}, each(list, callback) { list.forEach((item) => callback(item)) } };
 	const delegating = { target(plugin) { plugin.target?.(); } };
 	function insert(element) { element.connectedCallback?.(); }
+	function described(words) { return Object.assign(() => {}, { words }); }
 `;
 
 /** The id of a function that was instrumented, from its code. */
@@ -32,7 +34,7 @@ function describeValue(value: unknown): string | undefined {
 	if (value === '(too many)') return undefined;
 	if (value === '(callback)') return 'number of a callback';
 	if (Array.isArray(value)) return `Array(${value.length})`;
-	if (typeof value === 'function') return `function ${value.name}`;
+	if (typeof value === 'function') return 'words' in value ? String(value.words) : `function ${value.name}`;
 	if (typeof value === 'object' && value !== null) return '{}';
 	return typeof value === 'string' ? JSON.stringify(value) : String(value);
 }
@@ -96,19 +98,27 @@ interface Runs {
 }
 
 /** The reason in short, such as `x > 1: true, not false` or `api.load runs other()`. */
-function reasonOf(f: string, { a, b, target = 'target', scheduled }: Runs): string | undefined {
+function reasonOf(f: string, runs: Runs): string | undefined {
 	const source = HELPERS + f;
+	const reason = findReasonIn(source, runs);
+	if (!reason) return undefined;
+	const text = source.slice(reason.start, reason.end);
+	if (reason.kind === 'callee') return `${text} runs ${reason.alternatives.map(nameOf).join(' or ')}`;
+	return `${text}: ${reason.withTarget.join('|')}, not ${reason.withoutTarget.join('|')}`;
+}
+
+function nameOf(fn: FunctionRef | UnrecordedFunction): string {
+	return 'location' in fn ? fn.name : '?';
+}
+
+function findReasonIn(source: string, { a, b, target = 'target', scheduled }: Runs): FoundReason | undefined {
 	const { functions } = instrumentSource(source);
 	const fn = functions.find(({ name }) => name === 'f')!;
 	const { textHash } = functions.find((fn) => fn.name === target)!;
 	const wanted: Target = scheduled === undefined ? { textHash } : { scheduled };
 	const [callsA, callsB] = [a, b].map((runs) => [runs].flat().map((code) => observe(source, code)));
 	const program = parseWithMeriyah(source, 'script');
-	const reason = findReason({ fn, program, target: wanted }, callsA!, callsB!);
-	if (!reason) return undefined;
-	const text = source.slice(reason.start, reason.end);
-	if (reason.kind === 'callee') return `${text} runs ${reason.instead?.name ?? '?'}`;
-	return `${text}: ${reason.withTarget.join('|')}, not ${reason.withoutTarget.join('|')}`;
+	return findReason({ fn, program, target: wanted }, callsA!, callsB!);
 }
 
 describe('finding the condition that decided about a call', () => {
@@ -314,9 +324,34 @@ describe('finding out that another function runs', () => {
 		expect(reasonOf(f, { a, b })).toBe(expected);
 	});
 
-	it("doesn't name one if it isn't always the same", () => {
+	it("names all of them if it isn't always the same one", () => {
 		const f = 'function f(x) { x(1) }';
-		expect(reasonOf(f, { a: 'f(target)', b: 'f(other); f((x) => x)' })).toBe('x runs ?');
+		expect(reasonOf(f, { a: 'f(target)', b: 'f(other); f((x) => x)' })).toBe('x runs other or ?');
+	});
+
+	it.each([
+		['function push of the browser', { from: 'browser', name: 'push' }],
+		['function push of the browser in another frame', { from: 'browser', name: 'push', ofAnotherFrame: true }],
+		['function push of another script', { from: 'script', name: 'push' }],
+		['function of another script', { from: 'script', name: '' }],
+		['function', { from: 'unknown', name: '' }],
+	])('says what is known about one that is not recorded: %s', (words, alternative) => {
+		const source = `${HELPERS} function f(x) { x(1) }`;
+		const call = `f(described(${JSON.stringify(words)}))`;
+		const reason = findReasonIn(source, { a: 'f(target)', b: `${call}; ${call}` });
+		expect(reason).toMatchObject({ kind: 'callee', alternatives: [alternative] });
+		const several = `f(other); f(described('function pop of the browser')); ${call}; ${call}`;
+		expect(findReasonIn(source, { a: 'f(target)', b: several })).toMatchObject({
+			alternatives: [alternative, { name: 'other' }, { from: 'browser', name: 'pop' }],
+		});
+	});
+
+	it('joins all functions of unknown origin', () => {
+		const source = `${HELPERS} function f(x) { x(1) }`;
+		const bound = ['save', 'load'].map((name) => `f(described('function bound ${name}'))`).join('; ');
+		expect(findReasonIn(source, { a: 'f(target)', b: bound })).toMatchObject({
+			alternatives: [{ from: 'unknown', name: '' }],
+		});
 	});
 
 	it("doesn't take what the called function runs for the called one", () => {

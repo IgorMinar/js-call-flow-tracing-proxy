@@ -43,6 +43,16 @@ describe('enrichReport', () => {
 		]);
 	});
 
+	it('includes all functions that run instead of another one', () => {
+		const report = divergedReport();
+		const [finding] = report.findings;
+		const alternatives = [finding!.a!, finding!.b!].map((fn, index) => ({ ...fn, name: `other${index}` }));
+		const { location } = finding!.a!;
+		finding!.reason = { kind: 'callee', expression: 'f', location, missingIn: 'b', alternatives };
+		const names = Array.from(functionsIn(report), ({ name }) => name);
+		expect(names).toEqual(expect.arrayContaining(['other0', 'other1']));
+	});
+
 	it('works with maps that a bundler makes today', async () => {
 		const bundle = await rolldown({
 			input: 'src/main.ts',
