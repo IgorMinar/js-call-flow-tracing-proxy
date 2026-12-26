@@ -542,7 +542,7 @@ export function renderReport(data: ReportData): void {
 			title: data.verdict === 'diverged' ? 'Likely bugs' : 'Not confirmed',
 			about:
 				data.verdict === 'diverged'
-					? 'Nothing suggests that these are expected. Start with the first one.'
+					? "Nothing suggests that these are expected. Your app's own code comes first, in the order in which it ran, so start with #1."
 					: "There isn't enough evidence yet that these are real.",
 		},
 		expected: {
