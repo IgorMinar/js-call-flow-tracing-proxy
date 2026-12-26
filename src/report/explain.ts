@@ -6,7 +6,7 @@
  * differ to the report.
  */
 import { AuthoredPaths } from '../diff/authored-paths.ts';
-import type { DiffReport, Finding, FunctionRef, ValueDifference } from '../diff/types.ts';
+import type { DiffReport, Finding, FunctionRef, StepDifference, ValueDifference } from '../diff/types.ts';
 import type { Observation } from '../record/recorder.ts';
 import type { Recording } from '../trace/types.ts';
 import { RecordedSources } from './source-maps.ts';
@@ -18,6 +18,7 @@ const MAX_FINDINGS = 3;
 const MAX_CALLERS = 5;
 const MAX_DIFFERENCES = 8;
 const MAX_VALUES = 5;
+const MAX_STEPS = 8;
 
 /** How deep to follow the calls of these functions, whose results can be the reason, and how many to look at. */
 const MAX_DEPTH = 3;
@@ -125,8 +126,18 @@ export function addValues(
 	const authoredPaths = new AuthoredPaths(recordings);
 	const normalize = (runs: Observation[][], url: string): Observation[][] => {
 		const withoutAddress = withoutOrigin(url);
+		const known = new Map<string, string>();
+		const normalizeValue = (value: string): string => {
+			const normalized = known.get(value) ?? toOriginalValue(withoutAddress(value));
+			known.set(value, normalized);
+			return normalized;
+		};
 		return runs.map((run) =>
-			run.map((observation) => ({ ...observation, value: toOriginalValue(withoutAddress(observation.value)) })),
+			run.map(({ value, steps, ...observation }) => ({
+				...observation,
+				value: normalizeValue(value),
+				...(steps && { steps: steps.map(normalizeValue) }),
+			})),
 		);
 	};
 	const a = normalize(observations.a, report.a.url);
@@ -164,6 +175,7 @@ export function addValues(
 						startsHere,
 					};
 					if (!original) delete difference.location.original;
+					Object.assign(difference, stepDifferences(textHash, expression, a, b));
 					const test = startsHere
 						? draftTest({ ...expression, text }, { inputs, source: source.content, functionStart: start })
 						: undefined;
@@ -278,6 +290,70 @@ function observedIn(fn: string, a: Observation[][], b: Observation[][]): Observe
 		const onlyInB = isStable ? always.b.filter((value) => !all.a.includes(value)) : [];
 		return [{ ...expression, ...all, onlyInA, onlyInB }];
 	});
+}
+
+/**
+ * Compares what an expression was in each step of a loop. Its function can run many times, with other loops. So this
+ * looks for a call in each version that starts in the same way, and then differs.
+ */
+function stepDifferences(
+	fn: string,
+	{ start, end, onlyInA, onlyInB }: ObservedExpression,
+	a: Observation[][],
+	b: Observation[][],
+): Pick<ValueDifference, 'steps' | 'hasMoreSteps'> {
+	const inExpression = (run: Observation[]): Observation[] =>
+		run.filter((observation) => observation.fn === fn && observation.start === start && observation.end === end);
+	const runs = { a: a.map(inExpression), b: b.map(inExpression) };
+	const calls = { a: callsInAllOf(runs.a), b: callsInAllOf(runs.b) };
+	const different = new Set([...onlyInA, ...onlyInB]);
+	let best: { a: string[]; b: string[]; common: number } | undefined;
+	for (const stepsA of calls.a) {
+		for (const stepsB of calls.b) {
+			if (![...stepsA, ...stepsB].some((value) => different.has(value))) continue;
+			const firstDifference = stepsA.findIndex((value, index) => value !== stepsB[index]);
+			const common = firstDifference === -1 ? stepsA.length : firstDifference;
+			if (!best || common > best.common) best = { a: stepsA, b: stepsB, common };
+		}
+	}
+	// Without a common start, they're only about the same if there's no other call.
+	const isOnlyCall = calls.a.length === 1 && calls.b.length === 1;
+	if (!best || (best.common === 0 && !isOnlyCall)) return {};
+	const lengths = [best.a.length, best.b.length];
+	if (Math.max(...lengths) === 1) return {};
+	// If the recording is cut, nobody knows whether there was another step.
+	const isCut = [...runs.a, ...runs.b].some((run) => run.some(({ steps }) => !steps));
+	const count = isCut ? Math.min(...lengths) : Math.max(...lengths);
+	const differences: StepDifference[] = [];
+	for (let index = best.common; index < count; index++) {
+		const [valueA, valueB] = [best.a[index], best.b[index]];
+		if (valueA === valueB) continue;
+		const previous = differences.at(-1);
+		if (previous?.to === index && previous.a === valueA && previous.b === valueB) previous.to++;
+		else {
+			differences.push({
+				from: index + 1,
+				to: index + 1,
+				...(valueA !== undefined && { a: valueA }),
+				...(valueB !== undefined && { b: valueB }),
+			});
+		}
+	}
+	if (differences.length === 0) return {};
+	const hasMoreSteps = isCut || differences.length > MAX_STEPS;
+	return { steps: differences.slice(0, MAX_STEPS), ...(hasMoreSteps && { hasMoreSteps }) };
+}
+
+/** The complete sequences of values that an expression had in some call of each run. */
+function callsInAllOf(runs: readonly Observation[][]): string[][] {
+	const calls = runs.map((run) => {
+		const sequences = new Map(run.flatMap(({ steps }) => (steps ? [[JSON.stringify(steps), steps] as const] : [])));
+		// Each step has the ones before it, so only the last one of a call is of interest.
+		for (const steps of sequences.values()) sequences.delete(JSON.stringify(steps.slice(0, -1)));
+		return sequences;
+	});
+	const [first = new Map<string, string[]>(), ...others] = calls;
+	return [...first].filter(([key]) => others.every((run) => run.has(key))).map(([, steps]) => steps);
 }
 
 function inAllOf(runs: readonly Set<string>[]): string[] {

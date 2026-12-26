@@ -243,6 +243,7 @@ function defineHooks(
 			record('probe', probe, value);
 			return value;
 		},
+		__ftTC: () => {},
 	};
 	for (const name in hooks) defineProperty(globalThis, name, { value: hooks[name] });
 

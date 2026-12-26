@@ -1,6 +1,6 @@
 /**
  * The sentences that the text and HTML reports share. They are for a developer who has never seen this tool, so they
- * talk about A and B, and about calls, callbacks and errors, and not about trees or registrations.
+ * talk about the two versions, and about calls, callbacks and errors, and not about trees or registrations.
  */
 import type {
 	CountRange,
@@ -11,10 +11,21 @@ import type {
 	PathStep,
 	RepeatDifference,
 } from '../diff/types.ts';
+import type { Place } from './report-view.ts';
 import { TOP_LEVEL } from './source-maps.ts';
 
-/** A sentence that mentions functions. Each report decides how it shows their names. */
-export type Phrase = readonly (string | FunctionRef)[];
+/** A version in a sentence. Users can choose their names. */
+export interface Version {
+	readonly version: 'a' | 'b';
+}
+
+/** A sentence that mentions functions, versions and places. Each report decides how it shows them. */
+export type Phrase = readonly PhrasePart[];
+type PhrasePart = string | FunctionRef | Version | Place;
+
+const A: Version = { version: 'a' };
+const B: Version = { version: 'b' };
+const VERSIONS = { a: A, b: B };
 
 /** The verdict in one sentence. */
 export function headline(report: DiffReport): Phrase {
@@ -25,24 +36,23 @@ export function headline(report: DiffReport): Phrase {
 				...(report.reorderings.length > 0 ? ['some of them in a different order'] : []),
 				...(report.repeats.length > 0 ? ['some of them more often in one version'] : []),
 			];
-			return [['A and B made the same calls', exceptions.join(', and ')].filter(Boolean).join(', but ') + '.'];
+			const exception = exceptions.length > 0 ? `, but ${exceptions.join(', and ')}` : '';
+			return phrase`${A} and ${B} made the same calls${exception}.`;
 		}
 		case 'inconclusive':
 			// The first note is the most important reason.
 			return [["These recordings don't give a clear answer yet.", ...report.notes.slice(0, 1)].join(' ')];
 		case 'diverged':
-			if (!first) return ['A and B ran differently.'];
-			return phrase`A and B diverge ${scopeOf(first)}: ${difference(first)}.`;
+			if (!first) return phrase`${A} and ${B} ran differently.`;
+			return phrase`${A} and ${B} diverge ${scopeOf(first)}: ${difference(first)}.`;
 	}
 }
 
 /** What the verdict is based on, in one or two sentences. */
-export function verdictDetails(report: DiffReport): string {
+export function verdictDetails(report: DiffReport): Phrase {
 	const { a, b, findings, reorderings, repeats, noise } = report;
-	const recordings = `${count(a.recordings, 'recording')} of A and ${b.recordings} of B`;
-	const sentences = [
-		findings.length > 0 ? `Found ${count(findings.length, 'difference')} in ${recordings}.` : `Compared ${recordings}.`,
-	];
+	const start = findings.length > 0 ? `Found ${count(findings.length, 'difference')} in` : 'Compared';
+	const sentences: string[] = [];
 	const results = findings.filter(({ consequenceOf }) => consequenceOf !== undefined).length;
 	if (results > 0) {
 		sentences.push(
@@ -72,7 +82,8 @@ export function verdictDetails(report: DiffReport): string {
 	if (report.verdict === 'equivalent' && warnings > 0) {
 		sentences.push(`${warnings === 1 ? 'A warning says' : `${warnings} warnings say`} what the recordings may miss.`);
 	}
-	return sentences.join(' ');
+	const others = sentences.map((sentence) => ` ${sentence}`).join('');
+	return phrase`${start} ${count(a.recordings, 'recording')} of ${A} and ${b.recordings.toLocaleString('en-US')} of ${B}.${others}`;
 }
 
 /** What a finding says, as a sentence without a period. */
@@ -104,42 +115,46 @@ function difference(finding: Finding): Phrase {
 	const fn = a ?? b;
 	switch (kind) {
 		case 'missing':
-			if (!a) return ["A does something that B doesn't"];
-			return isMoreOften(finding) ? phrase`A ${verb(a)} ${a} more often than B` : phrase`only A ${verb(a)} ${a}`;
+			if (!a) return phrase`${A} does something that ${B} doesn't`;
+			return isMoreOften(finding)
+				? phrase`${A} ${verb(a)} ${a} more often than ${B}`
+				: phrase`only ${A} ${verb(a)} ${a}`;
 		case 'extra':
-			if (!b) return ["B does something that A doesn't"];
-			return isMoreOften(finding) ? phrase`B ${verb(b)} ${b} more often than A` : phrase`only B ${verb(b)} ${b}`;
+			if (!b) return phrase`${B} does something that ${A} doesn't`;
+			return isMoreOften(finding)
+				? phrase`${B} ${verb(b)} ${b} more often than ${A}`
+				: phrase`only ${B} ${verb(b)} ${b}`;
 		case 'replaced': {
-			if (!a || !b) return ['A and B continue in different ways'];
+			if (!a || !b) return phrase`${A} and ${B} continue in different ways`;
 			const { a: actionA, b: actionB } = actions(finding, a, b);
-			return phrase`A ${actionA}, but B ${actionB}`;
+			return phrase`${A} ${actionA}, but ${B} ${actionB}`;
 		}
 		case 'count':
 			return fn && counts
-				? phrase`A ${verb(fn)} ${fn} ${times(counts.a)}, but B ${times(counts.b)}`
+				? phrase`${A} ${verb(fn)} ${fn} ${times(counts.a)}, but ${B} ${times(counts.b)}`
 				: ['one version makes a call more often'];
 		case 'order':
 			return a && b
-				? phrase`A ${verb(a)} ${a} before ${b}, but B ${b} before ${a}`
+				? phrase`${A} ${verb(a)} ${a} before ${b}, but ${B} ${b} before ${a}`
 				: ['the order of two calls is different'];
 		case 'await':
-			return phrase`only ${finding.waitsIn === 'b' ? 'B' : 'A'} waits for a promise before it ${continuation(fn)}`;
+			return phrase`only ${finding.waitsIn === 'b' ? B : A} waits for a promise before it ${continuation(fn)}`;
 		case 'outcome': {
 			const thrower = throwerOf(finding);
-			if (thrower) return phrase`only ${side.toUpperCase()} catches an error from ${thrower}`;
-			const catches = `only ${side.toUpperCase()} catches an error`;
-			return after ? phrase`${catches}, right after calling ${after}` : [catches];
+			if (thrower) return phrase`only ${VERSIONS[side]} catches an error from ${thrower}`;
+			const catches = phrase`only ${VERSIONS[side]} catches an error`;
+			return after ? phrase`${catches}, right after calling ${after}` : catches;
 		}
 		case 'value':
 			return fn ? phrase`${fn} returns different values` : ['a call returns different values'];
 		case 'not-fired':
 			return fn
-				? phrase`A and B both schedule ${fn}, but it runs ${onlyIn(a, b)}`
-				: [`A and B both schedule a callback, but it runs ${onlyIn(a, b)}`];
+				? phrase`${A} and ${B} both schedule ${fn}, but it runs ${onlyIn(a, b)}`
+				: phrase`${A} and ${B} both schedule a callback, but it runs ${onlyIn(a, b)}`;
 		case 'canceled':
-			return phrase`only ${side.toUpperCase()} ${cancelVerb(finding)}s ${canceledCallback(finding)}`;
+			return phrase`only ${VERSIONS[side]} ${cancelVerb(finding)}s ${canceledCallback(finding)}`;
 		case 'nested': {
-			const [version, other] = side === 'a' ? ['A', 'B'] : ['B', 'A'];
+			const [version, other] = side === 'a' ? [A, B] : [B, A];
 			return phrase`${version} runs ${listener(finding)} during the call, but ${other} runs it on its own`;
 		}
 	}
@@ -156,12 +171,12 @@ function listener({ a, b, scheduledAs }: Finding): Phrase {
  * How often each version does what a finding is about, wherever in the function it is. The recordings don't always know
  * which callback was canceled or where an error came from, so these are counted together.
  */
-export function describeCounts(finding: Finding): string | undefined {
+export function describeCounts(finding: Finding): Phrase | undefined {
 	const { kind, counts } = finding;
 	if (!counts) return undefined;
-	const numbers = `${times(counts.a)} in A, ${times(counts.b)} in B`;
-	if (kind === 'outcome') return `${numbers}, counting all errors`;
-	return kind === 'canceled' ? `${numbers}, counting all ${callbackName(finding)}s` : numbers;
+	const numbers = phrase`${times(counts.a)} in ${A}, ${times(counts.b)} in ${B}`;
+	if (kind === 'outcome') return phrase`${numbers}, counting all errors`;
+	return kind === 'canceled' ? phrase`${numbers}, counting all ${callbackName(finding)}s` : numbers;
 }
 
 /** What both versions do with the functions of a `replaced` finding. */
@@ -210,18 +225,20 @@ function callbackName({ path }: Finding): string {
 }
 
 /** Why a listener never ran, as a sentence without a period. */
-export function describeTooLate({ tooLate }: Finding): string | undefined {
+export function describeTooLate({ tooLate }: Finding): Phrase | undefined {
 	if (!tooLate) return undefined;
-	return `in ${tooLate.in.toUpperCase()}, \`${tooLate.event}\` had already happened when the listener was added`;
+	return phrase`in ${VERSIONS[tooLate.in]}, \`${tooLate.event}\` had already happened when the listener was added`;
 }
 
 /** Why a finding is probably no bug. */
-export function describeDoubt({ doubt }: Finding): string | undefined {
+export function describeDoubt({ doubt }: Finding): Phrase | undefined {
 	switch (doubt) {
 		case 'extra-code':
-			return 'only B loads this script, so it can be a part of what B adds on purpose';
+			return phrase`only ${B} loads this script, so it can be a part of what ${B} adds on purpose`;
 		case 'timing':
-			return "it doesn't happen when the user waits before each step, so it's a race that a fast user can still cause";
+			return [
+				"it doesn't happen when the user waits before each step, so it's a race that a fast user can still cause",
+			];
 		case undefined:
 			return undefined;
 	}
@@ -259,7 +276,7 @@ export function describeLoop({ inLoop, loop }: Finding): string | undefined {
 
 /** Who makes a call more often, for example "`poll` calls `load` 3 times in A, and 300 times in B". */
 export function describeRepeat({ in: place, fn, a, b }: RepeatDifference): Phrase {
-	return phrase`${placeName(place)} ${verb(fn)} ${fn} ${times(a)} in A, and ${times(b)} in B`;
+	return phrase`${placeName(place)} ${verb(fn)} ${fn} ${times(a)} in ${A}, and ${times(b)} in ${B}`;
 }
 
 /** What each version does where `scopeOf()` says, for a side by side view. Both start with a verb. */
@@ -319,18 +336,18 @@ export function sides(finding: Finding): { a: Phrase; b: Phrase } {
 }
 
 /** The kinds of findings, as choices in a filter. */
-export const KIND_LABELS: Record<FindingKind, string> = {
-	missing: 'Additional calls in A',
-	extra: 'Additional calls in B',
-	replaced: 'Different calls',
-	count: 'Calls that one version makes more often',
-	order: 'Calls in another order',
-	await: 'Waiting for a promise',
-	outcome: 'Caught errors',
-	value: 'Different return values',
-	'not-fired': "Callbacks that didn't run",
-	canceled: 'Canceled callbacks',
-	nested: 'Listeners that run during a call',
+export const KIND_LABELS: Record<FindingKind, Phrase> = {
+	missing: phrase`Additional calls in ${A}`,
+	extra: phrase`Additional calls in ${B}`,
+	replaced: ['Different calls'],
+	count: ['Calls that one version makes more often'],
+	order: ['Calls in another order'],
+	await: ['Waiting for a promise'],
+	outcome: ['Caught errors'],
+	value: ['Different return values'],
+	'not-fired': ["Callbacks that didn't run"],
+	canceled: ['Canceled callbacks'],
+	nested: ['Listeners that run during a call'],
 };
 
 /**
@@ -345,27 +362,29 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 	const reason = finding.values?.find(({ startsHere }) => startsHere);
 	if (reason) {
 		const text = reason.expression.replaceAll(/\s+/g, ' ');
-		return [
-			`Find out why \`${text}\` is ${reason.a.join(' or ')} in A, but ${reason.b.join(' or ')} in B.`,
-			' What it is computed from is the same.',
-			...(reason.test === undefined ? [] : [' The test above is a start for a small reproduction.']),
-		];
+		const [step] = reason.steps ?? [];
+		const start = step ? `, in step ${step.from} of the loop,` : '';
+		const [valueA, valueB] = step
+			? [step.a ?? 'not reached', step.b ?? 'not reached']
+			: [joined(reason.a), joined(reason.b)];
+		const test = reason.test === undefined ? '' : ' The test is a start for a small reproduction.';
+		return phrase`Find out why${start} \`${text}\` is ${valueA} in ${A}, but ${valueB} in ${B}. What it is computed from is the same.${test}`;
 	}
 	const fn = a ?? b;
 	const { tooLate } = finding;
 	if (tooLate) {
-		const version = tooLate.in.toUpperCase();
+		const version = VERSIONS[tooLate.in];
 		return phrase`Open ${line}, and find out why ${version} adds ${fn ?? 'the listener'} so late, or why \`${tooLate.event}\` happens so early there.`;
 	}
 	const sometimes = scope ? `, ${scope === 'some-calls' ? 'in some calls' : 'at some point'},` : '';
 	switch (kind) {
 		case 'missing':
 		case 'extra': {
-			const other = kind === 'missing' ? 'B' : 'A';
+			const other = kind === 'missing' ? B : A;
 			if (fn?.name === TOP_LEVEL && finding.in.type === 'root') {
-				if (scope) return [`Find out why${sometimes} ${other} doesn't run this script.`];
+				if (scope) return phrase`Find out why${sometimes} ${other} doesn't run this script.`;
 				const advice = `If it only belongs to the framework that you are testing, hide it with --transparent ${hidingPattern}`;
-				return [`Find out why ${other} doesn't load this script.${hidingPattern ? ` ${advice}` : ''}`];
+				return phrase`Find out why ${other} doesn't load this script.${hidingPattern ? ` ${advice}` : ''}`;
 			}
 			if (!fn) return phrase`Open ${line}, and find out why ${other} doesn't get there.`;
 			if (isMoreOften(finding)) return phrase`Open ${line}, and find out why ${other} calls ${fn} less often.`;
@@ -375,9 +394,9 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 			if (isSameFunction(a, b)) return phrase`Open ${line}, and find out what decides how ${a!} is called.`;
 			return a && b
 				? phrase`Open ${line}, and find out what decides between ${a} and ${b}.`
-				: phrase`Open ${line}, and find out why A and B continue differently from there.`;
+				: phrase`Open ${line}, and find out why ${A} and ${B} continue differently from there.`;
 		case 'count': {
-			const more = counts && counts.a[0] > counts.b[1] ? 'A' : 'B';
+			const more = counts && counts.a[0] > counts.b[1] ? A : B;
 			return phrase`Open ${line}, and find out why ${more} calls ${fn ?? 'the function'} more often.`;
 		}
 		case 'order':
@@ -386,17 +405,17 @@ export function nextStep(finding: Finding, line: Phrase, hidingPattern: string |
 			return phrase`Open ${line}, and look for a missing or additional await before the call of ${fn ?? 'the function'}.`;
 		case 'outcome':
 			if (finding.error !== undefined)
-				return phrase`Open ${line}, and find out why${sometimes} the error only happens in ${side.toUpperCase()}.`;
+				return phrase`Open ${line}, and find out why${sometimes} the error only happens in ${VERSIONS[side]}.`;
 			return phrase`Turn on "Pause on caught exceptions" in the browser\'s debugger, and see which error ${placeName(finding.in)} catches.`;
 		case 'canceled':
-			return phrase`Open ${line}, and find out why${sometimes} only ${side.toUpperCase()} ${cancelVerb(finding)}s the ${callbackName(finding)}${fn ? [' ', fn] : ''}.`;
+			return phrase`Open ${line}, and find out why${sometimes} only ${VERSIONS[side]} ${cancelVerb(finding)}s the ${callbackName(finding)}${fn ? [' ', fn] : ''}.`;
 		case 'value':
 			return phrase`Set a breakpoint where ${fn ?? 'the function'} returns, and compare the values and what they were computed from.`;
 		case 'not-fired':
 			return phrase`Open ${line}, and find out why ${fn ?? 'the callback'} didn\'t run everywhere: it may have been canceled, its event may never have happened, or the recording ended first.`;
 		case 'nested': {
 			const event = (finding.scheduledAs?.a ?? finding.scheduledAs?.b)?.replace('on:', '') ?? 'same';
-			return phrase`Open ${line}, and find out why${sometimes} the ${event} event happens there only in ${side.toUpperCase()}.`;
+			return phrase`Open ${line}, and find out why${sometimes} the ${event} event happens there only in ${VERSIONS[side]}.`;
 		}
 	}
 }
@@ -406,10 +425,10 @@ function verb(fn: FunctionRef): 'calls' | 'runs' {
 	return fn.name === TOP_LEVEL ? 'runs' : 'calls';
 }
 
-function onlyIn(a: FunctionRef | undefined, b: FunctionRef | undefined): string {
-	if (a && !b) return 'only in A';
-	if (b && !a) return 'only in B';
-	return 'in only one of them';
+function onlyIn(a: FunctionRef | undefined, b: FunctionRef | undefined): Phrase {
+	if (a && !b) return phrase`only in ${A}`;
+	if (b && !a) return phrase`only in ${B}`;
+	return ['in only one of them'];
 }
 
 /** Where something happens, as part of a sentence: a function, a callback or a script. */
@@ -458,14 +477,33 @@ export function count(number: number, noun: string): string {
 	return `${number.toLocaleString('en-US')} ${noun}${number === 1 ? '' : 's'}`;
 }
 
-function phrase(strings: TemplateStringsArray, ...values: (string | FunctionRef | Phrase)[]): Phrase {
-	return strings.flatMap((text, index) => {
-		const value = values[index];
-		if (value === undefined) return [text];
-		return isPhrase(value) ? [text, ...value] : [text, value];
-	});
+/** Several values of an expression, in the text of a sentence. */
+export function joined(values: readonly string[]): string {
+	return values.length === 1 ? values[0]! : `one of several values (${values.join(', ')})`;
 }
 
-function isPhrase(value: string | FunctionRef | Phrase): value is Phrase {
+export function phrase(strings: TemplateStringsArray, ...values: (PhrasePart | Phrase)[]): Phrase {
+	const result: PhrasePart[] = [];
+	for (const [index, text] of strings.entries()) {
+		const value = values[index] ?? '';
+		for (const part of [text, ...(isPhrase(value) ? value : [value])]) {
+			const last = result.at(-1);
+			// One string for text that belongs together, such as a name in backticks.
+			if (typeof part === 'string' && typeof last === 'string') result[result.length - 1] = last + part;
+			else result.push(part);
+		}
+	}
+	return result;
+}
+
+export function isVersion(part: PhrasePart): part is Version {
+	return typeof part === 'object' && 'version' in part;
+}
+
+export function isPlace(part: PhrasePart): part is Place {
+	return typeof part === 'object' && 'file' in part;
+}
+
+function isPhrase(value: PhrasePart | Phrase): value is Phrase {
 	return Array.isArray(value);
 }

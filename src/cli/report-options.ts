@@ -13,9 +13,26 @@ import { enrichReport } from '../report/source-maps.ts';
 import { formatText } from '../report/text.ts';
 import { addValues, focusOf, type Observations } from '../report/explain.ts';
 import { readRecording } from '../trace/recording.ts';
+import type { Recording } from '../trace/types.ts';
 import { UsageError, type OptionDefinition, type ParsedArguments } from './arguments.ts';
 import type { Terminal } from './terminal.ts';
 import { matchesUrl } from './url-pattern.ts';
+
+export const LABEL_OPTIONS: readonly OptionDefinition[] = [
+	{ name: 'label-a', value: '<name>', description: 'What reports call the first version, such as before. Default: A' },
+	{ name: 'label-b', value: '<name>', description: 'What reports call the second version, such as after. Default: B' },
+];
+
+export function readLabels(args: ParsedArguments): Labels {
+	const labels = { a: args.get('label-a'), b: args.get('label-b') };
+	if (labels.a !== undefined && labels.a === labels.b) {
+		throw new UsageError('Choose different names for --label-a and --label-b');
+	}
+	for (const [name, label] of Object.entries(labels)) {
+		if (label?.trim() === '') throw new UsageError(`--label-${name} needs a name`);
+	}
+	return labels;
+}
 
 export const REPORT_OPTIONS: readonly OptionDefinition[] = [
 	{ name: 'text', description: 'Print the report as text. This is the default.' },
@@ -45,6 +62,12 @@ export const REPORT_OPTIONS: readonly OptionDefinition[] = [
 
 export const VERDICT_EXIT_CODES: Record<Verdict, number> = { equivalent: 0, diverged: 1, inconclusive: 3 };
 
+/** Undefined for a version that keeps the label of its recordings. */
+interface Labels {
+	a?: string | undefined;
+	b?: string | undefined;
+}
+
 export interface ReportOptions {
 	format: 'text' | 'json';
 	htmlFile: string | undefined;
@@ -53,6 +76,7 @@ export interface ReportOptions {
 	transparent: TransparentRule | undefined;
 	/** Undoes what the framework of a preset changes about values. */
 	toOriginalValue: (value: string) => string;
+	labels?: Labels;
 }
 
 /** Fails for wrong options, so read them before spending minutes on recordings. */
@@ -101,6 +125,14 @@ function readTransparentRule(args: ParsedArguments): TransparentRule | undefined
 	return (script, fn, code) => rules.some((rule) => rule(script, fn, code));
 }
 
+function readAll(folders: readonly string[], label: string | undefined): Recording[] {
+	return folders.map((folder) => {
+		const recording = readRecording(folder);
+		if (label !== undefined) recording.info.label = label;
+		return recording;
+	});
+}
+
 /** Looks for the differences that are gone in recordings with a user who waits before each step. */
 type ComparePaused = (folders: { a: string[]; b: string[] }) => void;
 
@@ -116,8 +148,8 @@ export async function report(
 	terminal: Terminal,
 	observe?: (focus: string[], comparePaused: ComparePaused) => Promise<Observations>,
 ): Promise<number> {
-	const { format, htmlFile, issuesFile, maxFindings, transparent } = options;
-	const [recordingsA, recordingsB] = [a.map(readRecording), b.map(readRecording)];
+	const { format, htmlFile, issuesFile, maxFindings, transparent, labels } = options;
+	const [recordingsA, recordingsB] = [readAll(a, labels?.a), readAll(b, labels?.b)];
 	const recordings = [...recordingsA, ...recordingsB];
 	const comparison = { ...(transparent && { transparent }) };
 	const { report: result, trees } = compareWithTrees(recordingsA, recordingsB, comparison);

@@ -253,8 +253,8 @@ export function equivalentReport(): DiffReport {
 		version: 1,
 		verdict: 'equivalent',
 		notes: [],
-		a: mode('without-web-fragments', 1297, 36),
-		b: mode('with-web-fragments', 1297, 36),
+		a: mode('shop.example', 1297, 36),
+		b: mode('shop.example', 1297, 36),
 		findings: [],
 		reorderings: [],
 		repeats: [],
@@ -269,7 +269,7 @@ export function inconclusiveReport(): DiffReport {
 		...equivalentReport(),
 		verdict: 'inconclusive',
 		notes: ['There is only one recording of A. Record at least 3 of each version to tell real differences from noise.'],
-		a: { ...mode('without-web-fragments', 1297, 36), recordings: 1, warnings: ['Events are missing at the end.'] },
+		a: { ...mode('shop.example', 1297, 36), recordings: 1, warnings: ['Events are missing at the end.'] },
 	};
 }
 
@@ -289,7 +289,7 @@ export function divergedReport(): DiffReport {
 		...equivalentReport(),
 		verdict: 'diverged',
 		notes: ['The Content Security Policy of the page was relaxed to run the instrumented code.'],
-		b: { ...mode('with-web-fragments', 1311, 41), warnings: ['1 script could not be instrumented.'] },
+		b: { ...mode('shop.example', 1311, 41), warnings: ['1 script could not be instrumented.'] },
 		findings: [
 			{
 				...common,

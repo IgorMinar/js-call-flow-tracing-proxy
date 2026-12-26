@@ -72,6 +72,7 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
 ```
 
 - `--html <file>` writes a report that works offline, and `--json` prints everything for other tools.
+- `--label-a native --label-b "as a web fragment"` gives the versions names. Reports then use them instead of A and B.
 - `--issues <file>` writes a bug report in Markdown for each likely bug, see [File an issue](#file-an-issue).
 - `--transparent <pattern>` hides code, such as a library that only one version has. What it calls counts as called by its caller. The pattern is a part of the URL, or of the path in a source map: `--transparent node_modules/react`. If only one version loads a script, the report suggests a pattern for it, unless it would also hide code of the other version. For [Web Fragments](https://web-fragments.dev), use `--preset web-fragments`.
 - `--browser firefox`, `webkit` or `chrome` records another browser. `chrome` is the installed Google Chrome, always with a temporary profile.
@@ -101,6 +102,18 @@ js-call-flow-tracing-proxy compare http://localhost:3000 http://localhost:4000 -
     | }, 'document.evaluate("//p", document, null, 9, null).singleNodeValue');
 ```
 
+In a loop, the report compares the steps, and only shows the ones that differ. Neighbors with the same values are joined, as in `steps 2 to 8`:
+
+```
+    `t.parentNode` (/app.js:640:33)
+      a, step 1: #document
+      b, step 1: <wf-document>
+      a, step 2: null
+      b, step 2: #shadow-root of <web-fragment-host>
+      a, step 3: (not reached)
+      b, step 3: null
+```
+
 "Starts here" means that the inputs of the expression are the same in both versions, but its result isn't. That is usually the browser API, or the framework around it, that behaves differently. If the expression doesn't need anything from the application, the report has the start of a test for [testharness.js](https://web-platform-tests.org/writing-tests/testharness.html), which is what web-platform-tests use.
 
 With a scenario, the user also waits before each step this time, and between moving the mouse to a button and clicking it. A difference that is gone then is a race with the user, and the report says so.
@@ -120,6 +133,8 @@ The exit code tells scripts and AI agents what happened:
 | 143  | Canceled by another program                                |
 
 ## Read the report
+
+The HTML report shows each difference like a diff: below the line of source code is what each version does, and what differs in it is highlighted. The names of functions lead to the source code, and show where that is in a tooltip.
 
 The first finding is the place to start. Findings in your own code come before those in libraries. Then come the ones that are probably no bugs, with the reason under `doubt`, and last the ones that are probably a result of another one. A finding is about one place. If it starts with "In some calls of" or "At some point in", the other version does the same elsewhere in that function. If a function that behaves differently also has other code in the other version, the report says so. If the application has source maps, the report shows names and positions in your source files.
 

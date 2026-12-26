@@ -147,9 +147,47 @@ start();`;
 			cleanups.push(close);
 			const page = await context.newPage();
 			await page.goto(pathToFileURL(html).href);
-			await page.getByRole('cell', { name: '<p#new>' }).first().waitFor();
+			await page.locator('.value .change.a', { hasText: '<p#new>' }).first().waitFor();
 		},
 	);
+
+	it('compares the steps of a loop, and uses the names from the user', { timeout: TIMEOUT }, async () => {
+		const code = `
+function visit(node) {}
+function up(node) {
+	while (node) {
+		visit(node);
+		node = node.parentNode;
+	}
+}
+up(document.querySelector('p'));`;
+		const [a, b] = await Promise.all(
+			['<main><p></p></main>', '<main><section><p></p></section></main>'].map((content) =>
+				startOrigin({ '/': { body: `<!doctype html>${content}<script>${code}</script>` } }),
+			),
+		);
+		cleanups.push(
+			() => a!.close(),
+			() => b!.close(),
+		);
+		const out = inFolder('steps');
+		const urls = [a, b].map((origin) => `http://localhost:${origin!.port}/`);
+		const labels = ['--label-a', 'before', '--label-b', 'with a section'];
+		const { stdout } = await run('compare', ...urls, '--explain', '--out', out, ...labels);
+		expect(stdout).toContain('  counts: 5 times in "before", 6 times in "with a section"\n');
+		expect(stdout).toContain(
+			[
+				'      a, step 1: <main>',
+				'      b, step 1: <section>',
+				'      a, step 2: <body>',
+				'      b, step 2: <main>',
+			].join('\n'),
+		);
+		expect(stdout).toContain('      a, step 6: (not reached)\n      b, step 6: null\n');
+
+		const renamed = await run('diff', `${out}/a`, `${out}/b`, '--label-b', 'after');
+		expect(renamed.stdout).toContain('  counts: 5 times in "before", 6 times in "after"\n');
+	});
 
 	it('tells likely bugs from races, and writes an issue for each', { timeout: TIMEOUT }, async () => {
 		// In B, a fast click comes before what the mouse starts is done. And B loads its script too late.

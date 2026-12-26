@@ -94,6 +94,31 @@ describeInBrowsers('values', (open) => {
 		]);
 	});
 
+	it('reports the order of the values in each call', async () => {
+		const loop = 'function up(node) { while (node) node = node.next; }';
+		const { finish, problems } = await open({
+			files: pageWith(`
+				(0, eval)(${JSON.stringify(loop)});
+				const list = (length) => (length > 0 ? { next: list(length - 1) } : null);
+				for (const length of [3, 3, 2, 200]) up(list(length));
+				document.documentElement.dataset.done = '';`),
+			config: { focus: [hashOf(loop)] },
+		});
+		const seen = (await finish()).all('seen');
+		expect(problems).toEqual([]);
+		const next = seen.filter(({ probe }) => probe === seen[2]!.probe);
+		// Three steps, then a call with only two, and a long one that is cut.
+		expect(next.slice(0, 5).map(({ value, step, after }) => [value, step !== undefined, after])).toEqual([
+			['{}', true, 0],
+			['{}', true, next[0]!.step],
+			['null', true, next[1]!.step],
+			['null', true, next[0]!.step],
+			['{}', true, next[1]!.step],
+		]);
+		expect(next).toHaveLength(101);
+		expect(next.at(-1)).toEqual({ type: 'seen', probe: next[0]!.probe, value: '{}' });
+	});
+
 	it('reports nothing for functions that nobody asked for', async () => {
 		const { finish } = await open({
 			files: pageWith(`${LOOK} look(1); document.documentElement.dataset.done = '';`),

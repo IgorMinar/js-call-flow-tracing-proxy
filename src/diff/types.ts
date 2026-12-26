@@ -131,10 +131,27 @@ export interface ValueDifference {
 	/** The values in words, such as `"text"`, `#document`, `<button#save>` or `click event`. */
 	a: string[];
 	b: string[];
+	/**
+	 * Only for an expression in a loop: the steps in which it differs, in a call that starts in the same way in both
+	 * versions. Neighbors with the same values are one entry.
+	 */
+	steps?: StepDifference[];
+	/** The list of steps isn't complete: there were too many differences, or too many steps to record. */
+	hasMoreSteps?: true;
 	/** Everything that it's computed from has the same values in both versions, so this is where they start to differ. */
 	startsHere: boolean;
 	/** The start of a test for testharness.js that shows the difference, if the expression doesn't need the application. */
 	test?: string;
+}
+
+/** Steps of a loop in which an expression has another value in the other version. */
+export interface StepDifference {
+	/** The first and the last step. They start at 1, and are the same for a single step. */
+	from: number;
+	to: number;
+	/** The value in words. Undefined if the version doesn't get to this step. */
+	a?: string;
+	b?: string;
 }
 
 export interface Reordering {

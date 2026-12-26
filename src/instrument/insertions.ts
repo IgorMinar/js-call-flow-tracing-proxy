@@ -104,6 +104,11 @@ export const TEXTS = {
 	/** Around an expression whose value is recorded, with the `focus` option. `#` is the number of the probe. */
 	probe: '__ftT(#,',
 	probeEnd: ',__ftT)',
+	/** At the start of a function with probes, so that the steps of a loop are counted for each call. */
+	probedCall: '__ftTC(__ft);',
+	/** The same for `x => x + 1`. */
+	probedArrow: '(__ftTC(__ft),',
+	probedArrowEnd: '/*__ftTC*/)',
 	/** Around `a, b`, which would otherwise become two arguments of the hook around it. */
 	sequence: '(/*__ft*/',
 	sequenceEnd: '/*__ft*/)',

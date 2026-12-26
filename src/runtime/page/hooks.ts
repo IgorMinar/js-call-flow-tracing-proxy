@@ -16,7 +16,7 @@ import {
 } from './intrinsics.ts';
 import type { Agent, Realm } from './agent.ts';
 import type { ExternalCause } from './stack.ts';
-import { createProbe } from './probes.ts';
+import { createProbes } from './probes.ts';
 import { describeValue } from './values.ts';
 
 /** One call of an async function or a generator. It leaves the stack at each `await` or `yield`, and comes back. */
@@ -306,6 +306,7 @@ export function installHooks(agent: Agent, realm: Realm): void {
 	const isEval = (callee: unknown, code: unknown): boolean =>
 		callee === nativeEval && (typeof code === 'string' || realm.trust.isScript(code));
 
+	const probes = createProbes(agent, realm);
 	const hooks: Record<string, Callable> = {
 		__ftE: hasValues
 			? (fn: number, _?: null, event?: unknown) => {
@@ -356,7 +357,8 @@ export function installHooks(agent: Agent, realm: Realm): void {
 			else token.value = id;
 			return value;
 		},
-		__ftT: createProbe(agent, realm),
+		__ftT: probes.see,
+		__ftTC: probes.startCall,
 	};
 	for (const name in hooks) defineProperty(global, name, { value: hooks[name] });
 }

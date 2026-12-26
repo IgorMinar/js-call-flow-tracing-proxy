@@ -1,5 +1,15 @@
 /// <reference lib="dom" />
-import type { FindingData, FunctionData, LinkData, PathData, ReportData, RichText, TreeData } from './html-data.ts';
+import type {
+	FindingData,
+	FunctionData,
+	LinkData,
+	PathData,
+	PlaceData,
+	ReportData,
+	RichText,
+	TreeData,
+	ValueData,
+} from './html-data.ts';
 
 /**
  * Shows the report. This function runs in the page: html.ts writes its source text into the report. So it can't use
@@ -14,6 +24,8 @@ export function renderReport(data: ReportData): void {
 	const CALLERS_IN_TREE = 8;
 	const MORE_CALLERS_IN_TREE = 20;
 	const LONGEST_PATH = 24;
+	/** Longer paths are closed at first. */
+	const LONGEST_OPEN_PATH = 6;
 
 	type Child = Node | string | undefined | false | Child[];
 
@@ -58,49 +70,120 @@ export function renderReport(data: ReportData): void {
 		return href ? externalLink(text, href) : el('span', {}, text);
 	}
 
-	function sourceLink(
-		text: string,
-		{ file, line, column }: { file: number; line: number; column: number },
-	): HTMLElement {
-		return el('a', { class: 'place', href: `#source-${file}-${line}-${column}` }, text);
+	/** A link to a place in the source code. The whole path is in a tooltip, because the same few files repeat a lot. */
+	function placeLink(label: Child, { place, embedded }: PlaceData, tip: string, url?: string): HTMLElement {
+		if (embedded) {
+			const { file, line, column } = embedded;
+			return el('a', { class: 'place', href: `#source-${file}-${line}-${column}`, 'data-tip': tip }, label);
+		}
+		if (url) {
+			const attributes = { class: 'place', href: url, target: '_blank', rel: 'noopener noreferrer' };
+			return el('a', { ...attributes, 'data-tip': `${tip}\nOpens the script` }, label);
+		}
+		return place ? el('span', { class: 'place', tabindex: '0', 'data-tip': tip }, label) : el('span', {}, label);
 	}
 
 	// --- Functions and sentences
 
-	function functionName(fn: FunctionData): Node {
-		if (fn.isTopLevel) return document.createTextNode(fn.name ?? '');
-		return fn.name ? el('code', {}, fn.name) : el('span', { class: 'anonymous' }, 'an anonymous function');
+	const isObject = (part: RichText[0]): part is Exclude<RichText[0], string | number> => typeof part === 'object';
+
+	function version(name: 'a' | 'b'): HTMLElement {
+		return el('span', { class: `version ${name}` }, data.modes[name].name);
 	}
 
-	function place(fn: FunctionData): Node | undefined {
-		if (fn.isTopLevel) return undefined;
-		if (fn.embedded) return sourceLink(fn.place, fn.embedded);
-		if (fn.url && !fn.served) return el('span', { class: 'place' }, externalLink(fn.place, fn.url));
-		return el('span', { class: 'place' }, fn.place);
+	function functionName(fn: FunctionData): Child {
+		if (fn.isTopLevel) return fn.name;
+		return fn.name ? el('code', {}, fn.name) : el('span', { class: 'anonymous' }, `the function at ${fn.short}`);
 	}
 
-	/** A sentence with the names of functions. `withPlaces` adds where they are. */
-	function sentence(text: RichText, withPlaces: boolean = false): Child[] {
+	function functionLink(fn: FunctionData): Child {
+		if (fn.isTopLevel) return fn.name;
+		const tip = fn.served ? `${fn.place}\nServed as ${fn.served}` : fn.place;
+		return placeLink(functionName(fn), fn, tip, fn.url);
+	}
+
+	/** A sentence with the names of functions and versions. `withLinks` leads to the functions. */
+	function sentence(text: RichText, withLinks: boolean = false): Child[] {
 		return text.map((part) => {
-			if (typeof part === 'string') return part;
-			const fn = data.functions[part]!;
-			// Without its place, an anonymous function can't be told from another one.
-			const showPlace = withPlaces || !fn.name;
-			return [functionName(fn), showPlace && [' ', place(fn)]];
+			// Every second part was in backticks.
+			if (typeof part === 'string') {
+				return part.split(/`([^`]+)`/).map((piece, index) => (index % 2 ? el('code', {}, piece) : piece));
+			}
+			if (!isObject(part)) return (withLinks ? functionLink : functionName)(data.functions[part]!);
+			return 'version' in part ? version(part.version) : placeLink(part.short, part, part.place);
 		});
 	}
 
 	function plainText(text: RichText): string {
 		return text
-			.map((part) => (typeof part === 'string' ? part : (data.functions[part]!.name ?? data.functions[part]!.place)))
+			.map((part) => {
+				if (typeof part === 'string') return part;
+				if (isObject(part)) return 'version' in part ? data.modes[part.version].name : part.place;
+				return data.functions[part]!.name ?? data.functions[part]!.place;
+			})
 			.join('');
 	}
 
+	/** Shows the tooltip of the link under the mouse, or of the one that has the focus. */
+	function installTooltips(): void {
+		const tooltip = el('div', { class: 'tooltip', role: 'tooltip', id: 'tooltip', hidden: '' });
+		document.body.append(tooltip);
+		let owner: Element | undefined;
+		const hide = (): void => {
+			owner?.removeAttribute('aria-describedby');
+			owner = undefined;
+			tooltip.hidden = true;
+		};
+		const show = (event: Event): void => {
+			const { target } = event;
+			// So that the mouse can move onto it, to select the text.
+			if (target instanceof Node && tooltip.contains(target)) return;
+			const element = target instanceof Element ? target.closest('[data-tip]') : null;
+			if (element === owner) return;
+			hide();
+			if (!element) return;
+			owner = element;
+			element.setAttribute('aria-describedby', 'tooltip');
+			tooltip.textContent = element.getAttribute('data-tip');
+			tooltip.hidden = false;
+			move();
+		};
+		/** Also while the page scrolls, because the browser does that when a link gets the focus. */
+		const move = (): void => {
+			const [link] = owner?.getClientRects() ?? [];
+			if (!link) return;
+			const { width, height } = tooltip.getBoundingClientRect();
+			const viewport = document.documentElement;
+			const top = link.bottom + height > viewport.clientHeight ? link.top - height : link.bottom;
+			tooltip.style.left = `${Math.max(4, Math.min(link.left, viewport.clientWidth - width - 4))}px`;
+			tooltip.style.top = `${Math.max(0, top)}px`;
+		};
+		document.addEventListener('mouseover', show);
+		document.addEventListener('focusin', show);
+		document.addEventListener('focusout', hide);
+		document.addEventListener('scroll', move, true);
+		document.addEventListener('keydown', ({ key }) => {
+			if (key === 'Escape') hide();
+		});
+	}
+
+	/** Outermost first. The name of a file is only there when it changes. */
 	function path(steps: PathData): HTMLElement {
 		const list = el('ol', { class: 'path' });
-		const items = steps.map((step) =>
-			el('li', { class: typeof step === 'string' ? 'cause' : 'call' }, sentence([step], true)),
-		);
+		let lastFile: string | undefined;
+		const items = steps.map((step) => {
+			if (typeof step === 'string') return el('li', { class: 'cause' }, step);
+			const fn = data.functions[step]!;
+			const file = fn.isTopLevel ? undefined : fn.short.replace(/:\d+:\d+$/, '');
+			const isNew = file !== lastFile && fn.name !== undefined;
+			lastFile = file;
+			return el(
+				'li',
+				{ class: 'call' },
+				functionLink(fn),
+				isNew && file !== undefined && [' ', el('span', { class: 'file-name' }, file)],
+			);
+		});
 		if (items.length <= LONGEST_PATH) {
 			list.append(...items);
 			return list;
@@ -120,112 +203,198 @@ export function renderReport(data: ReportData): void {
 
 	// --- Findings
 
-	/** Without `hasPlace`, the function in the text is only part of the other version. */
-	function side(name: 'a' | 'b', text: RichText, hasPlace: boolean): HTMLElement {
-		const functions = text.filter((part) => typeof part === 'number').map((index) => data.functions[index]!);
-		const [fn] = functions;
+	/** Splits a text where two versions can differ. A number of times is one part, because half of it says nothing. */
+	function words(text: RichText): RichText {
+		return text.flatMap((part): RichText => {
+			if (typeof part !== 'string') return [part];
+			return [...(part.match(/\d[\d,]*(?: to \d[\d,]*)? times|\s+|[^\s]+/g) ?? [])];
+		});
+	}
+
+	/** What each version does, with a mark around the part that differs, as in a diff of two lines. */
+	function markedSides({ a, b, hasPlace }: FindingData): { a: Child[]; b: Child[] } {
+		const [wordsA, wordsB] = [words(a), words(b)];
+		const isSame = (x: RichText[0] | undefined, y: RichText[0] | undefined): boolean => x !== undefined && x === y;
+		let start = 0;
+		while (isSame(wordsA[start], wordsB[start])) start++;
+		let end = 0;
+		const shorter = Math.min(wordsA.length, wordsB.length);
+		while (end < shorter - start && isSame(wordsA.at(-1 - end), wordsB.at(-1 - end))) end++;
+		const mark = (parts: RichText, name: 'a' | 'b'): Child[] => {
+			// Without a place, the function is only part of the other version.
+			const show = (some: RichText): Child[] => sentence(some, hasPlace[name]);
+			const different = parts.slice(start, parts.length - end);
+			return [
+				show(parts.slice(0, start)),
+				different.length > 0 && el('strong', { class: `delta ${name}` }, show(different)),
+				show(parts.slice(parts.length - end)),
+			];
+		};
+		return { a: mark(wordsA, 'a'), b: mark(wordsB, 'b') };
+	}
+
+	/** One line of a diff. */
+	function change(name: 'a' | 'b', ...content: Child[]): HTMLElement {
 		return el(
 			'div',
-			{ class: `side ${name}` },
-			el('h4', {}, badge(name), ' ', data.modes[name].label),
-			el('p', {}, sentence(capitalized(text), hasPlace)),
-			hasPlace && fn && !fn.isTopLevel && (fn.served || fn.url || fn.editor)
-				? el(
-						'p',
-						{ class: 'links' },
-						fn.served && el('span', {}, 'Served as ', fn.url ? externalLink(fn.served, fn.url) : fn.served),
-						!fn.served && fn.url && externalLink('Open the script', fn.url),
-						fn.editor && el('a', { href: fn.editor }, 'Open in editor'),
-					)
-				: undefined,
+			{ class: `change ${name}` },
+			el('span', { class: 'sign', 'aria-hidden': 'true' }, name === 'a' ? '\u2212' : '+'),
+			el('span', {}, version(name), ' ', content),
 		);
 	}
 
-	function badge(name: 'a' | 'b'): HTMLElement {
-		return el('span', { class: `badge ${name}` }, name.toUpperCase());
+	function editorLinks(text: RichText): Child[] {
+		return text.map((part) => {
+			const editor = typeof part === 'number' && data.functions[part]!.editor;
+			return editor && [' ', el('a', { class: 'muted', href: editor }, 'Open in editor')];
+		});
 	}
 
-	function sourceExcerpt({
-		side: name,
-		place: where,
-		embedded,
-		editor,
-		lines,
-	}: NonNullable<FindingData['source']>): HTMLElement {
-		const rows = lines.map(({ line, parts }) => {
-			const isMarked = parts.length > 1;
-			return el(
+	/** The source code, and below the line in question what each version does there. */
+	function findingDiff(finding: FindingData): HTMLElement {
+		const { source, scope, after, changed, hasPlace } = finding;
+		const marked = markedSides(finding);
+		const changes = el(
+			'div',
+			{ class: 'changes' },
+			change('a', marked.a, hasPlace.a && editorLinks(finding.a)),
+			change('b', marked.b, hasPlace.b && editorLinks(finding.b)),
+		);
+		const lines = (source?.lines ?? []).map(({ line, parts }) =>
+			el(
 				'span',
-				{ class: isMarked ? 'line marked' : 'line' },
+				{ class: parts.length > 1 ? 'line marked' : 'line' },
 				el('span', { class: 'number' }, String(line)),
 				el(
 					'code',
 					{},
 					parts.map((part, index) => (index % 2 ? el('mark', {}, part) : part)),
 				),
-			);
-		});
+			),
+		);
+		const last = (source?.lines ?? []).findLastIndex(({ parts }) => parts.length > 1);
 		return el(
 			'figure',
-			{},
+			{ class: 'diff' },
 			el(
 				'figcaption',
 				{},
-				badge(name),
-				' ',
-				sourceLink(where, embedded),
-				editor && [' ', el('a', { href: editor }, 'Open in editor')],
+				el(
+					'span',
+					{},
+					sentence(capitalized(scope), true),
+					after !== undefined && [', after both versions called ', sentence([after], true)],
+				),
+				source &&
+					el(
+						'span',
+						{ class: 'origin' },
+						placeLink(source.place.short, source.place, source.place.place),
+						' in ',
+						version(source.side),
+						source.editor && [' ', el('a', { href: source.editor }, 'Open in editor')],
+					),
 			),
-			el('div', { class: 'source' }, rows),
+			el('div', { class: 'source' }, lines.slice(0, last + 1), changes, lines.slice(last + 1)),
+			changed &&
+				el(
+					'p',
+					{ class: 'muted' },
+					"The code of this function isn't the same in ",
+					version(changed.side),
+					': ',
+					sentence([changed.fn], true),
+				),
 		);
 	}
 
 	/** What `--explain` found. */
-	function valueTable(values: NonNullable<FindingData['values']>, level: 'h3' | 'h4'): Child[] {
-		const code = (text: string): HTMLElement => el('code', {}, text);
+	function valueDiffs(values: ValueData[], level: 'h3' | 'h4' | 'h5'): Child[] {
+		const list = (texts: string[]): Child =>
+			texts.length === 1
+				? el('code', {}, texts[0]!)
+				: [
+						'several values:',
+						el(
+							'ul',
+							{},
+							texts.map((text) => el('li', {}, el('code', {}, text))),
+						),
+					];
 		return [
 			el(level, {}, 'Values that differ'),
-			el(
-				'table',
-				{ class: 'values' },
-				el(
-					'thead',
-					{},
+			values.map(({ expression, at, a, b, steps, hasMoreSteps, startsHere }) => {
+				const fn = data.functions[at]!;
+				return el(
+					'div',
+					{ class: 'value' },
 					el(
-						'tr',
+						'p',
 						{},
-						['Expression', badge('a'), badge('b')].map((name) => el('th', {}, name)),
+						placeLink(el('code', {}, expression), fn, fn.place, fn.url),
+						startsHere && [
+							' ',
+							el('strong', { class: 'tag' }, 'starts here'),
+							' ',
+							el('span', { class: 'muted' }, 'What it is computed from is the same.'),
+						],
 					),
-				),
-				el(
-					'tbody',
-					{},
-					values.map(({ expression, place: where, a, b, startsHere }) =>
-						el(
-							'tr',
-							{},
-							el(
-								'td',
-								{},
-								code(expression),
-								el('div', { class: 'muted' }, where),
-								startsHere && el('div', {}, 'It starts to differ here: what it is computed from is the same.'),
-							),
-							el('td', {}, code(a)),
-							el('td', {}, code(b)),
-						),
-					),
-				),
-			),
+					steps ? stepTable(steps) : el('div', { class: 'changes' }, change('a', list(a)), change('b', list(b))),
+					hasMoreSteps && el('p', { class: 'muted' }, 'There can be more steps that differ.'),
+				);
+			}),
 		];
 	}
 
-	function testDraft(test: string[], level: 'h3' | 'h4'): Child[] {
-		return [
-			el(level, {}, 'Start of a test for testharness.js'),
+	/** The steps of a loop in which an expression differs. */
+	function stepTable(steps: NonNullable<ValueData['steps']>): HTMLElement {
+		const name = (from: number, to: number): string => (from === to ? `Step ${from}` : `Steps ${from} to ${to}`);
+		const cell = (side: 'a' | 'b', value: string | undefined): HTMLElement =>
+			el(
+				'td',
+				{ class: side },
+				value === undefined ? el('span', { class: 'muted' }, 'not reached') : el('code', {}, value),
+			);
+		let next = 1;
+		const rows = steps.flatMap(({ from, to, a, b }) => {
+			const row = el('tr', {}, el('th', { scope: 'row' }, name(from, to)), cell('a', a), cell('b', b));
+			const equal =
+				from > next &&
+				el(
+					'tr',
+					{ class: 'equal' },
+					el('th', { scope: 'row' }, name(next, from - 1)),
+					el('td', { colspan: '2' }, 'the same in both'),
+				);
+			next = to + 1;
+			return [equal, row];
+		});
+		return el(
+			'table',
+			{ class: 'steps' },
+			el(
+				'thead',
+				{},
+				el(
+					'tr',
+					{},
+					el('th', { scope: 'col' }, 'Loop'),
+					el('th', { scope: 'col' }, version('a')),
+					el('th', { scope: 'col' }, version('b')),
+				),
+			),
+			el('tbody', {}, rows),
+		);
+	}
+
+	function testDraft(test: string[]): HTMLElement {
+		return el(
+			'details',
+			{ class: 'more-about' },
+			el('summary', {}, 'Start of a test for testharness.js'),
 			el('p', { class: 'muted' }, 'It can need more of the page.'),
 			el('pre', { class: 'test' }, test.join('\n')),
-		];
+		);
 	}
 
 	function issueButton(issue: string): HTMLElement {
@@ -254,28 +423,16 @@ export function renderReport(data: ReportData): void {
 		return container;
 	}
 
-	function findingBody(finding: FindingData, level: 'h3' | 'h4'): Child[] {
-		const { changed, contexts, loop, counts } = finding;
-		const notes = [
-			contexts > 1 && `The same difference shows up in ${contexts} places.`,
-			loop !== undefined && `It's in ${loop}.`,
-			counts !== undefined && `In total: ${counts}.`,
+	function findingBody(finding: FindingData, level: 'h3' | 'h4' | 'h5'): Child[] {
+		const { contexts, loop, counts } = finding;
+		const notes: Child[] = [
+			contexts > 1 && ` The same difference shows up in ${contexts} places.`,
+			loop !== undefined && ` It's in ${loop}.`,
+			counts !== undefined && [' In total: ', sentence(counts), '.'],
 		].filter(Boolean);
+		const steps = finding.path.length;
 		return [
-			el(
-				'p',
-				{},
-				sentence(capitalized(finding.scope), true),
-				finding.after === undefined ? ':' : [', after both versions called ', sentence([finding.after], true), ':'],
-			),
-			changed &&
-				el(
-					'p',
-					{},
-					`The code of this function isn't the same in ${changed.side.toUpperCase()}: `,
-					sentence([changed.fn], true),
-				),
-			el('div', { class: 'sides' }, side('a', finding.a, finding.hasPlace.a), side('b', finding.b, finding.hasPlace.b)),
+			findingDiff(finding),
 			finding.error !== undefined && el('p', {}, 'The error is ', el('code', {}, finding.error)),
 			finding.leadsTo &&
 				el(
@@ -286,23 +443,40 @@ export function renderReport(data: ReportData): void {
 					': ',
 					el('code', {}, finding.leadsTo.error),
 				),
-			finding.tooLate !== undefined && el('p', {}, sentence(capitalized([finding.tooLate])), '.'),
-			finding.doubt && el('p', {}, 'This is probably no bug: ', finding.doubt.reason, '.'),
-			finding.values && valueTable(finding.values, level),
-			finding.test && testDraft(finding.test, level),
-			finding.source && [el(level, {}, 'Source code'), sourceExcerpt(finding.source)],
+			finding.tooLate !== undefined && el('p', {}, sentence(capitalized(finding.tooLate)), '.'),
+			finding.doubt && el('p', {}, 'This is probably no bug: ', sentence(finding.doubt.reason), '.'),
+			finding.values && valueDiffs(finding.values, level),
 			el(level, {}, 'What to do next'),
-			el('p', {}, sentence(finding.next)),
+			el('p', {}, sentence(finding.next, true)),
 			finding.consequenceOf !== undefined &&
 				el('p', {}, el('a', { href: `#finding-${finding.consequenceOf + 1}` }, `Go to #${finding.consequenceOf + 1}`)),
 			finding.issue !== undefined && issueButton(finding.issue),
-			el(level, {}, 'How the code got there'),
-			path(finding.path),
-			notes.length > 0 && el('p', { class: 'muted' }, notes.join(' ')),
+			finding.test && testDraft(finding.test),
+			el(
+				'details',
+				{ class: 'more-about', ...(steps <= LONGEST_OPEN_PATH && { open: '' }) },
+				el('summary', {}, `How the code got there (${count(steps, 'step')})`),
+				path(finding.path),
+				notes.length > 0 && el('p', { class: 'muted' }, notes),
+			),
 		];
 	}
 
-	function findingItem(finding: FindingData, index: number): HTMLElement {
+	/** The title of a finding. How often each version does something is easy to miss in it, so that has the color. */
+	function findingTitle({ kind, title }: FindingData): Child[] {
+		if (kind !== 'count') return sentence(capitalized(title));
+		let last: 'a' | 'b' = 'a';
+		return capitalized(title).map((part) => {
+			if (isObject(part) && 'version' in part) last = part.version;
+			if (typeof part !== 'string') return sentence([part]);
+			return words([part]).map((word) => {
+				const isNumber = typeof word === 'string' && /^(?:\d.* times|once,?|never,?)$/.test(word);
+				return isNumber ? el('strong', { class: `delta ${last}` }, word) : sentence([word]);
+			});
+		});
+	}
+
+	function findingItem(finding: FindingData, index: number, hasGroups: boolean): HTMLElement {
 		const details = el(
 			'details',
 			{ class: 'finding', id: `finding-${index + 1}` },
@@ -310,10 +484,10 @@ export function renderReport(data: ReportData): void {
 				'summary',
 				{},
 				el('span', { class: 'index' }, `#${index + 1}`),
-				el('h3', {}, sentence(capitalized(finding.title))),
+				el(hasGroups ? 'h4' : 'h3', {}, findingTitle(finding)),
 				finding.contexts > 1 && el('span', { class: 'tag' }, `${finding.contexts} places`),
 				finding.loop !== undefined && el('span', { class: 'tag' }, 'runs several times'),
-				finding.doubt && el('span', { class: 'tag' }, finding.doubt.label),
+				finding.doubt && el('span', { class: 'tag' }, sentence(finding.doubt.label)),
 				finding.consequenceOf !== undefined &&
 					el('span', { class: 'tag' }, `probably a result of #${finding.consequenceOf + 1}`),
 			),
@@ -321,7 +495,7 @@ export function renderReport(data: ReportData): void {
 		// Only open findings have content, so that thousands of them stay fast.
 		details.addEventListener('toggle', () => {
 			if (details.open && details.childElementCount === 1) {
-				details.append(el('div', { class: 'body' }, findingBody(finding, 'h4')));
+				details.append(el('div', { class: 'body' }, findingBody(finding, hasGroups ? 'h5' : 'h4')));
 			}
 		});
 		return details;
@@ -338,7 +512,7 @@ export function renderReport(data: ReportData): void {
 			el('option', { value: '' }, `All (${others.length})`),
 			kinds
 				.filter((value) => numberOf(value) > 0)
-				.map((value) => el('option', { value }, `${data.kindLabels[value]} (${numberOf(value)})`)),
+				.map((value) => el('option', { value }, `${plainText(data.kindLabels[value])} (${numberOf(value)})`)),
 		);
 		const text = el('input', { id: 'filter-text', type: 'search', autocomplete: 'off', spellcheck: 'false' });
 		const checkbox = (id: string): HTMLInputElement => el('input', { id, type: 'checkbox' });
@@ -347,10 +521,17 @@ export function renderReport(data: ReportData): void {
 		const status = el('p', { role: 'status', class: 'muted' });
 		const list = el('div', { class: 'findings' });
 
+		/** The findings come in this order. */
+		const groupOf = ({ doubt, consequenceOf }: FindingData): string => {
+			if (consequenceOf !== undefined) return 'Probably results of others';
+			return doubt ? 'Probably no bugs' : 'Look at these first';
+		};
+		const hasGroups = new Set(others.map(({ finding }) => groupOf(finding))).size > 1;
+
 		const searchText = ({ finding }: { finding: FindingData }): string =>
 			[...finding.title, ...finding.path]
 				.map((part) =>
-					typeof part === 'string' ? part : `${data.functions[part]!.name} ${data.functions[part]!.place}`,
+					typeof part === 'number' ? `${data.functions[part]!.name} ${data.functions[part]!.place}` : plainText([part]),
 				)
 				.join(' ')
 				.toLowerCase();
@@ -374,13 +555,25 @@ export function renderReport(data: ReportData): void {
 
 		function showMore(parent: HTMLElement, items: typeof others, start: number): void {
 			const next = start + FINDINGS_AT_ONCE;
-			parent.append(...items.slice(start, next).map(({ finding, index }) => findingItem(finding, index)));
+			for (let position = start; position < Math.min(next, items.length); position++) {
+				const { finding, index } = items[position]!;
+				const group = groupOf(finding);
+				const previous = items[position - 1];
+				if (hasGroups && (!previous || groupOf(previous.finding) !== group)) {
+					parent.append(el('h3', { class: 'group' }, group));
+				}
+				parent.append(findingItem(finding, index, hasGroups));
+			}
 			if (next >= items.length) return;
 			const more = button(`Show ${Math.min(FINDINGS_AT_ONCE, items.length - next)} more`, () => {
 				more.remove();
-				const position = parent.childElementCount;
+				const last = parent.lastElementChild;
 				showMore(parent, items, next);
-				parent.children[position]?.querySelector('summary')?.focus();
+				const added = [...parent.children].slice([...parent.children].indexOf(last!) + 1);
+				added
+					.find((element) => element instanceof HTMLDetailsElement)
+					?.querySelector('summary')
+					?.focus();
 			});
 			parent.append(more);
 		}
@@ -533,8 +726,8 @@ export function renderReport(data: ReportData): void {
 		showFrom(callers.length - CALLERS_IN_TREE);
 		return el(
 			'section',
-			{ class: `side ${name}`, 'aria-label': `Calls in ${name.toUpperCase()}` },
-			el('h4', {}, badge(name), ' ', data.modes[name].label),
+			{ class: `side ${name}`, 'aria-label': `Calls in ${data.modes[name].name}` },
+			el('h4', {}, version(name)),
 			tree.isCutAtStart && el('p', { class: 'muted' }, 'Calls long before the difference are left out.'),
 			container,
 			tree.isCutAtEnd && el('p', { class: 'muted' }, 'Calls long after the difference are left out.'),
@@ -634,11 +827,11 @@ export function renderReport(data: ReportData): void {
 	}
 
 	function modeSummary(name: 'a' | 'b'): HTMLElement {
-		const { label, url, browser, recordings, calls, functions } = data.modes[name];
+		const { name: shortName, label, url, browser, recordings, calls, functions } = data.modes[name];
 		return el(
 			'div',
 			{ class: `side ${name}` },
-			el('h2', {}, badge(name), ' ', label),
+			el('h2', {}, version(name), shortName !== label && ` ${label}`),
 			el('p', {}, link(url)),
 			el(
 				'p',
@@ -655,7 +848,7 @@ export function renderReport(data: ReportData): void {
 			'finding-1',
 			data.verdict === 'diverged' ? 'First difference' : 'First difference, not confirmed',
 			// With this verdict, the headline of the page already says it.
-			data.verdict !== 'diverged' && el('p', { class: 'title' }, sentence(capitalized(first.title))),
+			data.verdict !== 'diverged' && el('p', { class: 'title' }, findingTitle(first)),
 			findingBody(first, 'h3'),
 		);
 	}
@@ -695,12 +888,7 @@ export function renderReport(data: ReportData): void {
 						'div',
 						{ class: 'sides' },
 						(['a', 'b'] as const).map((name) =>
-							el(
-								'div',
-								{ class: `side ${name}` },
-								el('h4', {}, badge(name), ' ', data.modes[name].label),
-								path(name === 'a' ? a : b),
-							),
+							el('div', { class: `side ${name}` }, el('h4', {}, version(name)), path(name === 'a' ? a : b)),
 						),
 					),
 				),
@@ -719,7 +907,7 @@ export function renderReport(data: ReportData): void {
 			el(
 				'ul',
 				{},
-				data.repeats.map((text) => el('li', {}, sentence(capitalized(text)))),
+				data.repeats.map((text) => el('li', {}, sentence(capitalized(text), true))),
 			),
 		);
 	}
@@ -744,13 +932,17 @@ export function renderReport(data: ReportData): void {
 	}
 	const { unmatched } = data;
 	const oneSided = [
-		unmatched.a.length > 0 && [el('h3', {}, 'Scripts that only A loaded'), linkList(unmatched.a)],
-		unmatched.b.length > 0 && [el('h3', {}, 'Scripts that only B loaded'), linkList(unmatched.b)],
+		unmatched.a.length > 0 && [el('h3', {}, 'Scripts that only ', version('a'), ' loaded'), linkList(unmatched.a)],
+		unmatched.b.length > 0 && [el('h3', {}, 'Scripts that only ', version('b'), ' loaded'), linkList(unmatched.b)],
 		unmatched.functionsOnlyInA + unmatched.functionsOnlyInB > 0 &&
 			el(
 				'p',
 				{},
-				`${count(unmatched.functionsOnlyInA, 'function')} of A and ${unmatched.functionsOnlyInB} of B have no counterpart in the other version.`,
+				`${count(unmatched.functionsOnlyInA, 'function')} of `,
+				version('a'),
+				` and ${unmatched.functionsOnlyInB} of `,
+				version('b'),
+				' have no counterpart in the other version.',
 			),
 		data.transparent.length > 0 && [
 			el('h3', {}, 'Scripts that were left out on request, completely or in part'),
@@ -764,7 +956,7 @@ export function renderReport(data: ReportData): void {
 	const notes = [
 		...(data.verdict === 'inconclusive' ? [] : data.notes).map((note) => el('li', {}, note)),
 		...(['a', 'b'] as const).flatMap((name) =>
-			data.modes[name].warnings.map((warning) => el('li', {}, badge(name), ' ', warning)),
+			data.modes[name].warnings.map((warning) => el('li', {}, version(name), ' ', warning)),
 		),
 	];
 	if (notes.length > 0) section('notes', 'Notes', el('ul', {}, notes));
@@ -784,7 +976,7 @@ export function renderReport(data: ReportData): void {
 			el('p', { class: `verdict ${data.verdict}` }, verdicts[data.verdict]),
 			el('h1', {}, sentence(data.headline)),
 			...notesInHeader.map((note) => el('p', {}, note)),
-			el('p', {}, data.details),
+			el('p', {}, sentence(data.details)),
 		);
 	document.querySelector('main')!.append(
 		el('div', { class: 'sides' }, modeSummary('a'), modeSummary('b')),
@@ -804,6 +996,7 @@ export function renderReport(data: ReportData): void {
 		...sections.map(({ element }) => element),
 	);
 
+	installTooltips();
 	addEventListener('hashchange', followHash);
 	// Following the same link twice doesn't change the hash, but it should still show the place.
 	document.addEventListener('click', (event) => {

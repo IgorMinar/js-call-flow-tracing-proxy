@@ -10,6 +10,10 @@ export const STYLE = `
 	--link: light-dark(#0b57a8, #8fc4ff);
 	--a: light-dark(#a03c00, #ffb27d);
 	--b: light-dark(#0b57a8, #8fc4ff);
+	--a-line: light-dark(#fdf0e6, #2f2119);
+	--b-line: light-dark(#e8f2fd, #18273a);
+	--a-delta: light-dark(#fbd0ae, #74380f);
+	--b-delta: light-dark(#bcdcfb, #1c4c7d);
 	--good: light-dark(#17672f, #7fdc9c);
 	--bad: light-dark(#ab1f16, #ff9f97);
 	--unsure: light-dark(#775000, #f2c766);
@@ -39,7 +43,8 @@ h2 {
 	line-height: 1.3;
 }
 h3,
-h4 {
+h4,
+h5 {
 	margin: 1.25rem 0 0.4rem;
 	font-size: 1rem;
 }
@@ -78,16 +83,31 @@ main > section {
 	margin-top: 2.5rem;
 }
 .muted,
-.place,
 .anonymous {
 	color: var(--muted);
 }
-.muted,
-.links {
+.muted {
 	font-size: 0.9rem;
 }
-.place {
-	font-size: 0.85rem;
+a.place {
+	color: inherit;
+	text-decoration: underline dotted;
+	text-underline-offset: 0.2em;
+}
+a.place:hover {
+	color: var(--link);
+	text-decoration-style: solid;
+}
+.tooltip {
+	position: fixed;
+	z-index: 1;
+	max-width: calc(100vw - 0.5rem);
+	padding: 0.3rem 0.6rem;
+	border-radius: 0.3rem;
+	color: var(--background);
+	background: var(--text);
+	font: 0.8rem/1.5 ui-monospace, Menlo, Consolas, monospace;
+	white-space: pre-wrap;
 }
 .title {
 	font-size: 1.1rem;
@@ -141,23 +161,84 @@ nav a {
 	margin: 0;
 	font-size: 1rem;
 }
-.badge {
-	display: inline-block;
-	min-width: 1.5em;
+.version {
+	padding: 0 0.4em;
 	border-radius: 0.25rem;
-	color: var(--background);
-	background: var(--a);
+	color: var(--a);
+	background: var(--a-line);
 	font-weight: 700;
-	text-align: center;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
 }
-.badge.b {
-	background: var(--b);
+.version.b {
+	color: var(--b);
+	background: var(--b-line);
 }
-.links {
+.change .version,
+table.steps .version {
+	padding: 0;
+	background: none;
+}
+
+/* What differs */
+.delta {
+	padding: 0.05em 0.3em;
+	border-radius: 0.2rem;
+	background: var(--a-delta);
+	font-weight: 700;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+.delta.b {
+	background: var(--b-delta);
+}
+.change {
+	display: grid;
+	grid-template-columns: 3.5rem minmax(0, 1fr);
+	padding: 0.3rem 0.5rem 0.3rem 0;
+	border-left: 3px solid var(--a);
+	background: var(--a-line);
+}
+.change.b {
+	border-color: var(--b);
+	background: var(--b-line);
+}
+.change .sign {
+	padding-right: 0.8rem;
+	color: var(--a);
+	font-weight: 700;
+	text-align: right;
+	user-select: none;
+}
+.change.b .sign {
+	color: var(--b);
+}
+.change ul {
+	margin: 0;
+	padding-left: 1.2rem;
+}
+.diff figcaption {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.2rem 1rem;
-	color: var(--muted);
+	justify-content: space-between;
+	gap: 0 1rem;
+	font-size: 1rem;
+}
+.diff .origin {
+	font-size: 0.85rem;
+}
+.source .changes {
+	margin: 0.2rem 0;
+}
+.value {
+	margin: 0.75rem 0 1.25rem;
+}
+.value .changes {
+	overflow: hidden;
+	border-radius: 0.4rem;
+}
+.value .change {
+	grid-template-columns: 2rem minmax(0, 1fr);
 }
 
 /* Paths and trees */
@@ -222,17 +303,32 @@ figcaption {
 	margin-bottom: 0.3rem;
 	font-size: 0.85rem;
 }
-table.values {
+table.steps {
 	width: 100%;
 	border-collapse: collapse;
 }
-table.values th,
-table.values td {
-	padding: 0.4rem 0.6rem;
+table.steps th,
+table.steps td {
+	width: 40%;
+	padding: 0.35rem 0.6rem;
 	border-bottom: 1px solid var(--line);
 	text-align: left;
 	vertical-align: top;
 	overflow-wrap: anywhere;
+}
+table.steps th:first-child {
+	width: 20%;
+	font-weight: 600;
+}
+table.steps td.a {
+	background: var(--a-line);
+}
+table.steps td.b {
+	background: var(--b-line);
+}
+table.steps .equal > * {
+	color: var(--muted);
+	font-weight: 400;
 }
 pre.test {
 	padding: 0.6rem;
@@ -271,7 +367,7 @@ pre.test {
 	text-align: right;
 	user-select: none;
 }
-.source code {
+.source .line code {
 	padding-right: 0.5rem;
 	font-size: 0.85rem;
 	line-height: 1.6;
@@ -298,10 +394,22 @@ summary {
 	padding: 0.5rem 0;
 	cursor: pointer;
 }
-summary h3 {
+summary h3,
+summary h4 {
 	display: inline;
 	margin: 0;
 	font-weight: 600;
+}
+.group {
+	margin: 1.75rem 0 0.4rem;
+}
+.more-about {
+	margin: 0.5rem 0;
+}
+.file-name {
+	margin-left: 0.4rem;
+	color: var(--muted);
+	font-size: 0.8rem;
 }
 section > details,
 .findings > details {

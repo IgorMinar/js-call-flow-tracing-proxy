@@ -10,7 +10,7 @@ import { UsageError, type CommandDefinition, type ParsedArguments } from './argu
 import { connectionInstructions } from './connection-instructions.ts';
 import { formatLocalTime } from './local-time.ts';
 import { BROWSER_OPTIONS, CONTENT_OPTIONS, readBrowserOptions, readContentOptions } from './recording-options.ts';
-import { readReportOptions, report, REPORT_OPTIONS } from './report-options.ts';
+import { LABEL_OPTIONS, readLabels, readReportOptions, report, REPORT_OPTIONS } from './report-options.ts';
 import { writeLines, type Terminal } from './terminal.ts';
 
 export interface Command extends CommandDefinition {
@@ -30,6 +30,7 @@ const compareCommand: Command = {
 	details:
 		'Records both versions several times and takes turns, because one recording of each would not tell a real difference from a coincidence. A and B should do the same work, for example with and without a framework, or before and after a change.',
 	options: [
+		...LABEL_OPTIONS,
 		{ name: 'runs', value: '<n>', description: `How often to record each version. Default: ${DEFAULT_RUNS}` },
 		...BROWSER_OPTIONS,
 		{ name: 'out', value: '<folder>', description: 'Where the recordings go. Default: recordings/compare-<time>' },
@@ -44,6 +45,7 @@ const compareCommand: Command = {
 	examples: [
 		'compare http://localhost:3000 http://localhost:4000',
 		'compare http://localhost:3000 http://localhost:4000 --scenario checkout.mjs --html report.html',
+		'compare http://localhost:3000 http://localhost:4000 --label-a native --label-b "as a web fragment"',
 	],
 	async run(args, terminal) {
 		const [a = '', b = ''] = args.positionals;
@@ -51,7 +53,7 @@ const compareCommand: Command = {
 		const runs = args.getNumber('runs', { min: 1 });
 		const out = args.get('out') ?? defaultFolder(`compare-${formatLocalTime(new Date())}`);
 		const options = await readBrowserOptions(args, terminal);
-		const both = { ...options, a, b, out, ...(runs !== undefined && { runs }) };
+		const both = { ...options, a, b, labels: readLabels(args), out, ...(runs !== undefined && { runs }) };
 		const folders = await recordBoth(both);
 		terminal.stderr.write(`The recordings are in ${path.join(out, 'a')} and ${path.join(out, 'b')}\n`);
 		if (!args.has('explain')) return report(folders.a, folders.b, reportOptions, terminal);
@@ -104,12 +106,13 @@ const diffCommand: Command = {
 	parameters: ['<folderA>', '<folderB>'],
 	summary: 'Compare recordings that already exist.',
 	details: 'Each folder is one recording, or has several recordings of the same version in it.',
-	options: REPORT_OPTIONS,
+	options: [...LABEL_OPTIONS, ...REPORT_OPTIONS],
 	examples: ['diff recordings/before recordings/after', 'diff recordings/before recordings/after --json > report.json'],
 	async run(args, terminal) {
 		const [a = '', b = ''] = args.positionals;
 		const options = readReportOptions(args);
-		return report(listRecordings(a), listRecordings(b), options, terminal);
+		const labels = readLabels(args);
+		return report(listRecordings(a), listRecordings(b), { ...options, labels }, terminal);
 	},
 };
 

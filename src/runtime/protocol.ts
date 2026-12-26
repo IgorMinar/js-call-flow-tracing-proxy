@@ -86,8 +86,12 @@ export type ControlMessage =
 			skipped?: string;
 	  }
 	| { type: 'warning'; message: string }
-	/** An expression had this value for the first time. The number is the one in the code, see the `focus` option. */
-	| { type: 'seen'; probe: number; value: string }
+	/**
+	 * An expression had a value that is new, or that is new after the values before it in the same call. `probe` is the
+	 * number in the code, see the `focus` option. `step` numbers these values, and `after` is the step before it in the
+	 * call, or 0. Without a step, there were too many of them, and the later ones are missing.
+	 */
+	| { type: 'seen'; probe: number; value: string; step?: number; after?: number }
 	/** The application didn't catch an error. Without a script, `url` is empty and `line` is 0. */
 	| { type: 'error'; message: string; url: string; line: number }
 	/** The runtime dropped events, for example because the connection was lost. */

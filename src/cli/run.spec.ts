@@ -52,6 +52,28 @@ function writeRecordings(name: string, recording: Recording, count: number = 3):
 	return path.join(folder, name);
 }
 
+describe('labels', () => {
+	it('names the versions in the report', async () => {
+		const [a, b] = [writeRecordings('a', createRecording('show')), writeRecordings('b', createRecording('hide'))];
+		const labels = ['--label-a', 'native', '--label-b', 'as a web fragment'];
+		const { stdout } = await run('diff', a, b, ...labels);
+		expect(stdout).toContain('"native" calls `show`, but "as a web fragment" calls `hide`');
+		expect(JSON.parse((await run('diff', a, b, ...labels, '--json')).stdout)).toMatchObject({
+			a: { label: 'native' },
+			b: { label: 'as a web fragment' },
+		});
+	});
+
+	it.each([
+		['the same name twice', ['--label-a', 'x', '--label-b', 'x'], 'different names'],
+		['an empty name', ['--label-b', ' '], '--label-b needs a name'],
+	])('fails for %s', async (_, labels, message) => {
+		const { exitCode, stderr } = await run('diff', folder, folder, ...labels);
+		expect(exitCode).toBe(2);
+		expect(stderr).toContain(message);
+	});
+});
+
 describe('help', () => {
 	it('lists the commands and the exit codes', async () => {
 		const { exitCode, stdout } = await run('--help');

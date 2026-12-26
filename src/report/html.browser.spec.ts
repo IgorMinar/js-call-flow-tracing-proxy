@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type Browser, chromium, firefox, type Page, webkit } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { DiffReport, Finding } from '../diff/types.ts';
+import type { DiffReport, Finding, PathStep } from '../diff/types.ts';
 import { formatHtml, type HtmlReportOptions, type TreeLine } from './html.ts';
 import { enrichReport } from './source-maps.ts';
 import { divergedReport, equivalentReport, inconclusiveReport, SHOP, shopTrees } from './test-fixtures.ts';
@@ -80,8 +80,8 @@ describe.each([
 		);
 		expect(await headings(page)).toEqual([
 			'A and B diverge in Cart#render: A calls renderInDocument, but B calls renderInShadow.',
-			'A without-web-fragments',
-			'B with-web-fragments',
+			'A shop.example',
+			'B shop.example',
 			'First difference',
 			'Calls around the first difference',
 			'Other differences (10)',
@@ -92,18 +92,19 @@ describe.each([
 			'Notes',
 			'Source files',
 		]);
-		expect(await page.locator('#finding-1 .side p:first-of-type').allInnerTexts()).toEqual([
-			'Calls renderInDocument src/cart.ts:33:1',
-			'Calls renderInShadow src/cart.ts:37:1',
+		expect(await page.locator('#finding-1 .change').allInnerTexts()).toEqual([
+			expect.stringMatching(/^\u2212\s*A calls renderInDocument$/),
+			expect.stringMatching(/^\+\s*B calls renderInShadow$/),
 		]);
+		expect(await page.locator('#finding-1 .delta').allInnerTexts()).toEqual(['renderInDocument', 'renderInShadow']);
 		expect(await page.locator('#finding-1 .source mark').allInnerTexts()).toEqual([
 			'renderInShadow',
 			'renderInDocument',
 		]);
 		expect(await page.locator('#finding-1 .path li').allInnerTexts()).toEqual([
 			'the script /assets/app.js',
-			'Cart#load src/cart.ts:12:8',
-			'Cart#render src/cart.ts:22:2',
+			'Cart#load cart.ts',
+			'Cart#render',
 		]);
 		expect(await page.locator('#repeats li').allInnerTexts()).toEqual([
 			'pollStock calls updateStock 3 times in A, and 30 to 32 times in B',
@@ -129,36 +130,30 @@ describe.each([
 
 	it('gives the place of a function only for the version that has it there', async () => {
 		const page = await open(divergedReport());
-		await page.locator('#finding-3 summary').click();
+		await page.locator('#finding-3 > summary').click();
 		await page.locator('#finding-3 .body').waitFor();
-		expect(await page.locator('#finding-3 .side p:first-of-type').allInnerTexts()).toEqual([
-			'Calls trackView src/analytics.ts:3:8',
-			"Doesn't call trackView",
+		expect(await page.locator('#finding-3 .change').allInnerTexts()).toEqual([
+			expect.stringContaining('A calls trackView'),
+			expect.stringContaining("B doesn't call trackView"),
 		]);
-		expect(await page.locator('#finding-3 .side.b a').count()).toBe(0);
+		expect(await page.locator('#finding-3 .change.a a').getAttribute('data-tip')).toMatch(/^src\/analytics\.ts:3:8\n/);
+		expect(await page.locator('#finding-3 .change.b a').count()).toBe(0);
 		expect(problems).toEqual([]);
 	});
 
 	it('says which version the code is from, and whether the other one has the same', async () => {
 		const page = await open(divergedReport());
-		expect(await page.locator('#finding-1 figcaption').innerText()).toMatch(/^A src\/cart\.ts/);
+		expect(await page.locator('#finding-1 .origin').innerText()).toMatch(/^cart\.ts:\d+:\d+ in A$/);
 		expect(await page.locator('#finding-1').getByText("isn't the same").count()).toBe(0);
-		await page.locator('#finding-4 summary').click();
-		expect(await page.locator('#finding-4 figcaption').innerText()).toMatch(/^B shop\.example/);
-		await page
-			.locator('#finding-4')
-			.getByText("The code of this function isn't the same in A: onReady shop.example/ (inline script):17:47")
-			.waitFor();
+		await page.locator('#finding-4 > summary').click();
+		expect(await page.locator('#finding-4 .origin').innerText()).toMatch(/^shop\.example.* in B$/);
+		await page.locator('#finding-4').getByText("The code of this function isn't the same in A: onReady").waitFor();
 		expect(problems).toEqual([]);
 	});
 
 	it('is short when nothing differs, and explains when there is no clear answer', async () => {
 		let page = await open(equivalentReport(), {});
-		expect(await headings(page)).toEqual([
-			'A and B made the same calls.',
-			'A without-web-fragments',
-			'B with-web-fragments',
-		]);
+		expect(await headings(page)).toEqual(['A and B made the same calls.', 'A shop.example', 'B shop.example']);
 		await page.close();
 		const unclear = inconclusiveReport();
 		page = await open({ ...unclear, notes: [...unclear.notes, 'Something else.'] }, {});
@@ -174,7 +169,7 @@ describe.each([
 		['a phone', PHONE, 'dark'],
 	] as const)('fits on the screen of %s, with readable colors', async (_screen, viewport, colorScheme) => {
 		const page = await open(divergedReport(), undefined, viewport, colorScheme);
-		for (const summary of await page.locator('summary').all()) await summary.click();
+		await openAll(page);
 		for (const fontSize of ['100%', '130%']) {
 			const overflow = await page.evaluate((size) => {
 				document.documentElement.style.fontSize = size;
@@ -195,10 +190,104 @@ describe.each([
 		report.unmatched.scriptsOnlyInA = [`javascript:alert(1)//${hostile}`, `https://shop.example/${hostile}`];
 		report.reorderings[0]!.description = hostile;
 		const page = await open(report);
-		for (const summary of await page.locator('summary').all()) await summary.click();
+		await openAll(page);
 		expect(await page.locator('img, b').count()).toBe(0);
 		expect(await page.locator('#notes li').first().innerText()).toBe(hostile);
 		expect(await page.locator('a[href^="javascript:" i]').count()).toBe(0);
+		expect(problems).toEqual([]);
+	});
+
+	it('highlights how often each version does something', async () => {
+		const page = await open(divergedReport());
+		const finding = page.locator('.finding', { hasText: '4 times' });
+		expect(await finding.locator('summary .delta').allInnerTexts()).toEqual(['4 times', '12 to 13 times']);
+		await finding.locator('> summary').click();
+		await finding.locator('.body').waitFor();
+		expect(await finding.locator('.change .delta').allInnerTexts()).toEqual(['4 times', '12 to 13 times']);
+		expect(problems).toEqual([]);
+	});
+
+	it('calls the versions by the labels that the user chose', async () => {
+		const report = divergedReport();
+		report.a.label = 'native';
+		report.b.label = 'as a web fragment';
+		const page = await open(report);
+		expect((await headings(page)).slice(0, 3)).toEqual([
+			'native and as a web fragment diverge in Cart#render: native calls renderInDocument, but as a web fragment calls renderInShadow.',
+			'native',
+			'as a web fragment',
+		]);
+		await openAll(page);
+		expect(await page.locator('main').innerText()).not.toMatch(/\b(?:in|of|only) [AB]\b/);
+		expect(await page.getByLabel('Show', { exact: true }).textContent()).toContain('Additional calls in native (');
+		expect(problems).toEqual([]);
+	});
+
+	it('shows the values of each version, and the steps of a loop that differ', async () => {
+		const report = divergedReport();
+		const { fn } = report.findings[0]!.in as PathStep & { type: 'call' };
+		const value = { in: fn, location: fn.location, startsHere: false };
+		report.findings[0]!.values = [
+			{ ...value, expression: 'event.target', a: ['#document'], b: ['<p>', '<b>'], startsHere: true },
+			{
+				...value,
+				expression: 't.parentNode',
+				a: ['X'],
+				b: ['Y'],
+				steps: [
+					{ from: 2, to: 8, a: 'X', b: 'Y' },
+					{ from: 9, to: 9, b: 'null' },
+				],
+				hasMoreSteps: true,
+			},
+		];
+		const page = await open(report);
+		const [values, steps] = await page.locator('#finding-1 .value').all();
+		expect((await values!.innerText()).split(/\s*\n\s*/)).toEqual([
+			'event.target starts here What it is computed from is the same.',
+			'\u2212',
+			'A #document',
+			'+',
+			'B several values:',
+			'<p>',
+			'<b>',
+		]);
+		expect(await steps!.innerText()).toMatch(/There can be more steps that differ\.$/);
+		const rows = await steps!.locator('tr').allInnerTexts();
+		expect(rows.map((row) => row.split(/\s*\t\s*/))).toEqual([
+			['Loop', 'A', 'B'],
+			['Step 1', 'the same in both'],
+			['Steps 2 to 8', 'X', 'Y'],
+			['Step 9', 'not reached', 'null'],
+		]);
+		expect(await page.evaluate(lowContrastTexts)).toEqual([]);
+		expect(problems).toEqual([]);
+	});
+
+	it('shows the place of a function in a tooltip, for the mouse and the keyboard', async () => {
+		const page = await open(divergedReport(), undefined, PHONE);
+		const tooltip = page.getByRole('tooltip');
+		const link = page.locator('#finding-1 .change.a a');
+		await link.hover();
+		expect(await tooltip.innerText()).toMatch(/^src\/cart\.ts:33:1\nServed as \/assets\/app\.js:1:\d+$/);
+		const { x, width } = (await tooltip.boundingBox())!;
+		expect(x).toBeGreaterThanOrEqual(0);
+		expect(x + width).toBeLessThanOrEqual(PHONE.width);
+		await page.keyboard.press('Escape');
+		expect(await tooltip.count()).toBe(0);
+		await page.locator('#finding-1 .change.b a').focus();
+		expect(await tooltip.innerText()).toContain('src/cart.ts:37:1');
+		expect(await page.locator('[aria-describedby=tooltip]').innerText()).toBe('renderInShadow');
+		expect(problems).toEqual([]);
+	});
+
+	it('groups the differences by how likely they are bugs', async () => {
+		const report = divergedReport();
+		report.findings[9]!.doubt = 'timing';
+		const page = await open(report);
+		expect(await page.locator('.group').allInnerTexts()).toEqual(
+			expect.arrayContaining(['Look at these first', 'Probably no bugs']),
+		);
 		expect(problems).toEqual([]);
 	});
 
@@ -223,7 +312,7 @@ describe.each([
 		await page.locator('.finding summary').nth(1).focus();
 		await page.keyboard.press('Enter');
 		const link = page.locator('.finding .body .place').first();
-		expect(await link.innerText()).toBe('src/cart.ts:22:2');
+		expect(await link.innerText()).toBe('Cart#render');
 		await link.focus();
 		await page.keyboard.press('Enter');
 		const mark = page.locator('#files mark:focus');
@@ -256,12 +345,10 @@ describe.each([
 		const page = await open(divergedReport());
 		await page.getByText('Show the calls of both versions').click();
 		const tree = page.getByRole('region', { name: 'Calls in A' });
-		expect(await tree.locator('.row.different').textContent()).toMatch(
-			/^renderInDocument src\/cart\.ts:33:1 the versions differ here$/,
-		);
+		expect(await tree.locator('.row.different').textContent()).toMatch(/^renderInDocument the versions differ here$/);
 		expect(await tree.locator('.row').count()).toBe(8);
 		await tree.getByRole('button', { name: 'Calls in Cart#total' }).click();
-		expect(await tree.locator('.row').nth(5).innerText()).toBe('Cart#total > arrow fn 1 src/cart.ts:19:28 12 times');
+		expect(await tree.locator('.row').nth(5).innerText()).toBe('Cart#total > arrow fn 1 12 times');
 		expect(problems).toEqual([]);
 	});
 
@@ -287,6 +374,15 @@ describe.each([
 		expect(problems).toEqual([]);
 	});
 });
+
+/** Opens everything that is closed at first, also what is in it. */
+async function openAll(page: Page): Promise<void> {
+	while ((await page.locator('details:not([open])').count()) > 0) {
+		await page.evaluate(() => {
+			for (const details of document.querySelectorAll('details')) details.open = true;
+		});
+	}
+}
 
 /** Runs in the page. Finds texts whose contrast with their background is below the 4.5 that WCAG asks for. */
 function lowContrastTexts(): string[] {

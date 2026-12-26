@@ -1,6 +1,6 @@
 /** Records an application in a browser, as often as needed. */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -12,6 +12,7 @@ import type { ProxyHandle } from '../proxy/types.ts';
 import { hostWithoutBrackets, isLoopback } from '../proxy/upstream.ts';
 import { bundleRuntime } from '../runtime/bundle.ts';
 import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
+import { defaultLabel } from '../trace/default-label.ts';
 import { startBrowser, type BrowserName, type RunningBrowser } from './browsers.ts';
 import { withPauses } from './pauses.ts';
 import { Recorder, type Observation } from './recorder.ts';
@@ -79,7 +80,7 @@ export const DEFAULT_RUNS = 5;
  * ```
  */
 export async function record(options: RecordOptions): Promise<string[]> {
-	const { runs = 1, url, label = defaultLabel(url) } = options;
+	const { runs = 1, url, label = labelOf(url) } = options;
 	const { out = defaultFolder(label) } = options;
 	return withTools(options, async (tools) => {
 		const folders: string[] = [];
@@ -95,6 +96,8 @@ export interface RecordBothOptions extends RecordingOptions {
 	/** The URLs of the application in both modes. */
 	a: string;
 	b: string;
+	/** Names the modes in reports, for example `{ a: 'before', b: 'after' }`. Without them, reports say A and B. */
+	labels?: { a?: string | undefined; b?: string | undefined };
 	/** How often to record each mode. Five times by default. */
 	runs?: number;
 	/** The folder for the recordings, which go to `a` and `b` in it. */
@@ -115,7 +118,7 @@ export interface RecordBothOptions extends RecordingOptions {
 export async function recordBoth(options: RecordBothOptions): Promise<{ a: string[]; b: string[] }> {
 	const { runs = DEFAULT_RUNS, out } = options;
 	// Finds a wrong address before anything is recorded.
-	const labels = { a: defaultLabel(options.a), b: defaultLabel(options.b) };
+	const labels = labelsOf(options);
 	return withTools(options, async (tools) => {
 		const folders = { a: [] as string[], b: [] as string[] };
 		for (let run = 1; run <= runs; run++) {
@@ -161,6 +164,7 @@ export async function observeBoth(
 	inspect: (folders: { a: string[]; b: string[] }) => void = () => {},
 ): Promise<{ a: Observation[][]; b: Observation[][] }> {
 	const { runs = DEFAULT_RUNS, out } = options;
+	const labels = labelsOf(options);
 	const observations = { a: [] as Observation[][], b: [] as Observation[][] };
 	const folder = path.join(out, 'explain');
 	const folders = { a: [] as string[], b: [] as string[] };
@@ -171,7 +175,7 @@ export async function observeBoth(
 				for (let run = 1; run <= runs; run++) {
 					for (const mode of ['a', 'b'] as const) {
 						const url = options[mode];
-						const label = defaultLabel(url);
+						const label = labels[mode];
 						options.onProgress?.({ label, url: withoutCredentials(url), run, runs });
 						options.signal?.throwIfAborted();
 						const recorded = await inNumberedFolder(folder, async (folder) => {
@@ -490,15 +494,14 @@ function parseAddress(url: string): URL {
 	throw new Error(`${JSON.stringify(url)} isn't an address that starts with http:// or https://`);
 }
 
-/**
- * The address without what is the same everywhere, such as `localhost:3000` or `example.com/shop`. Queries often contain
- * tokens, and labels are in the names of folders. So of a query, there's only a short hash, such as `localhost:3000
- * (query 3f2a)`. That is enough to tell two versions apart that only differ in their query.
- */
-function defaultLabel(url: string): string {
-	const { host, pathname, search } = parseAddress(url);
-	const query = search && ` (query ${createHash('sha256').update(search).digest('hex').slice(0, 4)})`;
-	return host + pathname.replace(/^\/$/, '') + query;
+function labelsOf({ a, b, labels }: RecordBothOptions): { a: string; b: string } {
+	return { a: labels?.a ?? labelOf(a), b: labels?.b ?? labelOf(b) };
+}
+
+/** Fails for a wrong address, before anything is recorded. */
+function labelOf(url: string): string {
+	parseAddress(url);
+	return defaultLabel(url);
 }
 
 /** Addresses can have a name and a password in them, which nobody should find in a recording or on a screen. */

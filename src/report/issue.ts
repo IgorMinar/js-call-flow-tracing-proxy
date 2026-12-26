@@ -3,7 +3,7 @@ import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep } from '..
 import type { Recording } from '../trace/types.ts';
 import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
 import { formatPlace, printable, ReportView } from './report-view.ts';
-import { count, describeCause, describeTooLate, headline, type Phrase, sides } from './wording.ts';
+import { count, describeCause, describeTooLate, headline, isPlace, isVersion, type Phrase, sides } from './wording.ts';
 
 const LONGEST_PATH = 8;
 
@@ -23,6 +23,7 @@ function isLikelyBug({ doubt, consequenceOf }: Finding): boolean {
 /** What someone needs who has never seen the application or this tool. The names of A and B are explained in it. */
 export function formatIssue(report: DiffReport, view: ReportView, finding: Finding): string {
 	const { a, b } = sides(finding);
+	const versions = { a: text(view.versions.a), b: text(view.versions.b) };
 	const values = finding.values?.map((value) => view.valueDifference(value)) ?? [];
 	const test = view.draftedTest(finding);
 	const tooLate = describeTooLate(finding);
@@ -33,16 +34,30 @@ export function formatIssue(report: DiffReport, view: ReportView, finding: Findi
 		'',
 		'The same application ran in two versions, and they did something different at this place:',
 		'',
-		`- **A** (${mode(report.a)}) ${sentence(view, a, false)}.`,
-		`- **B** (${mode(report.b)}) ${sentence(view, b, false)}.`,
+		`- **${versions.a}**${mode(report.a, view.versions.a)} ${sentence(view, a, false)}.`,
+		`- **${versions.b}**${mode(report.b, view.versions.b)} ${sentence(view, b, false)}.`,
 	];
-	if (tooLate) lines.push('', `${sentence(view, [tooLate])}.`);
+	if (tooLate) lines.push('', `${sentence(view, tooLate)}.`);
 	if (finding.error !== undefined) lines.push('', `The error is ${inlineCode(printable(finding.error, 1000))}.`);
 	if (values.length > 0) {
-		lines.push('', '## Values that differ', '', '| Expression | A | B |', '| --- | --- | --- |');
-		for (const { expression, place, a, b, startsHere } of values) {
+		lines.push(
+			'',
+			'## Values that differ',
+			'',
+			`| Expression | ${versions.a} | ${versions.b} |`,
+			'| --- | --- | --- |',
+		);
+		const list = (values: string[]): string => values.map(cell).join('<br>');
+		for (const { expression, place, a, b, steps, hasMoreSteps, startsHere } of values) {
 			const note = startsHere ? '<br>starts here: what it is computed from is the same' : '';
-			lines.push(`| ${cell(expression)}<br>${cell(place)}${note} | ${cell(a)} | ${cell(b)} |`);
+			const start = `| ${cell(expression)}<br>${cell(place)}${note}`;
+			if (!steps) lines.push(`${start} | ${list(a)} | ${list(b)} |`);
+			for (const [index, { from, to, a, b }] of (steps ?? []).entries()) {
+				const step = from === to ? `loop step ${from}` : `loop steps ${from} to ${to}`;
+				const [valueA, valueB] = [a, b].map((value) => (value === undefined ? 'not reached' : cell(value)));
+				lines.push(`${index === 0 ? `${start}<br>` : '| '}${step} | ${valueA} | ${valueB} |`);
+			}
+			if (hasMoreSteps) lines.push('| there can be more steps that differ | | |');
 		}
 	}
 	if (test) {
@@ -62,7 +77,7 @@ export function formatIssue(report: DiffReport, view: ReportView, finding: Findi
 			'',
 			'## Source code',
 			'',
-			`${inlineCode(source.file)}, in ${source.side.toUpperCase()}:`,
+			`${inlineCode(source.file)}, in ${versions[source.side]}:`,
 			'',
 			...codeBlock(
 				code.map(({ line, parts }) =>
@@ -75,20 +90,21 @@ export function formatIssue(report: DiffReport, view: ReportView, finding: Findi
 		lines.push('', '## How the code got there', '', 'Innermost first:', '');
 		lines.push(...path.map((step) => `1. ${stepText(view, step)}`));
 	}
-	const recordings = `${count(report.a.recordings, 'recording')} of A and ${report.b.recordings} of B`;
+	const recordings = `${count(report.a.recordings, 'recording')} of ${versions.a} and ${report.b.recordings} of ${versions.b}`;
 	lines.push('', '## Environment', '');
 	const browsers = [...new Set([report.a.browser, report.b.browser])].flatMap((name) => name ?? []);
 	if (browsers.length > 0) lines.push(`- Browser: ${browsers.map((name) => inlineCode(printable(name))).join(', ')}`);
 	lines.push(
-		`- A: ${inlineCode(printable(report.a.url))}`,
-		`- B: ${inlineCode(printable(report.b.url))}`,
+		`- ${versions.a}: ${inlineCode(printable(report.a.url))}`,
+		`- ${versions.b}: ${inlineCode(printable(report.b.url))}`,
 		`- Found with ${TOOL_NAME} ${TOOL_VERSION}, in ${recordings}`,
 	);
 	return `${lines.join('\n')}\n`;
 }
 
-function mode({ label }: ModeSummary): string {
-	return inlineCode(printable(label));
+/** The label, unless the version is already called that. */
+function mode({ label }: ModeSummary, name: string): string {
+	return name === `"${printable(label)}"` ? '' : ` (${inlineCode(printable(label))})`;
 }
 
 function stepText(view: ReportView, step: PathStep): string {
@@ -106,7 +122,11 @@ function functionText(view: ReportView, fn: FunctionRef, withPlace: boolean): st
 
 function sentence(view: ReportView, phrase: Phrase, isStart: boolean = true): string {
 	const result = phrase
-		.map((part) => (typeof part === 'string' ? text(printable(part, 1000)) : functionText(view, part, false)))
+		.map((part) => {
+			if (typeof part === 'string') return text(printable(part, 1000));
+			if (isVersion(part)) return text(view.versions[part.version]);
+			return isPlace(part) ? inlineCode(formatPlace(part)) : functionText(view, part, false);
+		})
 		.join('');
 	return isStart ? result.charAt(0).toUpperCase() + result.slice(1) : result;
 }

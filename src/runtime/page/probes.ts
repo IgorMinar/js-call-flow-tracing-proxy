@@ -15,10 +15,13 @@ import {
 	weakMapSet,
 	type Callable,
 } from './intrinsics.ts';
+import { DEPTH } from './event-log.ts';
 import { getterOf } from './patching.ts';
 
 /** An expression with more different values is a counter or something similar. */
 const MAX_VALUES = 20;
+/** How many steps of loops to report for an expression, in all of its calls together. */
+const MAX_STEPS = 100;
 const MAX_LENGTH = 80;
 
 const ELEMENT = 1;
@@ -35,30 +38,95 @@ interface ObjectClass {
 
 const PLAIN: ObjectClass = { name: '{}', isBuiltIn: false };
 
-/** Creates the hook that tells the recorder which values an expression has. It reports each one only once. */
-export function createProbe(agent: Agent, realm: Realm): Callable {
+/** A value of an expression, after certain other values in the same call. */
+interface Step {
+	id: number;
+	/** What came after it, by the value. */
+	next: Map<string, Step>;
+}
+
+/** What is known about an expression. */
+interface Expression {
+	values: Map<string, true>;
+	/** Before the first value in a call. */
+	start: Step;
+	stepCount: number;
+	/** Whether the recorder knows that some steps are missing. */
+	isCut: boolean;
+}
+
+/** The hooks in the functions whose values are recorded. */
+export interface Probes {
+	/** Around an expression. Returns its value. */
+	see: Callable;
+	/** At the start of each call. */
+	startCall: Callable;
+}
+
+/**
+ * Creates the hooks that tell the recorder which values an expression has. They report each value only once, and each
+ * sequence of values in a call, because the values in a loop only mean something in their order.
+ */
+export function createProbes(agent: Agent, realm: Realm): Probes {
 	const { log, connection, lastCallback } = agent;
+	const { cells } = log;
 	const describe = createDescription(agent, realm.global);
-	const seen = new Map<number, Map<string, true>>();
+	const expressions = new Map<number, Expression>();
+	/** For each depth of the stack, the last step of each expression in the call that runs there. */
+	const calls: (Map<number, Step> | undefined)[] = [];
+	const createStep = (id: number): Step => ({ id, next: new Map() });
+	const unknownStep = createStep(0);
+	let stepCount = 0;
 	let callbackCount = 0;
-	return (probe: number, value: unknown) => {
-		try {
-			// The browser counts the callbacks of the framework around the application, too.
-			const isCallbackId = lastCallback.count !== callbackCount && value === lastCallback.id;
-			callbackCount = lastCallback.count;
-			let values = mapGet(seen, probe);
-			if (!values) mapSet(seen, probe, (values = new Map()));
-			// Some expressions run a million times.
-			if (values.size === MAX_VALUES) return value;
-			const text = isCallbackId ? 'number of a callback' : log.quietly(() => describe(value));
-			if (!mapGet(values, text)) {
-				mapSet(values, text, true);
-				connection.sendMessage({ type: 'seen', probe, value: text });
-			}
-		} catch {
-			// The stack can be full.
+
+	function report(expression: Expression, probe: number, value: string): void {
+		const depth = cells[DEPTH]!;
+		const call = (calls[depth] ??= new Map());
+		const previous = mapGet(call, probe) ?? expression.start;
+		let step: Step | undefined = mapGet(previous.next, value);
+		const isNewValue = !mapGet(expression.values, value);
+		if (isNewValue) mapSet(expression.values, value, true);
+		if (step || previous === unknownStep) {
+			if (isNewValue) connection.sendMessage({ type: 'seen', probe, value });
+		} else if (expression.stepCount < MAX_STEPS) {
+			step = createStep(++stepCount);
+			expression.stepCount++;
+			mapSet(previous.next, value, step);
+			connection.sendMessage({ type: 'seen', probe, value, step: step.id, after: previous.id });
+		} else if (isNewValue || !expression.isCut) {
+			expression.isCut = true;
+			connection.sendMessage({ type: 'seen', probe, value });
 		}
-		return value;
+		mapSet(call, probe, step ?? unknownStep);
+		// Later values aren't looked at anymore.
+		if (expression.values.size === MAX_VALUES && !expression.isCut) {
+			expression.isCut = true;
+			connection.sendMessage({ type: 'seen', probe, value });
+		}
+	}
+
+	return {
+		see: (probe: number, value: unknown) => {
+			try {
+				// The browser counts the callbacks of the framework around the application, too.
+				const isCallbackId = lastCallback.count !== callbackCount && value === lastCallback.id;
+				callbackCount = lastCallback.count;
+				let expression = mapGet(expressions, probe);
+				if (!expression) {
+					expression = { values: new Map(), start: createStep(0), stepCount: 0, isCut: false };
+					mapSet(expressions, probe, expression);
+				}
+				// Some expressions run a million times.
+				if (expression.values.size === MAX_VALUES) return value;
+				report(expression, probe, isCallbackId ? 'number of a callback' : log.quietly(() => describe(value)));
+			} catch {
+				// The stack can be full.
+			}
+			return value;
+		},
+		startCall: () => {
+			calls[cells[DEPTH]!] = undefined;
+		},
 	};
 }
 

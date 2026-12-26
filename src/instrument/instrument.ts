@@ -243,6 +243,10 @@ class Instrumenter {
 		return index;
 	}
 
+	#hasProbes(index: number): boolean {
+		return this.#probes.some(({ fn }) => fn === index);
+	}
+
 	#addProbes(fn: Node, index: number): void {
 		for (const expression of findProbes(fn)) {
 			// An initializer with its own frame is also a part of the function around it.
@@ -273,7 +277,10 @@ class Instrumenter {
 			this.#visitBody(bodyOf(body.body, body.start + 1, body.end - 1), scope, parameterNames, TEXTS.functionBodyEnd);
 		} else {
 			this.#open(body.start, withId(node.async ? TEXTS.asyncArrowBody : TEXTS.arrowBody, this.#id(scope)));
+			const hasProbes = this.#hasProbes(index);
+			if (hasProbes) this.#open(body.start, TEXTS.probedArrow);
 			this.#visitReturnValue(body, scope);
+			if (hasProbes) this.#close(body.end, TEXTS.probedArrowEnd);
 			this.#close(body.end, TEXTS.arrowBodyEnd);
 		}
 	}
@@ -297,6 +304,7 @@ class Instrumenter {
 
 		// Which text is right is only known after the visit, but it has to come before the texts that the visit inserts.
 		const prologue = this.#open(body.start, '');
+		if (this.#hasProbes(scope.index)) this.#open(body.start, TEXTS.probedCall);
 		this.#visitStatements(statements, scope);
 		const isHandler = this.#options.kind === 'handler' && scope.index === 0;
 

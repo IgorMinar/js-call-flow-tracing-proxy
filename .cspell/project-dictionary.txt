@@ -5,6 +5,7 @@ CFFIXED
 codegen
 Consolas
 cyrb
+describedby
 doneprint
 fencedframe
 frameattached

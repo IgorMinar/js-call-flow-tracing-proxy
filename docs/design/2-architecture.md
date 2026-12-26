@@ -59,6 +59,7 @@ function total(items) {
 | `__ftI(0, url)`             | the URL in `import(url)`                                                        |
 | `__ftP(token, value)`       | only with the `values` option: notes the return value                           |
 | `__ftT(probe, value)`       | only with the `focus` option: notes the value of an expression                  |
+| `__ftTC(token)`             | only with the `focus` option: starts to count the steps of loops for a new call |
 
 Function ids are numbers. The recorder gives each script a block of ids, starting at `baseId`. The block depends only on the script's text and kind, so the same script always gets the same instrumented code in a recording.
 
@@ -112,11 +113,11 @@ The comparison needs functions that are the same in both modes. Another bundler 
 
 With `compare --explain`, both versions run three more times after the comparison. `focusOf()` picks the functions to look at: for the first three findings, the function in which the versions diverge, its callers, and what it calls. Both the proxy and the page find them by the hash of their text, which is the same in both versions, and wrap their expressions with `__ftT()`.
 
-The page describes each value in words, such as `<button#save>`, with the browser's own getters, so it calls no code of the application. It reports each value of an expression once. These values never go into a recording, and the recordings of these runs are deleted.
+The page describes each value in words, such as `<button#save>`, with the browser's own getters, so it calls no code of the application. It reports each value of an expression once, and each new sequence of values in a call, because the values in a loop only mean something in their order. Such a sequence is sent as one step after another one, so what many calls have in common is only sent once. An expression has at most 100 steps in all of its calls together. If there are more, the recorder knows that some are missing, and the report doesn't claim that a loop ended. These values never go into a recording, and the recordings of these runs are deleted.
 
 With a scenario, `withPauses()` changes how the user behaves in these runs: they wait until the application is quiet before each step, for at most a second, and also between moving the mouse and clicking. Playwright does both at once, so everything that an application starts on `mouseover` races with the click. Before the recordings are deleted, `markTiming()` compares them like the first ones. A finding that isn't there anymore gets the doubt `timing`. In doubt it gets none: it's enough if something similar is left in the same function, or if there's noise. That's also why this comparison lists what is otherwise left out, such as small differences, which three recordings can't prove.
 
-`addValues()` then compares them. A value counts if every run of one version has it, and none of the other. An expression comes first if everything that it's computed from is the same in both versions, because that's where they start to differ. It doesn't if it reads a property of an object of the application, because the difference then comes from the code that set the property.
+`addValues()` then compares them. A value counts if every run of one version has it, and none of the other. An expression comes first if everything that it's computed from is the same in both versions, because that's where they start to differ. It doesn't if it reads a property of an object of the application, because the difference then comes from the code that set the property. For an expression in a loop, `stepDifferences()` looks for a call in each version that starts in the same way, and lists the steps in which they differ. If there are several, it takes the ones that have the most in common.
 
 ## Rules for every part
 

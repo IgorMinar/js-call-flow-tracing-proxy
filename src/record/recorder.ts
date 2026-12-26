@@ -45,6 +45,11 @@ export interface Observation {
 	end: number;
 	/** The value in words, such as `<button#save>`. */
 	value: string;
+	/**
+	 * The values that the expression had in the same call until then, and this one as the last. In a loop, there's one for
+	 * each step. Undefined if there were too many.
+	 */
+	steps?: string[];
 }
 
 /** What the numbers of the probes in a script stand for. */
@@ -87,7 +92,7 @@ export class Recorder implements TraceSink {
 	readonly #requests = new Map<number, InstrumentRequest>();
 	readonly #dynamicScripts: DynamicScripts;
 	readonly #probedScripts: ProbedScript[] = [];
-	readonly #seen: { probe: number; value: string }[] = [];
+	readonly #seen: { probe: number; value: string; steps: string[] | undefined }[] = [];
 	#lastActivity = performance.now();
 	#isIncomplete = false;
 	#isStopped = false;
@@ -115,12 +120,13 @@ export class Recorder implements TraceSink {
 	/** What the expressions in the focused functions were, in the order in which it happened first. */
 	get observations(): Observation[] {
 		const scripts = [...this.#probedScripts, ...this.#dynamicScripts.probed].sort((a, b) => a.baseId - b.baseId);
-		return this.#seen.flatMap(({ probe: id, value }) => {
+		return this.#seen.flatMap(({ probe: id, value, steps }) => {
 			const script = scripts.findLast(({ baseId }) => baseId <= id);
 			const probe = script?.probes[id - script.baseId];
 			const fn = probe && script?.functions[probe.fn];
 			if (!fn) return [];
-			return [{ fn: fn.textHash, start: probe.start - fn.start, end: probe.end - fn.start, value }];
+			const { start, end } = probe;
+			return [{ fn: fn.textHash, start: start - fn.start, end: end - fn.start, value, ...(steps && { steps }) }];
 		});
 	}
 
@@ -146,7 +152,7 @@ export class Recorder implements TraceSink {
 			},
 			warn: (message) => this.warn(message),
 			reportError: (error) => this.#addError(error),
-			addValue: (probe, value) => this.#seen.push({ probe, value: this.#toOriginalUrl(value) }),
+			addValue: (probe, value, steps) => this.#seen.push({ probe, value, steps }),
 			reportIncomplete,
 			reportActivity: () => (this.#lastActivity = performance.now()),
 			toOriginalUrl: this.#toOriginalUrl,
@@ -228,7 +234,7 @@ interface AgentCallbacks {
 	write: (event: TraceEvent) => void;
 	warn: (message: string) => void;
 	reportError: (error: ControlMessage & { type: 'error' }) => void;
-	addValue: (probe: number, value: string) => void;
+	addValue: (probe: number, value: string, steps: string[] | undefined) => void;
 	reportIncomplete: (reason: string) => void;
 	reportActivity: () => void;
 	toOriginalUrl: (text: string) => string;
@@ -252,6 +258,8 @@ class AgentRecorder implements TraceConnection {
 	readonly #callbacks: AgentCallbacks;
 	readonly #decoder = new TraceDecoder();
 	readonly #blocks: DynamicBlock[] = [];
+	/** For each step of a loop, the values of an expression until then. */
+	readonly #steps = new Map<number, string[]>();
 	#isEnded = false;
 	#onEnded: () => void = () => {};
 
@@ -335,9 +343,14 @@ class AgentRecorder implements TraceConnection {
 			case 'error':
 				this.#callbacks.reportError(message);
 				break;
-			case 'seen':
-				this.#callbacks.addValue(this.#toRecordingId(message.probe), message.value);
+			case 'seen': {
+				const { probe, step, after = 0 } = message;
+				const value = toOriginalUrl(message.value);
+				const steps = step === undefined ? undefined : [...(this.#steps.get(after) ?? []), value];
+				if (step !== undefined && steps) this.#steps.set(step, steps);
+				this.#callbacks.addValue(this.#toRecordingId(probe), value, steps);
 				break;
+			}
 			case 'incomplete':
 				reportIncomplete(message.reason);
 				break;

@@ -1,12 +1,22 @@
 /** What the HTML report contains, prepared so that the page only has to show it. */
-import type { DiffReport, Finding, FindingKind, FunctionRef, ModeSummary, PathStep, Verdict } from '../diff/types.ts';
+import type {
+	DiffReport,
+	Finding,
+	FindingKind,
+	FunctionRef,
+	ModeSummary,
+	PathStep,
+	StepDifference,
+	ValueDifference,
+	Verdict,
+} from '../diff/types.ts';
 import {
 	formatPlace,
+	formatShortPlace,
 	parseUrl,
 	type PlaceSource,
 	printable,
 	printableCode,
-	type PrintableValues,
 	ReportView,
 } from './report-view.ts';
 import { formatIssue } from './issue.ts';
@@ -19,6 +29,8 @@ import {
 	describeTooLate,
 	errorAfter,
 	headline,
+	isPlace,
+	isVersion,
 	KIND_LABELS,
 	nextStep,
 	type Phrase,
@@ -28,17 +40,37 @@ import {
 } from './wording.ts';
 
 /** A number is an index in `ReportData.functions`. */
-export type RichText = (string | number)[];
+export type RichText = (string | number | VersionData | PlaceData)[];
+
+export interface VersionData {
+	version: 'a' | 'b';
+}
+
+/** A place in the source code. */
+export interface PlaceData {
+	/** `file:line:column` */
+	place: string;
+	/** The same without the folders of the file. */
+	short: string;
+	/** Where it is in `files`. */
+	embedded?: EmbeddedPlace;
+}
+
+export interface EmbeddedPlace {
+	file: number;
+	line: number;
+	column: number;
+}
 
 export interface ReportData {
 	verdict: Verdict;
 	headline: RichText;
-	details: string;
+	details: RichText;
 	modes: { a: ModeData; b: ModeData };
 	notes: string[];
 	functions: FunctionData[];
 	findings: FindingData[];
-	kindLabels: Record<FindingKind, string>;
+	kindLabels: Record<FindingKind, RichText>;
 	reorderings: { description: string; a: PathData; b: PathData }[];
 	/** One sentence for each. */
 	repeats: RichText[];
@@ -50,6 +82,8 @@ export interface ReportData {
 }
 
 export interface ModeData extends Omit<ModeSummary, 'url'> {
+	/** What sentences call it: `A`, or the label from the user. */
+	name: string;
 	url: LinkData;
 }
 
@@ -59,14 +93,10 @@ export interface LinkData {
 	href?: string;
 }
 
-export interface FunctionData {
+export interface FunctionData extends PlaceData {
 	/** Undefined for an anonymous function. */
 	name?: string;
-	/** `file:line:column` */
-	place: string;
 	isTopLevel?: true;
-	/** Where it is in `files`. */
-	embedded?: { file: number; line: number; column: number };
 	/** The script that the browser received, when `place` is in an authored file. */
 	served?: string;
 	url?: string;
@@ -74,7 +104,7 @@ export interface FunctionData {
 }
 
 /** Outermost first. */
-export type PathData = RichText;
+export type PathData = (string | number)[];
 
 export interface FindingData {
 	kind: FindingKind;
@@ -93,7 +123,7 @@ export interface FindingData {
 	/** What repeats the code around it. */
 	loop?: string;
 	/** How often each version does this in the function. */
-	counts?: string;
+	counts?: RichText;
 	contexts: number;
 	consequenceOf?: number;
 	/** The exception that this is about. */
@@ -101,20 +131,31 @@ export interface FindingData {
 	/** An exception that it probably led to, and the index of the finding about it. */
 	leadsTo?: { finding: number; error: string };
 	/** Why the listener never ran. */
-	tooLate?: string;
-	doubt?: { label: string; reason: string };
-	values?: PrintableValues[];
+	tooLate?: RichText;
+	doubt?: { label: RichText; reason: RichText };
+	values?: ValueData[];
 	/** The start of a test for testharness.js. */
 	test?: string[];
 	/** A bug report in Markdown. Results of others have none. */
 	issue?: string;
 	source?: {
 		side: 'a' | 'b';
-		place: string;
-		embedded: { file: number; line: number; column: number };
+		place: PlaceData;
 		editor?: string;
 		lines: { line: number; parts: string[] }[];
 	};
+}
+
+/** An expression with other values in the other version. */
+export interface ValueData {
+	expression: string;
+	/** Where the expression is, as an index in `ReportData.functions`. */
+	at: number;
+	a: string[];
+	b: string[];
+	steps?: StepDifference[];
+	hasMoreSteps?: true;
+	startsHere: boolean;
 }
 
 /** A source file, or the parts of it that matter when it's large. */
@@ -188,11 +229,11 @@ export class ReportDataBuilder {
 		return {
 			verdict: report.verdict,
 			headline: this.#text(headline(report)),
-			details: verdictDetails(report),
-			modes: { a: mode(report.a), b: mode(report.b) },
+			details: this.#text(verdictDetails(report)),
+			modes: { a: mode(report.a, this.#view.versions.a), b: mode(report.b, this.#view.versions.b) },
 			notes: report.notes.map((note) => printable(note, 1000)),
 			findings: report.findings.map((finding, index) => this.#finding(finding, index)),
-			kindLabels: KIND_LABELS,
+			kindLabels: this.#kindLabels(),
 			reorderings: report.reorderings.map(({ description, a, b }) => ({
 				description: printable(description, 1000),
 				a: this.#path(a),
@@ -214,6 +255,17 @@ export class ReportDataBuilder {
 		};
 	}
 
+	#kindLabels(): Record<FindingKind, RichText> {
+		const labels = Object.entries(KIND_LABELS).map(([kind, label]) => [kind, this.#text(label)]);
+		return Object.fromEntries(labels) as Record<FindingKind, RichText>;
+	}
+
+	#value(difference: ValueDifference, embed: { withFiles: boolean }): ValueData {
+		const { expression, a, b, steps, hasMoreSteps, startsHere } = this.#view.valueDifference(difference);
+		const at = this.#fn({ name: expression, location: difference.location }, embed);
+		return { expression, at, a, b, ...(steps && { steps }), ...(hasMoreSteps && { hasMoreSteps }), startsHere };
+	}
+
 	#finding(finding: Finding, index: number): FindingData {
 		const withFiles = index < FINDINGS_WITH_FILES;
 		const embed = { withFiles };
@@ -222,7 +274,7 @@ export class ReportDataBuilder {
 		const loop = describeLoop(finding);
 		const counts = describeCounts(finding);
 		const { a, b } = sides(finding);
-		const values = finding.values?.map((value) => this.#view.valueDifference(value));
+		const values = finding.values?.map((value) => this.#value(value, embed));
 		const tooLate = describeTooLate(finding);
 		const doubt = describeDoubt(finding);
 		const test = this.#view.draftedTest(finding);
@@ -233,6 +285,15 @@ export class ReportDataBuilder {
 			excerpt && position
 				? { file: excerpt.source.file, line: position.line + excerpt.source.lineOffset, column: position.column }
 				: undefined;
+		const sourcePlace: PlaceData | undefined =
+			excerpt && range && place && withFiles
+				? {
+						place: formatPlace(place),
+						short: formatShortPlace(place),
+						embedded: this.#embed(excerpt.source, range.offset),
+					}
+				: undefined;
+		const next = nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding));
 		return {
 			kind,
 			title: this.#text(this.#view.describe(finding), embed),
@@ -243,24 +304,33 @@ export class ReportDataBuilder {
 			b: this.#text(b, embed),
 			hasPlace: { a: finding.a !== undefined, b: finding.b !== undefined },
 			path: this.#path(finding.path, embed),
-			next: this.#text(nextStep(finding, this.#view.placeToOpen(finding), this.#view.hidingPattern(finding)), embed),
+			// The place to open is the one that the source code is from.
+			next: this.#text(next, embed).map((part) =>
+				typeof part === 'object' && 'place' in part && sourcePlace?.place === part.place ? sourcePlace : part,
+			),
 			...(loop === undefined ? {} : { loop }),
-			...(counts === undefined ? {} : { counts }),
+			...(counts === undefined ? {} : { counts: this.#text(counts, embed) }),
 			contexts,
-			...(tooLate ? { tooLate } : {}),
-			...(doubt ? { doubt: { label: finding.doubt === 'timing' ? 'timing' : 'only in B', reason: doubt } } : {}),
+			...(tooLate ? { tooLate: this.#text(tooLate) } : {}),
+			...(doubt
+				? {
+						doubt: {
+							label: finding.doubt === 'timing' ? ['timing'] : ['only in ', { version: 'b' }],
+							reason: this.#text(doubt),
+						},
+					}
+				: {}),
 			...(values ? { values } : {}),
 			...(test ? { test } : {}),
 			...(consequenceOf === undefined && withFiles ? { issue: formatIssue(this.#report, this.#view, finding) } : {}),
 			...(consequenceOf === undefined ? {} : { consequenceOf }),
 			...(error === undefined ? {} : { error: printable(error, 1000) }),
 			...(leadsTo ? { leadsTo: { ...leadsTo, error: printable(leadsTo.error, 1000) } } : {}),
-			...(excerpt && place && withFiles
+			...(excerpt && place && sourcePlace
 				? {
 						source: {
 							side: excerpt.source.side,
-							place: formatPlace(place),
-							embedded: this.#embed(excerpt.source, range!.offset),
+							place: sourcePlace,
 							...this.#editorLink(place.file, place.line, place.column, excerpt.source.isAuthored),
 							lines: excerpt.lines,
 						},
@@ -272,7 +342,11 @@ export class ReportDataBuilder {
 	#text(phrase: Phrase, options?: { withFiles: boolean }): RichText {
 		return phrase
 			.filter((part) => part !== '')
-			.map((part) => (typeof part === 'string' ? printable(part, 1000) : this.#fn(part, options)));
+			.map((part) => {
+				if (typeof part === 'string') return printable(part, 1000);
+				if (isVersion(part)) return part;
+				return isPlace(part) ? { place: formatPlace(part), short: formatShortPlace(part) } : this.#fn(part, options);
+			});
 	}
 
 	#path(path: readonly PathStep[], options?: { withFiles: boolean }): PathData {
@@ -307,6 +381,7 @@ export class ReportDataBuilder {
 		const data: FunctionData = {
 			...(name ? { name } : {}),
 			place: formatPlace(place),
+			short: formatShortPlace(place),
 			...(this.#view.isTopLevel(fn) ? { isTopLevel: true } : {}),
 			...(source ? { embedded: this.#embed(source, source.ranges[0]!.offset) } : {}),
 			...(original ? { served: formatPlace(this.#view.servedPlace(fn)) } : {}),
@@ -318,7 +393,7 @@ export class ReportDataBuilder {
 	}
 
 	/** Remembers that the report needs this part of a file. */
-	#embed(source: PlaceSource, offset: number): { file: number; line: number; column: number } {
+	#embed(source: PlaceSource, offset: number): EmbeddedPlace {
 		let file = this.#fileIndex.get(source.key);
 		if (file === undefined) {
 			file = this.#files.push({ source, offsets: [] }) - 1;
@@ -379,8 +454,9 @@ export class ReportDataBuilder {
 	}
 }
 
-function mode({ label, url, browser, recordings, calls, functions, warnings }: ModeSummary): ModeData {
+function mode({ label, url, browser, recordings, calls, functions, warnings }: ModeSummary, name: string): ModeData {
 	return {
+		name: name.replace(/^"(.*)"$/s, '$1'),
 		label: printable(label),
 		url: link(url),
 		...(browser ? { browser: printable(browser) } : {}),

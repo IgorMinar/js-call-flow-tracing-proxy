@@ -38,8 +38,12 @@
  *   > 20 | lines of source code. `>` marks a line to look at, and `^` below it the exact place
  *   values: the expressions around it with other values in B       (only with `--explain`, and when there are any)
  *     `expression` (file:line:column)                             (the most likely reason first)
- *       a: the values that only A has. Without any, all of A's    (several with `or` between them)
+ *       a: the value that only A has. Without any, all of A's     (`several values: ` and a list with `; ` if there are more)
  *       b: the same for B
+ *       a, step 2: its value in this step of a loop               (instead of `a` and `b`, only the steps that differ.
+ *       b, step 2: the same for B                                  `steps 3 to 8` if they have the same values, and
+ *                                                                  `(not reached)` if the loop ended before)
+ *       (there can be more steps that differ)                     (only if the list isn't complete)
  *       starts here: when what it's computed from is the same     (only then)
  *   test: the start of a test for testharness.js                  (only with `too late`, or when one of the values doesn't
  *                                                                  need the application)
@@ -54,6 +58,9 @@
  * only in one version:
  * hidden:
  * ```
+ *
+ * `a` and `b` are always the versions. In sentences, they are called A and B, or by their labels in quotes if the user
+ * has chosen some.
  *
  * KIND is a `FindingKind`. Sentences have the names of functions in backticks. Everywhere else, a function is
  * `name (file:line:column)`. When the application has a source map, that's the authored position, followed by the
@@ -72,6 +79,8 @@ import {
 	describeTooLate,
 	errorAfter,
 	headline,
+	isPlace,
+	isVersion,
 	nextStep,
 	type Phrase,
 	verdictDetails,
@@ -133,7 +142,7 @@ class TextReport {
 			'execution comparison, text format 1',
 			`verdict: ${verdict}`,
 			`summary: ${this.#sentence(headline(this.#report))}`,
-			`details: ${printable(verdictDetails(this.#report), 1000)}`,
+			`details: ${this.#sentence(verdictDetails(this.#report))}`,
 			`a: ${this.#mode(a)}`,
 			`b: ${this.#mode(b)}`,
 			...notes.map((note) => `note: ${printable(note, 1000)}`),
@@ -163,7 +172,11 @@ class TextReport {
 			`#${index + 1} ${kind}${index === 0 && report.verdict === 'diverged' ? ', start here' : ''}`,
 			`  what: ${this.#sentence(this.#view.describe(finding))}`,
 			`  in: ${this.#step(finding.in)}`,
-			...(changed ? [`  changed: the code isn't the same in ${side === 'a' ? 'B' : 'A'}: ${this.#fn(changed)}`] : []),
+			...(changed
+				? [
+						`  changed: the code isn't the same in ${this.#view.versions[side === 'a' ? 'b' : 'a']}: ${this.#fn(changed)}`,
+					]
+				: []),
 			...(after ? [`  after: ${this.#fn(after)}`] : []),
 			...(a ? [`  a: ${this.#fn(a)}`] : []),
 			...(b ? [`  b: ${this.#fn(b)}`] : []),
@@ -171,13 +184,13 @@ class TextReport {
 			...(later ? [`  leads to: #${later.finding + 1}, ${printable(later.error, 1000)}`] : []),
 		);
 		const tooLate = describeTooLate(finding);
-		if (tooLate) this.#lines.push(`  too late: ${tooLate}`);
+		if (tooLate) this.#lines.push(`  too late: ${this.#parts(tooLate)}`);
 		const doubt = describeDoubt(finding);
-		if (doubt) this.#lines.push(`  doubt: ${doubt}`);
+		if (doubt) this.#lines.push(`  doubt: ${this.#parts(doubt)}`);
 		const loop = describeLoop(finding);
 		if (loop) this.#lines.push(`  in loop: ${loop}`);
 		const counts = describeCounts(finding);
-		if (counts) this.#lines.push(`  counts: ${counts}`);
+		if (counts) this.#lines.push(`  counts: ${this.#parts(counts)}`);
 		if (contexts > 1) this.#lines.push(`  places: ${contexts}`);
 		if (consequenceOf !== undefined) this.#lines.push(`  result of: #${consequenceOf + 1}, probably`);
 		this.#lines.push('  path, innermost first:', ...this.#path(finding.path).map((step) => `    ${step}`));
@@ -197,8 +210,16 @@ class TextReport {
 		if (values.length === 0) return;
 		this.#lines.push('  values: they differ around it, the most likely reason comes first');
 		const printed = values.map((value) => this.#view.valueDifference(value));
-		for (const { expression, place, a, b, startsHere } of printed) {
-			this.#lines.push(`    \`${expression}\` (${place})`, `      a: ${a}`, `      b: ${b}`);
+		const list = (values: string[]): string =>
+			values.length > 1 ? `several values: ${values.join('; ')}` : values[0]!;
+		for (const { expression, place, a, b, steps, hasMoreSteps, startsHere } of printed) {
+			this.#lines.push(`    \`${expression}\` (${place})`);
+			if (!steps) this.#lines.push(`      a: ${list(a)}`, `      b: ${list(b)}`);
+			for (const { from, to, a, b } of steps ?? []) {
+				const name = from === to ? `step ${from}` : `steps ${from} to ${to}`;
+				this.#lines.push(`      a, ${name}: ${a ?? '(not reached)'}`, `      b, ${name}: ${b ?? '(not reached)'}`);
+			}
+			if (hasMoreSteps) this.#lines.push('      (there can be more steps that differ)');
 			if (startsHere) this.#lines.push("      starts here: what it's computed from is the same in both");
 		}
 	}
@@ -319,8 +340,17 @@ class TextReport {
 	}
 
 	#sentence(phrase: Phrase): string {
-		const parts = phrase.map((part) => (typeof part === 'string' ? printable(part, 1000) : this.#quoted(part)));
-		return capitalize(parts.join(''), phrase);
+		return capitalize(this.#parts(phrase), phrase);
+	}
+
+	#parts(phrase: Phrase): string {
+		return phrase
+			.map((part) => {
+				if (typeof part === 'string') return printable(part, 1000);
+				if (isVersion(part)) return this.#view.versions[part.version];
+				return isPlace(part) ? formatPlace(part) : this.#quoted(part);
+			})
+			.join('');
 	}
 
 	/** In a sentence, names need quotes: minified functions have names such as `a` and `is`. */

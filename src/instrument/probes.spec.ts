@@ -7,6 +7,7 @@ function mark(source: string, kind: ScriptKind = 'function'): string {
 	const hashes = instrumentSource(source, kind).functions.map(({ textHash }) => textHash);
 	const { code } = instrumentSource(source, kind, { focus: hashes });
 	return code
+		.replaceAll(/__ftTC\(__ft\);|\(__ftTC\(__ft\),|\/\*__ftTC\*\/\)/g, '')
 		.replaceAll(/__ftT\(\d+,/g, '‹')
 		.replaceAll(',__ftT)', '›')
 		.replaceAll(/const __ft=__ftE\(\d+\);try\{|\}finally\{__ftX\(__ft\)\}|\/\*__ft\*\//g, '');
@@ -40,6 +41,16 @@ describe('The focus option', () => {
 		const [, , , g] = instrumentSource(source).functions;
 		const { probes: inG } = instrumentSource(source, 'script', { focus: [g!.textHash], baseId: 100 });
 		expect(inG).toEqual([{ fn: 3, start: source.lastIndexOf('a'), end: source.lastIndexOf('a') + 1 }]);
+	});
+
+	it('marks the start of each call of a function with probes', () => {
+		const start = (source: string): string => {
+			const hashes = instrumentSource(source).functions.map(({ textHash }) => textHash);
+			return instrumentSource(source, 'script', { focus: hashes }).code;
+		};
+		expect(start('function f(a) { "use strict"; return a }')).toContain('try{__ftTC(__ft); return __ftT(');
+		expect(start('f = (a) => a')).toContain('return (__ftTC(__ft),__ftT(');
+		expect(start('f = (a) => ({ b: a })')).toContain('return (__ftTC(__ft),({');
 	});
 
 	it('passes the values on', () => {

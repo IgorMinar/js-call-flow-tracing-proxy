@@ -309,6 +309,19 @@ describe('formatText', () => {
 		expect(text({ scheduledAs: { b: 'then' } })).toContain('find out what decides how `parse` is called.');
 	});
 
+	it('calls the versions by the labels that the user chose', () => {
+		const report = divergedReport();
+		report.a.label = 'native';
+		report.b.label = 'as a web fragment';
+		const text = formatText(report, { recordings });
+		expect(text).toContain(
+			'summary: "native" and "as a web fragment" diverge in `r#render`: "native" calls `r#render > function 2`, but "as a web fragment" calls `r#render > function 1`.',
+		);
+		expect(text).toContain('\na: native, 5 recordings, ');
+		const sentences = text.match(/^(?:summary|details| {2}(?:what|doubt|counts|next)): .*/gm)!;
+		expect(sentences.filter((line) => /\b[AB]\b/.test(line))).toEqual([]);
+	});
+
 	it('says how many findings are probably results of others', () => {
 		const [first] = divergedReport().findings;
 		const details = (...causes: (number | undefined)[]): string => {
@@ -363,7 +376,7 @@ describe('formatText', () => {
 
 		it('suggests to hide it', () => {
 			expect(advice(url, { url: 'https://shop.example/index.js', source: 'start()' })).toBe(
-				"Find out why A doesn't load this script. If it only belongs to the framework that you are testing, hide it with --transparent /shell/index.js",
+				'Find out why "before" doesn\'t load this script. If it only belongs to the framework that you are testing, hide it with --transparent /shell/index.js',
 			);
 		});
 
@@ -376,7 +389,7 @@ describe('formatText', () => {
 			['only the query looks like a file', 'https://shop.example/cart?from=/app.js', other],
 			['a shell would run a part of the path', 'https://shop.example/$(id).js', other],
 		])('gives no pattern if %s', (_reason, added, script, labels) => {
-			expect(advice(added, script, labels)).toBe("Find out why A doesn't load this script.");
+			expect(advice(added, script, labels)).toBe(`Find out why ${labels ? 'A' : '"before"'} doesn't load this script.`);
 		});
 	});
 

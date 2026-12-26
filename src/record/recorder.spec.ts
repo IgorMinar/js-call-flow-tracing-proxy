@@ -16,13 +16,14 @@ let folder: string;
 let service: RecordingInstrumentService;
 let recorder: Recorder;
 
-function createRecorder(toOriginalUrl?: (text: string) => string): Recorder {
+function createRecorder(toOriginalUrl?: (text: string) => string, focus?: string[]): Recorder {
 	return new Recorder({
 		folder,
 		settings: { tool: 'test', label: 'a', options: { virtualClock: true, values: false } },
 		instrumenter: service,
 		sourceMaps: new SourceMapLoader({ env: {} }),
 		...(toOriginalUrl && { toOriginalUrl }),
+		focus,
 	});
 }
 
@@ -107,6 +108,31 @@ describe('Recorder', () => {
 		connectAgent('https://app.test/');
 		const { scripts } = await save();
 		expect(scripts).toMatchObject([{ id: 0, url: 'https://app.test/', inline }]);
+	});
+
+	it('knows the steps of a loop before each value', async () => {
+		const source = 'function up(node) { while (node) node = node.next; }';
+		const { functions } = await service.instrument({ source, url: '', kind: 'eval' });
+		rmSync(folder, { recursive: true });
+		recorder = createRecorder((text) => text.replace('proxy.test', 'app.test'), [functions[1]!.textHash]);
+		const agent = connectAgent('https://app.test/');
+		agent.say({ type: 'dynamic', kind: 'eval', baseId: DYNAMIC_BASE, source });
+		const seen = (value: string, step?: number, after?: number): ControlMessage => ({
+			type: 'seen',
+			probe: DYNAMIC_BASE + 2,
+			value,
+			...(step !== undefined && { step, after: after! }),
+		});
+		agent.say(seen('"proxy.test"', 1, 0), seen('2', 2, 1), seen('null', 3, 2), seen('null', 4, 1), seen('9'));
+		await recorder.stop();
+		const at = { fn: functions[1]!.textHash, start: source.indexOf('node.next'), end: source.indexOf('; }') };
+		expect(recorder.observations).toEqual([
+			{ ...at, value: '"app.test"', steps: ['"app.test"'] },
+			{ ...at, value: '2', steps: ['"app.test"', '2'] },
+			{ ...at, value: 'null', steps: ['"app.test"', '2', 'null'] },
+			{ ...at, value: 'null', steps: ['"app.test"', 'null'] },
+			{ ...at, value: '9' },
+		]);
 	});
 
 	it('gives functions of dynamic code one id in the whole recording', async () => {

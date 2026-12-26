@@ -7,8 +7,11 @@ import type { Recording, TraceEvent } from '../trace/types.ts';
 import { addValues, focusOf } from './explain.ts';
 import { formatText } from './text.ts';
 
-/** Values by the text of the expression. After a `|` comes the text that follows it, if there are others like it. */
-type Values = Record<string, string>;
+/**
+ * Values by the text of the expression. After a `|` comes the text that follows it, if there are others like it. A list
+ * has the calls of the function, each with a value for every step of a loop.
+ */
+type Values = Record<string, string | string[][]>;
 
 /** A report that says that A and B diverge in the function `f` of a script. */
 function setUp(source: string, events: TraceEvent[] = []) {
@@ -44,11 +47,15 @@ function setUp(source: string, events: TraceEvent[] = []) {
 	};
 	/** What a recording saw, in this order. */
 	const observe = (values: Values): Observation[] =>
-		Object.entries(values).map(([key, value]) => {
+		Object.entries(values).flatMap(([key, value]) => {
 			const [expression = ''] = key.split('|');
 			const start = source.indexOf(key.replace('|', ''));
 			const fn = functions.findLast((fn) => fn.start <= start && start < fn.end)!;
-			return { fn: fn.textHash, start: start - fn.start, end: start - fn.start + expression.length, value };
+			const at = { fn: fn.textHash, start: start - fn.start, end: start - fn.start + expression.length };
+			if (typeof value === 'string') return [{ ...at, value }];
+			return value.flatMap((call) =>
+				call.map((step, index) => ({ ...at, value: step, steps: call.slice(0, index + 1) })),
+			);
 		});
 	const explain = (a: Values[], b: Values[]) => {
 		const focus = focusOf(report, [recording], [recording]);
@@ -128,6 +135,95 @@ describe('explaining a difference', () => {
 			[{ ...same, 'document.querySelector(s)': 'null', 'find("p")': 'null' }],
 		);
 		expect(first).toMatchObject({ expression: 'document.querySelector(s)', in: { name: 'find' } });
+	});
+
+	describe('in a loop', () => {
+		const source = 'function f(t) { for (; t && !find(t); ) t = t.parentNode }';
+		const compareSteps = (a: string[][], b: string[][]) => {
+			const { explain, report } = setUp(source);
+			const [value] = explain([{ 't.parentNode': a }], [{ 't.parentNode': b }]);
+			return { steps: value?.steps, text: formatText(report) };
+		};
+
+		it('compares the steps of calls that start in the same way', () => {
+			const { steps, text } = compareSteps(
+				[
+					['<p>', '<html>', '#document', 'null'],
+					['<html>', '#document', 'null'],
+				],
+				[
+					['<html>', '<wf-document>', '#shadow-root', 'null'],
+					['<li>', '<html>', '<wf-document>', '#shadow-root', 'null'],
+				],
+			);
+			expect(steps).toEqual([
+				{ from: 2, to: 2, a: '#document', b: '<wf-document>' },
+				{ from: 3, to: 3, a: 'null', b: '#shadow-root' },
+				{ from: 4, to: 4, b: 'null' },
+			]);
+			expect(text).toContain(
+				[
+					'    `t.parentNode` (/app.js:1:45)',
+					'      a, step 2: #document',
+					'      b, step 2: <wf-document>',
+					'      a, step 3: null',
+					'      b, step 3: #shadow-root',
+					'      a, step 4: (not reached)',
+					'      b, step 4: null',
+				].join('\n'),
+			);
+		});
+
+		it('joins neighbors with the same values', () => {
+			const call = (value: string): string[] => ['<i>', ...Array<string>(7).fill(value), '<b>', value];
+			const { steps, text } = compareSteps([call('X')], [call('Y')]);
+			expect(steps).toEqual([
+				{ from: 2, to: 8, a: 'X', b: 'Y' },
+				{ from: 10, to: 10, a: 'X', b: 'Y' },
+			]);
+			expect(text).toContain('      a, steps 2 to 8: X\n      b, steps 2 to 8: Y\n');
+		});
+
+		it("doesn't compare calls that have nothing in common", () => {
+			const { steps, text } = compareSteps(
+				[
+					['<a>', '1'],
+					['<b>', '2'],
+				],
+				[
+					['<c>', '3'],
+					['<d>', '4'],
+				],
+			);
+			expect(steps).toBeUndefined();
+			expect(text).toContain('      a: several values: <a>; 1; <b>; 2\n');
+		});
+
+		it('says when the list of steps is not complete', () => {
+			const count = (from: number): string[][] => [
+				Array.from({ length: 12 }, (_, index) => `${index && from + index}`),
+			];
+			const { steps, text } = compareSteps(count(0), count(100));
+			expect(steps).toHaveLength(8);
+			expect(text).toContain('      b, step 9: 108\n      (there can be more steps that differ)\n');
+		});
+	});
+
+	it("doesn't say that a loop ended if the later steps weren't recorded", () => {
+		const { explain, recording, report, functions } = setUp('function f(t) { while (t) t = t.next }');
+		const fn = functions[1]!;
+		const at = { fn: fn.textHash, start: 26, end: 32 };
+		const observe = (values: string[]): Observation[] =>
+			values.map((value, index) => ({ ...at, value, steps: values.slice(0, index + 1) }));
+		expect(explain([], [])).toEqual([]);
+		const a = [...observe(['1', '2']), { ...at, value: '3' }];
+		addValues(report, focusOf(report, [recording], [recording]), { a: [a], b: [observe(['1', '5', '6'])] }, [
+			recording,
+		]);
+		expect(report.findings[0]!.values![0]).toMatchObject({
+			steps: [{ from: 2, to: 2, a: '2', b: '5' }],
+			hasMoreSteps: true,
+		});
 	});
 
 	it("doesn't draft a test that both versions pass", () => {

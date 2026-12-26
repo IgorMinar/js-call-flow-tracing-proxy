@@ -1,10 +1,19 @@
 import { AuthoredPaths } from '../diff/authored-paths.ts';
-import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep, ValueDifference } from '../diff/types.ts';
+import type {
+	DiffReport,
+	Finding,
+	FunctionRef,
+	ModeSummary,
+	PathStep,
+	StepDifference,
+	ValueDifference,
+} from '../diff/types.ts';
+import { versionNames } from '../trace/default-label.ts';
 import type { Recording } from '../trace/types.ts';
 import { type ExcerptLine, type ExcerptOptions, excerpt, findCalls, type SourceRange } from './excerpts.ts';
 import { RecordedSources, type SourceText, TOP_LEVEL } from './source-maps.ts';
 import { draftListenerTest } from './test-draft.ts';
-import { describeFinding, type Phrase } from './wording.ts';
+import { describeFinding, isPlace, isVersion, type Phrase } from './wording.ts';
 
 /** A position in a file, in the words of the report. */
 export interface Place {
@@ -40,8 +49,10 @@ export interface PrintableValues {
 	expression: string;
 	/** `file:line:column` */
 	place: string;
-	a: string;
-	b: string;
+	a: string[];
+	b: string[];
+	steps?: StepDifference[];
+	hasMoreSteps?: true;
 	startsHere: boolean;
 }
 
@@ -51,6 +62,8 @@ const SCRIPT_PATH = /^\/[\w@.+~/-]+\.[cm]?[jt]sx?$/;
 /** Names, places and source code for the functions in a report. */
 export class ReportView {
 	readonly sources: RecordedSources;
+	/** What to call each version in a sentence: `A`, or the label from the user in quotes. */
+	readonly versions: { readonly a: string; readonly b: string };
 	readonly #report: DiffReport;
 	readonly #recordings: readonly Recording[];
 	readonly #origins: Set<string>;
@@ -60,6 +73,8 @@ export class ReportView {
 
 	constructor(report: DiffReport, recordings: readonly Recording[]) {
 		this.sources = new RecordedSources(recordings);
+		const names = versionNames(report.a, report.b);
+		this.versions = { a: printable(names.a), b: printable(names.b) };
 		this.#report = report;
 		this.#recordings = recordings;
 		this.#origins = new Set([report.a.url, report.b.url].map((url) => parseUrl(url)?.origin ?? ''));
@@ -98,11 +113,17 @@ export class ReportView {
 	}
 
 	#textOf(sentence: Phrase): string {
-		return sentence.map((part) => (typeof part === 'string' ? part : `\`${this.name(part)}\``)).join('');
+		return sentence
+			.map((part) => {
+				if (typeof part === 'string') return part;
+				if (isVersion(part)) return this.versions[part.version];
+				return isPlace(part) ? formatPlace(part) : `\`${this.name(part)}\``;
+			})
+			.join('');
 	}
 
 	#placeOf(part: Phrase[0]): string {
-		return typeof part === 'string' ? '' : formatPlace(this.place(part));
+		return typeof part === 'string' || isVersion(part) || isPlace(part) ? '' : formatPlace(this.place(part));
 	}
 
 	/** True for the top level of a script, which runs like a function but isn't one. */
@@ -129,12 +150,22 @@ export class ReportView {
 	}
 
 	/** An expression with other values in the other version, ready to print. */
-	valueDifference({ expression, in: fn, location, a, b, startsHere }: ValueDifference): PrintableValues {
+	valueDifference(difference: ValueDifference): PrintableValues {
+		const { expression, in: fn, location, a, b, steps, hasMoreSteps, startsHere } = difference;
 		return {
 			expression: printable(expression.replaceAll(/\s+/g, ' ')),
 			place: formatPlace(this.place({ ...fn, location })),
-			a: a.map((value) => printable(value)).join(' or '),
-			b: b.map((value) => printable(value)).join(' or '),
+			a: a.map((value) => printable(value)),
+			b: b.map((value) => printable(value)),
+			...(steps && {
+				steps: steps.map(({ from, to, a, b }) => ({
+					from,
+					to,
+					...(a !== undefined && { a: printable(a) }),
+					...(b !== undefined && { b: printable(b) }),
+				})),
+			}),
+			...(hasMoreSteps && { hasMoreSteps }),
 			startsHere,
 		};
 	}
@@ -256,10 +287,10 @@ export class ReportView {
 		const source = this.findingSource(finding);
 		if (!source) {
 			const fn = finding.in.type === 'call' ? finding.in.fn : (finding.a ?? finding.b);
-			return [fn ? formatPlace(this.place(fn)) : 'the source'];
+			return [fn ? this.place(fn) : 'the source'];
 		}
 		const { line, column } = source.text.positionAt(source.ranges[0]!.offset);
-		const place = formatPlace({ file: source.file, line: line + source.lineOffset, column });
+		const place = { file: source.file, line: line + source.lineOffset, column };
 		const { definition } = source;
 		return definition && !this.isTopLevel(definition) ? [place, ', where ', definition, ' is defined'] : [place];
 	}
@@ -334,6 +365,12 @@ export class ReportView {
 /** `file:line:column` */
 export function formatPlace({ file, line, column }: Place): string {
 	return `${file}:${line}:${column}`;
+}
+
+/** The same without the folders, for example `cart.ts:20:1`. */
+export function formatShortPlace({ file, ...position }: Place): string {
+	// `example.com/ (inline script)` has no name after the slash.
+	return formatPlace({ file: file.replace(/^.*\/(?=[^/\s])/, ''), ...position });
 }
 
 /** A path relative to the project, as far as the source map tells. Bundlers add prefixes such as `webpack://app/./`. */

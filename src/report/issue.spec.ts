@@ -29,7 +29,7 @@ describe('formatIssues()', () => {
 			],
 		});
 		expect(issue).toMatch(/^# In `Cart#render`, A calls `renderInDocument`, but B calls `renderInShadow`\n/);
-		expect(issue).toContain('\n- **A** (`without-web-fragments`) calls `renderInDocument`.\n');
+		expect(issue).toContain('\n- **A** (`shop.example`) calls `renderInDocument`.\n');
 		expect(issue).toContain('\n| `a \\|\\| b`<br>`/x.js:3:4`<br>starts here');
 		expect(issue).toContain(' | `<p>` | `null` |\n');
 		expect(issue).toContain('\n```js\ntest(() => {});\n```\n');
@@ -72,7 +72,7 @@ describe('formatIssues()', () => {
 		};
 		const issue = formatIssues(report, []);
 		expect(issue).toContain('event \\<img src=x\\> of @<!-- -->someone, see #<!-- -->1 \\[x\\](y)');
-		expect(issue).toContain('(``x`\\u{a}# y @someone``)');
+		expect(issue).toContain('\n- **"x\\`\\\\u{a}#<!-- --> y @<!-- -->someone"** calls ');
 		expect(issue).toContain('```` ```f ````');
 		expect(issue).toContain('``` fixes `#1` ``@you`` ```');
 	});

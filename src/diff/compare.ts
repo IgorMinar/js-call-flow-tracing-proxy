@@ -1,5 +1,6 @@
 /** Compares recordings of an application in two modes, such as with and without a framework. */
 
+import { type VersionNames, versionNames } from '../trace/default-label.ts';
 import { withoutVersion } from '../trace/names.ts';
 import type { FunctionRecord, Recording, ScriptRecord } from '../trace/types.ts';
 import { AuthoredPaths } from './authored-paths.ts';
@@ -101,16 +102,17 @@ export function compareWithTrees(
 		reasons.add(note);
 	};
 
-	const usedA = selectRecordings('A', a, notes, weaken).toSorted(byStart);
-	const usedB = selectRecordings('B', b, notes, weaken).toSorted(byStart);
+	const names = versionNames(a[0]!.info, b[0]!.info);
+	const usedA = selectRecordings(names.a, a, notes, weaken).toSorted(byStart);
+	const usedB = selectRecordings(names.b, b, notes, weaken).toSorted(byStart);
 	const all = [...usedA, ...usedB];
 	const authoredPaths = new AuthoredPaths(all);
 	const hidden = new HiddenFunctions(all, authoredPaths, options.transparent);
 	const catalog = matchFunctions([usedA, usedB], (script, fn) => hidden.has(script, fn));
 	const values = all.every(({ info }) => info.options.values);
 	noteDifferentSettings(usedA, usedB, notes);
-	noteSkippedScripts(usedA, usedB, notes, weaken);
-	const otherOutcomes = [...noteFailedScenarios(usedA, usedB, notes), ...noteErrors(usedA, usedB, notes)];
+	noteSkippedScripts(usedA, usedB, names, notes, weaken);
+	const otherOutcomes = [...noteFailedScenarios(usedA, usedB, names, notes), ...noteErrors(usedA, usedB, names, notes)];
 
 	const comparison = compareTrees(usedA, usedB, catalog, {
 		values,
@@ -120,9 +122,11 @@ export function compareWithTrees(
 	});
 	const { typical, noise, real, moved, uncertain, repeats, trees, inLibraries, modes, calls } = comparison;
 	if (modes.a.calls === 0 || modes.b.calls === 0) {
-		weaken(`The recordings of ${modes.a.calls === 0 ? 'A' : 'B'} have no calls, so there is nothing to compare.`);
+		weaken(
+			`The recordings of ${modes.a.calls === 0 ? names.a : names.b} have no calls, so there is nothing to compare.`,
+		);
 	}
-	for (const [name, mode] of [['A', modes.a] as const, ['B', modes.b] as const]) {
+	for (const [name, mode] of [[names.a, modes.a] as const, [names.b, modes.b] as const]) {
 		if (mode.unknownShare > MANY_UNKNOWN_CAUSES) {
 			notes.push(
 				`In ${name}, ${Math.round(mode.unknownShare * 100)}% of the callbacks have no known cause. ` +
@@ -167,7 +171,7 @@ export function compareWithTrees(
 	const hasDifferences = findings.length > 0 || noise.length > 0;
 	const fewest = Math.min(usedA.length, usedB.length);
 	if (fewest < MIN_RECORDINGS) {
-		const name = usedA.length === usedB.length ? 'each version' : usedA.length === fewest ? 'A' : 'B';
+		const name = usedA.length === usedB.length ? 'each version' : usedA.length === fewest ? names.a : names.b;
 		const count = `There ${fewest === 1 ? 'is only 1 recording' : `are only ${fewest} recordings`} of ${name}.`;
 		const advice = `Record at least ${MIN_RECORDINGS} of each version to tell real differences from noise.`;
 		if (hasDifferences) weaken(`${count} ${advice}`);
@@ -319,7 +323,13 @@ function noteDifferentSettings(a: Recording[], b: Recording[], notes: string[]):
 }
 
 /** Scripts without instrumentation are invisible. If that's only so in one mode, all of their calls look missing. */
-function noteSkippedScripts(a: Recording[], b: Recording[], notes: string[], weaken: (note: string) => void): void {
+function noteSkippedScripts(
+	a: Recording[],
+	b: Recording[],
+	names: VersionNames,
+	notes: string[],
+	weaken: (note: string) => void,
+): void {
 	const skippedIn = (recordings: Recording[]): Map<string, ScriptRecord> => {
 		const scripts = recordings.flatMap((recording) => recording.scripts);
 		return new Map(scripts.filter(({ skipped }) => skipped !== undefined).map((script) => [script.hash, script]));
@@ -330,8 +340,8 @@ function noteSkippedScripts(a: Recording[], b: Recording[], notes: string[], wea
 	const both = [...skippedInA].filter(([hash]) => skippedInB.has(hash)).map(([, script]) => describe(script));
 	if (both.length > 0) notes.push(`These scripts ran without being recorded in both versions: ${both.join(', ')}.`);
 	for (const [name, skipped, others] of [
-		['A', skippedInA, skippedInB],
-		['B', skippedInB, skippedInA],
+		[names.a, skippedInA, skippedInB],
+		[names.b, skippedInB, skippedInA],
 	] as const) {
 		const scripts = [...skipped].filter(([hash]) => !others.has(hash)).map(([, script]) => describe(script));
 		if (scripts.length > 0) weaken(`These scripts ran without being recorded in ${name} only: ${scripts.join(', ')}.`);
@@ -341,23 +351,23 @@ function noteSkippedScripts(a: Recording[], b: Recording[], notes: string[], wea
 /**
  * Returns the note again if the scenario fails in one mode only. That's a difference, even if it doesn't show in the calls.
  */
-function noteFailedScenarios(a: Recording[], b: Recording[], notes: string[]): string[] {
+function noteFailedScenarios(a: Recording[], b: Recording[], names: VersionNames, notes: string[]): string[] {
 	const errorsOf = (recordings: Recording[]): string[] => recordings.flatMap(({ info }) => info.scenarioError ?? []);
 	const [errorsA, errorsB] = [errorsOf(a), errorsOf(b)];
 	const count = (errors: string[], recordings: Recording[]): string =>
 		errors.length === 0 ? 'none' : `${errors.length} of ${recordings.length} recordings`;
 	const [error = errorsA[0]] = errorsB;
 	if (error === undefined) return [];
-	const note = `The scenario failed in ${count(errorsA, a)} of A, and in ${count(errorsB, b)} of B: ${error}.`;
+	const note = `The scenario failed in ${count(errorsA, a)} of ${names.a}, and in ${count(errorsB, b)} of ${names.b}: ${error}.`;
 	notes.push(note);
 	return errorsA.length === 0 || errorsB.length === 0 ? [note] : [];
 }
 
 /** Adds and returns a note for each mode that always has an error that the other one doesn't have. */
-function noteErrors(a: Recording[], b: Recording[], notes: string[]): string[] {
-	const errorsOf = { A: errorsOnlyIn(a, b), B: errorsOnlyIn(b, a) };
+function noteErrors(a: Recording[], b: Recording[], names: VersionNames, notes: string[]): string[] {
+	const errorsOf = [[names.a, errorsOnlyIn(a, b)] as const, [names.b, errorsOnlyIn(b, a)] as const];
 	const added: string[] = [];
-	for (const [name, errors] of Object.entries(errorsOf)) {
+	for (const [name, errors] of errorsOf) {
 		if (errors.length === 0) continue;
 		const listed = errors.slice(0, MAX_ERRORS).map(describeError).join('; ');
 		const count = errors.length === 1 ? 'An error' : `${errors.length} errors`;
