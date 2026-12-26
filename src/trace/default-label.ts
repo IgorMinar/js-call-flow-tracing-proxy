@@ -20,16 +20,32 @@ interface LabeledVersion {
 export interface VersionNames {
 	readonly a: string;
 	readonly b: string;
+	/** The same for places with little room, without quotes. */
+	readonly short: { readonly a: string; readonly b: string };
+}
+
+/** Splits a label such as `web fragment (wf)` into the name and the shortcut for it. */
+export function parseLabel(label: string): { name: string; shortcut?: string } {
+	const [, name, shortcut] = /^(.*\S)\s*\(([^()\s]{1,12})\)$/su.exec(label) ?? [];
+	return name && shortcut ? { name, shortcut } : { name: label };
 }
 
 /**
- * What to call two versions in a sentence. `A` and `B`, unless the user has chosen a label. That one is in quotes,
- * because it can be several words, such as `"as a web fragment"`.
+ * What to call two versions. `A` and `B`, unless the user has chosen a label. That one is in quotes, because it can be
+ * several words, such as `"web fragment"`.
  */
 export function versionNames(a: LabeledVersion, b: LabeledVersion): VersionNames {
-	const name = (letter: string, { label, url }: LabeledVersion): string => {
-		const isChosen = label !== '' && label !== defaultLabel(url) && a.label !== b.label;
-		return isChosen ? `"${label}"` : letter;
+	const [labelA, labelB] = [parseLabel(a.label), parseLabel(b.label)];
+	const isSame = labelA.name === labelB.name;
+	const isChosen = ({ label, url }: LabeledVersion): boolean => !isSame && label !== '' && label !== defaultLabel(url);
+	const hasShortcuts = labelA.shortcut !== labelB.shortcut;
+	const [nameA, nameB] = [isChosen(a) ? labelA.name : 'A', isChosen(b) ? labelB.name : 'B'];
+	return {
+		a: isChosen(a) ? `"${nameA}"` : nameA,
+		b: isChosen(b) ? `"${nameB}"` : nameB,
+		short: {
+			a: (isChosen(a) && hasShortcuts && labelA.shortcut) || nameA,
+			b: (isChosen(b) && hasShortcuts && labelB.shortcut) || nameB,
+		},
 	};
-	return { a: name('A', a), b: name('B', b) };
 }

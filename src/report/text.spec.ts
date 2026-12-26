@@ -51,14 +51,14 @@ describe('formatText', () => {
 		expect(formatText(divergedReport(), { maxFindings: Infinity })).not.toContain('left out');
 	});
 
-	it('says why a listener never ran, and why a finding is probably no bug', () => {
+	it('says why a listener never ran, and why a finding is likely not a bug', () => {
 		const late = formatText(reportWith({ kind: 'not-fired', tooLate: { in: 'b', event: 'load' } }));
 		expect(late).toContain('\n  too late: in B, `load` had already happened when the listener was added\n');
 		expect(late).toContain("\n    | \twindow.addEventListener('load', t.step_func_done());\n");
 		expect(late).toMatch(/next: Open .*, and find out why B adds .* so late, or why `load` happens so early there\./);
 
 		const race = formatText(reportWith({ doubt: 'timing' }));
-		expect(race).toContain('Found 1 difference in 5 recordings of A and 5 of B. 1 of them is probably no bug.');
+		expect(race).toContain('Found 1 difference in 5 recordings of A and 5 of B. 1 of them is likely not a bug.');
 		expect(race).toContain("\n  doubt: it doesn't happen when the user waits before each step, so it's a race");
 		expect(formatText(reportWith({ doubt: 'extra-code' }))).toContain('\n  doubt: only B loads this script, so');
 	});
@@ -322,15 +322,15 @@ describe('formatText', () => {
 		expect(sentences.filter((line) => /\b[AB]\b/.test(line))).toEqual([]);
 	});
 
-	it('says how many findings are probably results of others', () => {
+	it('says how many findings are likely side effects of others', () => {
 		const [first] = divergedReport().findings;
 		const details = (...causes: (number | undefined)[]): string => {
 			const findings = causes.map((consequenceOf) => ({ ...first!, consequenceOf }));
 			return /^details: (.*)$/m.exec(formatText({ ...equivalentReport(), verdict: 'diverged', findings }))![1]!;
 		};
 		expect(details(undefined, undefined)).toBe('Found 2 differences in 5 recordings of A and 5 of B.');
-		expect(details(undefined, 0)).toContain('of B. 1 of them is probably a result of another one.');
-		expect(details(undefined, 0, 0)).toContain('of B. 2 of them are probably results of others.');
+		expect(details(undefined, 0)).toContain('of B. 1 of them is likely a side effect of another one.');
+		expect(details(undefined, 0, 0)).toContain('of B. 2 of them are likely side effects of others.');
 	});
 
 	it('says which version the source code is from', () => {

@@ -57,14 +57,14 @@ export function verdictDetails(report: DiffReport): Phrase {
 	if (results > 0) {
 		sentences.push(
 			results === 1
-				? '1 of them is probably a result of another one.'
-				: `${results} of them are probably results of others.`,
+				? '1 of them is likely a side effect of another one.'
+				: `${results} of them are likely side effects of others.`,
 		);
 	}
 	const doubtful = findings.filter(({ doubt, consequenceOf }) => doubt && consequenceOf === undefined).length;
 	if (doubtful > 0) {
 		sentences.push(
-			`${doubtful} ${results > 0 ? 'more ' : 'of them '}${doubtful === 1 ? 'is' : 'are'} probably no bug${doubtful === 1 ? '' : 's'}.`,
+			`${doubtful} ${results > 0 ? 'more ' : 'of them '}${doubtful === 1 ? 'is likely not a bug' : 'are likely not bugs'}.`,
 		);
 	}
 	if (reorderings.length > 0) {
@@ -230,7 +230,7 @@ export function describeTooLate({ tooLate }: Finding): Phrase | undefined {
 	return phrase`in ${VERSIONS[tooLate.in]}, \`${tooLate.event}\` had already happened when the listener was added`;
 }
 
-/** Why a finding is probably no bug. */
+/** Why a finding is likely not a bug. */
 export function describeDoubt({ doubt }: Finding): Phrase | undefined {
 	switch (doubt) {
 		case 'extra-code':
@@ -357,7 +357,7 @@ export const KIND_LABELS: Record<FindingKind, Phrase> = {
 export function nextStep(finding: Finding, line: Phrase, hidingPattern: string | undefined): Phrase {
 	const { kind, side, a, b, scope, counts, consequenceOf } = finding;
 	if (consequenceOf !== undefined) {
-		return [`Look at #${consequenceOf + 1} first. This difference is probably a result of it.`];
+		return [`Look at #${consequenceOf + 1} first. This difference is likely a side effect of it.`];
 	}
 	const reason = finding.values?.find(({ startsHere }) => startsHere);
 	if (reason) {

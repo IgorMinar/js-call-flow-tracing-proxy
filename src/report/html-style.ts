@@ -24,28 +24,46 @@ export const STYLE = `
 	box-sizing: border-box;
 }
 body {
-	max-width: 68rem;
+	max-width: 66rem;
 	margin: 0 auto;
-	padding: 1.5rem 1rem 4rem;
+	padding: 0 1rem 6rem;
 	color: var(--text);
 	background: var(--background);
 	font: 1rem/1.55 system-ui, sans-serif;
 	overflow-wrap: anywhere;
 }
+header {
+	padding: 1.5rem 0 1.25rem;
+	border-bottom: 1px solid var(--line);
+}
+header p {
+	margin: 0;
+}
+header .kind {
+	color: var(--muted);
+	font-weight: 600;
+}
 h1 {
-	margin: 0.25rem 0 0.5rem;
-	font-size: 1.5rem;
+	margin: 0.15rem 0 0.35rem;
+	font-size: 1.9rem;
 	line-height: 1.3;
 }
 h2 {
-	margin: 0 0 0.5rem;
-	font-size: 1.25rem;
+	margin: 0 0 0.75rem;
+	font-size: 1.5rem;
 	line-height: 1.3;
 }
-h3,
-h4,
-h5 {
+h3 {
+	margin: 1.5rem 0 0.4rem;
+	font-size: 1.2rem;
+	line-height: 1.35;
+}
+h4 {
 	margin: 1.25rem 0 0.4rem;
+	font-size: 1rem;
+}
+h5 {
+	margin: 1.75rem 0 0.4rem;
 	font-size: 1rem;
 }
 p {
@@ -80,7 +98,15 @@ button {
 	cursor: pointer;
 }
 main > section {
-	margin-top: 2.5rem;
+	margin-top: 2rem;
+}
+main > section + section {
+	margin-top: 4rem;
+	padding-top: 2rem;
+	border-top: 1px solid var(--line);
+}
+[id] {
+	scroll-margin-top: 1rem;
 }
 .muted,
 .anonymous {
@@ -99,8 +125,8 @@ a.place:hover {
 	text-decoration-style: solid;
 }
 .tooltip {
-	position: fixed;
-	z-index: 1;
+	position: absolute;
+	z-index: 2;
 	max-width: calc(100vw - 0.5rem);
 	padding: 0.3rem 0.6rem;
 	border-radius: 0.3rem;
@@ -109,13 +135,20 @@ a.place:hover {
 	font: 0.8rem/1.5 ui-monospace, Menlo, Consolas, monospace;
 	white-space: pre-wrap;
 }
-.title {
-	font-size: 1.1rem;
+.headline {
+	margin-bottom: 0.6rem;
+	font-size: 1.15rem;
 	font-weight: 600;
 }
 .verdict {
-	margin: 0;
-	font-weight: 700;
+	margin-left: 0.4rem;
+	padding: 0.15rem 0.6rem;
+	border: 1px solid;
+	border-radius: 1rem;
+	font-size: 0.9rem;
+	font-weight: 600;
+	vertical-align: middle;
+	white-space: nowrap;
 }
 .verdict.equivalent {
 	color: var(--good);
@@ -126,17 +159,110 @@ a.place:hover {
 .verdict.inconclusive {
 	color: var(--unsure);
 }
-nav ul {
+
+/* The table of contents: a bar at the top of the screen that opens, or a column if there's room */
+nav {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	margin: 0 -1rem;
+	border-bottom: 1px solid var(--line);
+	background: var(--background);
+	font-size: 0.9rem;
+}
+nav .bar {
 	display: flex;
-	flex-wrap: wrap;
-	gap: 0.25rem 1.25rem;
-	margin: 1.25rem 0 0;
+	align-items: center;
+	gap: 0.75rem;
+	padding: 0.4rem 1rem;
+}
+nav .current {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--muted);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+nav .bar button::after {
+	content: ' \\25BE';
+}
+nav ul,
+nav ol {
+	margin: 0;
 	padding: 0;
 	list-style: none;
 }
+nav > ul {
+	display: none;
+	max-height: 70vh;
+	padding: 0 1rem 0.75rem;
+	overflow-y: auto;
+}
+nav .bar:has([aria-expanded='true']) + ul {
+	display: block;
+}
 nav a {
-	display: inline-block;
-	padding: 0.2rem 0;
+	display: block;
+	padding: 0.25rem 0.5rem;
+	border-left: 2px solid var(--line);
+	overflow: hidden;
+	color: var(--text);
+	text-decoration: none;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+nav a:focus-visible {
+	outline-offset: -2px;
+}
+nav a:hover {
+	color: var(--link);
+	text-decoration: underline;
+}
+nav a[aria-current] {
+	border-color: var(--link);
+	color: var(--link);
+	background: var(--panel);
+	font-weight: 600;
+}
+nav ol a,
+nav ol .muted {
+	padding-left: 1.1rem;
+}
+nav .index {
+	margin-right: 0.4rem;
+	color: var(--muted);
+	font-weight: 400;
+}
+@media (max-width: 71.99rem) {
+	[id] {
+		scroll-margin-top: 4rem;
+	}
+}
+@media (min-width: 72rem) {
+	body {
+		max-width: 80rem;
+	}
+	body:has(nav) {
+		display: grid;
+		grid-template-columns: 11.5rem minmax(0, 1fr);
+		column-gap: 2rem;
+	}
+	header {
+		grid-column: 1 / -1;
+	}
+	nav {
+		align-self: start;
+		margin: 2rem 0 0;
+		border: 0;
+	}
+	nav .bar {
+		display: none;
+	}
+	nav > ul {
+		display: block;
+		max-height: 100vh;
+		padding: 0.75rem 0;
+	}
 }
 
 /* A and B */
@@ -195,6 +321,8 @@ table.steps .version {
 .change {
 	display: grid;
 	grid-template-columns: 3.5rem minmax(0, 1fr);
+	font: 0.875rem/1.6 ui-monospace, Menlo, Consolas, monospace;
+	white-space: pre-wrap;
 	padding: 0.3rem 0.5rem 0.3rem 0;
 	border-left: 3px solid var(--a);
 	background: var(--a-line);
@@ -202,6 +330,9 @@ table.steps .version {
 .change.b {
 	border-color: var(--b);
 	background: var(--b-line);
+}
+.change code {
+	font: inherit;
 }
 .change .sign {
 	padding-right: 0.8rem;
@@ -231,7 +362,7 @@ table.steps .version {
 	margin: 0.2rem 0;
 }
 .value {
-	margin: 0.75rem 0 1.25rem;
+	margin: 0.75rem 0 1.5rem;
 }
 .value .changes {
 	overflow: hidden;
@@ -398,10 +529,15 @@ summary h3,
 summary h4 {
 	display: inline;
 	margin: 0;
+	font-size: 1rem;
 	font-weight: 600;
 }
 .group {
-	margin: 1.75rem 0 0.4rem;
+	margin: 3rem 0 1rem;
+}
+.group h3,
+.group p {
+	margin: 0;
 }
 .more-about {
 	margin: 0.5rem 0;
@@ -411,24 +547,52 @@ summary h4 {
 	color: var(--muted);
 	font-size: 0.8rem;
 }
-section > details,
-.findings > details {
+section > details {
 	border-top: 1px solid var(--line);
 }
-.findings > details:last-of-type {
+
+/* Each difference is a card, so that it's clear where it starts and ends. An open one has more space around it. */
+.finding {
+	margin: 0.6rem 0;
+	border: 1px solid var(--line);
+	border-radius: 0.6rem;
+}
+.finding[open] {
+	margin: 0.6rem 0 2.5rem;
+	border-color: var(--muted);
+}
+.finding > summary {
+	display: grid;
+	grid-template-columns: 1rem auto minmax(0, 1fr);
+	gap: 0 0.5rem;
+	padding: 0.7rem 1rem;
+	border-radius: 0.6rem;
+	background: var(--panel);
+	list-style: none;
+}
+.finding > summary::-webkit-details-marker {
+	display: none;
+}
+.finding > summary::before {
+	content: '\\25B8';
+}
+.finding[open] > summary::before {
+	content: '\\25BE';
+}
+.finding[open] > summary {
 	border-bottom: 1px solid var(--line);
+	border-radius: 0.6rem 0.6rem 0 0;
 }
 .finding .index {
-	display: inline-block;
-	min-width: 2.2rem;
 	color: var(--muted);
+	font-weight: 600;
 }
 .finding .body {
-	padding: 0 0 1rem;
+	padding: 0.75rem 1rem 1rem;
 }
 .tag {
 	display: inline-block;
-	margin-left: 0.4rem;
+	margin: 0 0.15rem;
 	padding: 0 0.5rem;
 	border: 1px solid var(--line);
 	border-radius: 1rem;

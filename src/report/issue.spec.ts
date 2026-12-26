@@ -47,7 +47,7 @@ describe('formatIssues()', () => {
 		);
 	});
 
-	it('leaves out what is probably no bug, and results of others', () => {
+	it('leaves out what is likely not a bug, and side effects', () => {
 		const count = (text: string): number => text.match(/^# /gm)?.length ?? 0;
 		expect(count(issuesFor({}, {}, { doubt: 'timing' }, { doubt: 'extra-code' }, { consequenceOf: 0 }))).toBe(2);
 		expect(issuesFor({ doubt: 'timing' })).toContain('There is no likely bug.');

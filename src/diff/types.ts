@@ -108,7 +108,7 @@ export interface Finding {
 	 */
 	tooLate?: { in: 'a' | 'b'; event: string };
 	/**
-	 * Why it's probably no bug: only B loads this code, such as a framework around the application (`extra-code`), or the
+	 * Why it's likely not a bug: only B loads this code, such as a framework around the application (`extra-code`), or the
 	 * difference is gone when the user waits before each step (`timing`, only with `--explain` and a scenario).
 	 */
 	doubt?: 'extra-code' | 'timing';

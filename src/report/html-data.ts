@@ -19,6 +19,7 @@ import {
 	printableCode,
 	ReportView,
 } from './report-view.ts';
+import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
 import { formatIssue } from './issue.ts';
 import {
 	describeCause,
@@ -33,6 +34,7 @@ import {
 	isVersion,
 	KIND_LABELS,
 	nextStep,
+	placeName,
 	type Phrase,
 	scopeOf,
 	sides,
@@ -66,6 +68,9 @@ export interface ReportData {
 	verdict: Verdict;
 	headline: RichText;
 	details: RichText;
+	/** When the first recording started, as an ISO date. */
+	recordedAt?: string;
+	tool: string;
 	modes: { a: ModeData; b: ModeData };
 	notes: string[];
 	functions: FunctionData[];
@@ -84,6 +89,8 @@ export interface ReportData {
 export interface ModeData extends Omit<ModeSummary, 'url'> {
 	/** What sentences call it: `A`, or the label from the user. */
 	name: string;
+	/** The same for places with little room. */
+	short: string;
 	url: LinkData;
 }
 
@@ -109,6 +116,8 @@ export type PathData = (string | number)[];
 export interface FindingData {
 	kind: FindingKind;
 	title: RichText;
+	/** A few words for the table of contents, such as the name of the function that only one version calls. */
+	subject: string;
 	/** Starts with "in". */
 	scope: RichText;
 	/** The same function in the other version, if it has other code there. */
@@ -226,11 +235,17 @@ export class ReportDataBuilder {
 	build(trees?: { a: Iterable<TreeLine>; b: Iterable<TreeLine> }): ReportData {
 		const report = this.#report;
 		const { unmatched } = report;
+		const { versions } = this.#view;
 		return {
 			verdict: report.verdict,
 			headline: this.#text(headline(report)),
 			details: this.#text(verdictDetails(report)),
-			modes: { a: mode(report.a, this.#view.versions.a), b: mode(report.b, this.#view.versions.b) },
+			...(this.#view.recordedAt && { recordedAt: this.#view.recordedAt }),
+			tool: `${TOOL_NAME} ${TOOL_VERSION}`,
+			modes: {
+				a: mode(report.a, versions.a, versions.short.a),
+				b: mode(report.b, versions.b, versions.short.b),
+			},
 			notes: report.notes.map((note) => printable(note, 1000)),
 			findings: report.findings.map((finding, index) => this.#finding(finding, index)),
 			kindLabels: this.#kindLabels(),
@@ -297,6 +312,7 @@ export class ReportDataBuilder {
 		return {
 			kind,
 			title: this.#text(this.#view.describe(finding), embed),
+			subject: this.#subject(finding),
 			scope: this.#text(scopeOf(finding), embed),
 			...(changed ? { changed: { side: finding.side === 'a' ? 'b' : 'a', fn: this.#fn(changed, embed) } } : {}),
 			...(after ? { after: this.#fn(after, embed) } : {}),
@@ -337,6 +353,12 @@ export class ReportDataBuilder {
 					}
 				: {}),
 		};
+	}
+
+	#subject({ a, b, in: place }: Finding): string {
+		const subject = a ?? b ?? placeName(place);
+		if (typeof subject === 'string') return printable(subject);
+		return this.#view.name(subject) ?? formatShortPlace(this.#view.place(subject));
 	}
 
 	#text(phrase: Phrase, options?: { withFiles: boolean }): RichText {
@@ -454,9 +476,14 @@ export class ReportDataBuilder {
 	}
 }
 
-function mode({ label, url, browser, recordings, calls, functions, warnings }: ModeSummary, name: string): ModeData {
+function mode(
+	{ label, url, browser, recordings, calls, functions, warnings }: ModeSummary,
+	name: string,
+	short: string,
+): ModeData {
 	return {
 		name: name.replace(/^"(.*)"$/s, '$1'),
+		short,
 		label: printable(label),
 		url: link(url),
 		...(browser ? { browser: printable(browser) } : {}),

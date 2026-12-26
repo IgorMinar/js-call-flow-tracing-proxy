@@ -17,7 +17,7 @@
  * about: how to read the names in this report
  *
  * #1 KIND, start here                                             (one block for each finding, most important first, then
- *                                                                  the ones with a doubt, then probable results of others)
+ *                                                                  the ones with a doubt, then likely side effects)
  *   what: the difference in one sentence
  *   in: the function in which the versions diverge
  *   changed: where it is in the other version                     (only when it has other code there)
@@ -27,11 +27,11 @@
  *   error: the name and the message of an exception               (only for `outcome`)
  *   leads to: #N, and the exception that it is about              (only when the finding probably caused one)
  *   too late: why the listener never ran                          (only when its event had already happened)
- *   doubt: why it's probably no bug                               (only when there's a reason)
+ *   doubt: why it's likely not a bug                              (only when there's a reason)
  *   in loop: what repeats this code                               (only when it's repeated)
  *   counts: how often each version does this in the function      (only in loops, and if both versions do it)
  *   places: number of places with the same difference             (only when there are several)
- *   result of: #N                                                 (only when an earlier finding probably caused it)
+ *   side effect of: #N                                            (only when an earlier finding probably caused it)
  *   path, innermost first:
  *     one line for each caller. `~` starts a callback, which the lines below it scheduled
  *   source in a: file                                             (or `in b`)
@@ -192,7 +192,7 @@ class TextReport {
 		const counts = describeCounts(finding);
 		if (counts) this.#lines.push(`  counts: ${this.#parts(counts)}`);
 		if (contexts > 1) this.#lines.push(`  places: ${contexts}`);
-		if (consequenceOf !== undefined) this.#lines.push(`  result of: #${consequenceOf + 1}, probably`);
+		if (consequenceOf !== undefined) this.#lines.push(`  side effect of: #${consequenceOf + 1}, probably`);
 		this.#lines.push('  path, innermost first:', ...this.#path(finding.path).map((step) => `    ${step}`));
 
 		const source = this.#view.findingExcerpt(finding, { before: 2, after: 3, width: 160 });

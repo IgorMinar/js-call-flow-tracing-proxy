@@ -1,6 +1,7 @@
 /** Bug reports in Markdown, ready to paste into an issue. */
 import type { DiffReport, Finding, FunctionRef, ModeSummary, PathStep } from '../diff/types.ts';
 import type { Recording } from '../trace/types.ts';
+import { parseLabel } from '../trace/default-label.ts';
 import { TOOL_NAME, TOOL_VERSION } from '../tool.ts';
 import { formatPlace, printable, ReportView } from './report-view.ts';
 import { count, describeCause, describeTooLate, headline, isPlace, isVersion, type Phrase, sides } from './wording.ts';
@@ -104,7 +105,7 @@ export function formatIssue(report: DiffReport, view: ReportView, finding: Findi
 
 /** The label, unless the version is already called that. */
 function mode({ label }: ModeSummary, name: string): string {
-	return name === `"${printable(label)}"` ? '' : ` (${inlineCode(printable(label))})`;
+	return name === `"${printable(parseLabel(label).name)}"` ? '' : ` (${inlineCode(printable(label))})`;
 }
 
 function stepText(view: ReportView, step: PathStep): string {

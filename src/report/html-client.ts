@@ -91,6 +91,17 @@ export function renderReport(data: ReportData): void {
 		return el('span', { class: `version ${name}` }, data.modes[name].name);
 	}
 
+	/** The shortcut, where there's little room. The top of the page says what it stands for. */
+	function shortVersion(name: 'a' | 'b'): HTMLElement {
+		return el('span', { class: `version ${name}` }, data.modes[name].short);
+	}
+
+	/** For example `web fragment (wf)`. */
+	function fullName(name: 'a' | 'b'): Child[] {
+		const { name: long, short } = data.modes[name];
+		return [version(name), short !== long && ` (${short})`];
+	}
+
 	function functionName(fn: FunctionData): Child {
 		if (fn.isTopLevel) return fn.name;
 		return fn.name ? el('code', {}, fn.name) : el('span', { class: 'anonymous' }, `the function at ${fn.short}`);
@@ -146,22 +157,22 @@ export function renderReport(data: ReportData): void {
 			element.setAttribute('aria-describedby', 'tooltip');
 			tooltip.textContent = element.getAttribute('data-tip');
 			tooltip.hidden = false;
-			move();
-		};
-		/** Also while the page scrolls, because the browser does that when a link gets the focus. */
-		const move = (): void => {
-			const [link] = owner?.getClientRects() ?? [];
+			const [link] = element.getClientRects();
 			if (!link) return;
 			const { width, height } = tooltip.getBoundingClientRect();
 			const viewport = document.documentElement;
 			const top = link.bottom + height > viewport.clientHeight ? link.top - height : link.bottom;
+			// It's a part of the page, so it scrolls with the link.
 			tooltip.style.left = `${Math.max(4, Math.min(link.left, viewport.clientWidth - width - 4))}px`;
-			tooltip.style.top = `${Math.max(0, top)}px`;
+			tooltip.style.top = `${scrollY + Math.max(0, top)}px`;
 		};
 		document.addEventListener('mouseover', show);
 		document.addEventListener('focusin', show);
 		document.addEventListener('focusout', hide);
-		document.addEventListener('scroll', move, true);
+		document.addEventListener('scroll', () => {
+			// The table of contents stays where it is.
+			if (owner?.closest('nav')) hide();
+		});
 		document.addEventListener('keydown', ({ key }) => {
 			if (key === 'Escape') hide();
 		});
@@ -233,13 +244,15 @@ export function renderReport(data: ReportData): void {
 		return { a: mark(wordsA, 'a'), b: mark(wordsB, 'b') };
 	}
 
-	/** One line of a diff. */
+	/** One line of a diff. The names have the same width, so that the first difference is the first thing out of line. */
 	function change(name: 'a' | 'b', ...content: Child[]): HTMLElement {
+		const { a, b } = data.modes;
+		const padding = ' '.repeat(Math.max(a.short.length, b.short.length) - data.modes[name].short.length + 2);
 		return el(
 			'div',
 			{ class: `change ${name}` },
 			el('span', { class: 'sign', 'aria-hidden': 'true' }, name === 'a' ? '\u2212' : '+'),
-			el('span', {}, version(name), ' ', content),
+			el('span', {}, shortVersion(name), padding, content),
 		);
 	}
 
@@ -291,7 +304,7 @@ export function renderReport(data: ReportData): void {
 						{ class: 'origin' },
 						placeLink(source.place.short, source.place, source.place.place),
 						' in ',
-						version(source.side),
+						shortVersion(source.side),
 						source.editor && [' ', el('a', { href: source.editor }, 'Open in editor')],
 					),
 			),
@@ -309,7 +322,7 @@ export function renderReport(data: ReportData): void {
 	}
 
 	/** What `--explain` found. */
-	function valueDiffs(values: ValueData[], level: 'h3' | 'h4' | 'h5'): Child[] {
+	function valueDiffs(values: ValueData[]): Child[] {
 		const list = (texts: string[]): Child =>
 			texts.length === 1
 				? el('code', {}, texts[0]!)
@@ -322,7 +335,7 @@ export function renderReport(data: ReportData): void {
 						),
 					];
 		return [
-			el(level, {}, 'Values that differ'),
+			el('h5', {}, 'Values that differ'),
 			values.map(({ expression, at, a, b, steps, hasMoreSteps, startsHere }) => {
 				const fn = data.functions[at]!;
 				return el(
@@ -379,8 +392,8 @@ export function renderReport(data: ReportData): void {
 					'tr',
 					{},
 					el('th', { scope: 'col' }, 'Loop'),
-					el('th', { scope: 'col' }, version('a')),
-					el('th', { scope: 'col' }, version('b')),
+					el('th', { scope: 'col' }, shortVersion('a')),
+					el('th', { scope: 'col' }, shortVersion('b')),
 				),
 			),
 			el('tbody', {}, rows),
@@ -423,7 +436,7 @@ export function renderReport(data: ReportData): void {
 		return container;
 	}
 
-	function findingBody(finding: FindingData, level: 'h3' | 'h4' | 'h5'): Child[] {
+	function findingBody(finding: FindingData): Child[] {
 		const { contexts, loop, counts } = finding;
 		const notes: Child[] = [
 			contexts > 1 && ` The same difference shows up in ${contexts} places.`,
@@ -444,9 +457,9 @@ export function renderReport(data: ReportData): void {
 					el('code', {}, finding.leadsTo.error),
 				),
 			finding.tooLate !== undefined && el('p', {}, sentence(capitalized(finding.tooLate)), '.'),
-			finding.doubt && el('p', {}, 'This is probably no bug: ', sentence(finding.doubt.reason), '.'),
-			finding.values && valueDiffs(finding.values, level),
-			el(level, {}, 'What to do next'),
+			finding.doubt && el('p', {}, 'This is likely not a bug: ', sentence(finding.doubt.reason), '.'),
+			finding.values && valueDiffs(finding.values),
+			el('h5', {}, 'What to do next'),
 			el('p', {}, sentence(finding.next, true)),
 			finding.consequenceOf !== undefined &&
 				el('p', {}, el('a', { href: `#finding-${finding.consequenceOf + 1}` }, `Go to #${finding.consequenceOf + 1}`)),
@@ -476,7 +489,18 @@ export function renderReport(data: ReportData): void {
 		});
 	}
 
-	function findingItem(finding: FindingData, index: number, hasGroups: boolean): HTMLElement {
+	/** A difference as a card, which has a clear start and end. */
+	function findingItem(finding: FindingData, index: number): HTMLElement {
+		const { contexts, loop, doubt, consequenceOf } = finding;
+		const tags = [
+			contexts > 1 && [`${contexts} places`],
+			loop !== undefined && ['runs several times'],
+			doubt &&
+				doubt.label.map((part) =>
+					isObject(part) && 'version' in part ? shortVersion(part.version) : sentence([part]),
+				),
+			consequenceOf !== undefined && [`side effect of #${consequenceOf + 1}`],
+		].filter((tag) => tag !== false && tag !== undefined);
 		const details = el(
 			'details',
 			{ class: 'finding', id: `finding-${index + 1}` },
@@ -484,32 +508,69 @@ export function renderReport(data: ReportData): void {
 				'summary',
 				{},
 				el('span', { class: 'index' }, `#${index + 1}`),
-				el(hasGroups ? 'h4' : 'h3', {}, findingTitle(finding)),
-				finding.contexts > 1 && el('span', { class: 'tag' }, `${finding.contexts} places`),
-				finding.loop !== undefined && el('span', { class: 'tag' }, 'runs several times'),
-				finding.doubt && el('span', { class: 'tag' }, sentence(finding.doubt.label)),
-				finding.consequenceOf !== undefined &&
-					el('span', { class: 'tag' }, `probably a result of #${finding.consequenceOf + 1}`),
+				el(
+					'span',
+					{ class: 'heading' },
+					el('h4', {}, findingTitle(finding)),
+					tags.map((tag) => [' ', el('span', { class: 'tag' }, tag)]),
+				),
 			),
 		);
 		// Only open findings have content, so that thousands of them stay fast.
-		details.addEventListener('toggle', () => {
+		const fill = (): void => {
 			if (details.open && details.childElementCount === 1) {
-				details.append(el('div', { class: 'body' }, findingBody(finding, hasGroups ? 'h5' : 'h4')));
+				details.append(el('div', { class: 'body' }, findingBody(finding)));
 			}
-		});
+		};
+		details.addEventListener('toggle', fill);
+		if (index === 0) {
+			details.open = true;
+			fill();
+		}
 		return details;
 	}
 
+	type Group = 'bugs' | 'expected' | 'effects';
+
+	function groupOf({ doubt, consequenceOf }: FindingData): Group {
+		if (consequenceOf !== undefined) return 'effects';
+		return doubt ? 'expected' : 'bugs';
+	}
+
+	const groups: Record<Group, { title: string; about: Child }> = {
+		bugs: {
+			title: data.verdict === 'diverged' ? 'Likely bugs' : 'Not confirmed',
+			about:
+				data.verdict === 'diverged'
+					? 'Nothing suggests that these are expected. Start with the first one.'
+					: "There isn't enough evidence yet that these are real.",
+		},
+		expected: {
+			title: 'Likely not bugs',
+			about: [
+				'There is another explanation for these: only ',
+				version('b'),
+				' loads the code, or it only happens when the user is very fast. Each one says which.',
+			],
+		},
+		effects: {
+			title: 'Likely side effects',
+			about: 'Another difference probably caused these, so they can disappear when that one is fixed.',
+		},
+	};
+
 	function findingList(): HTMLElement {
-		const others = data.findings.map((finding, index) => ({ finding, index })).slice(1);
+		const order = Object.keys(groups) as Group[];
+		const all = data.findings
+			.map((finding, index) => ({ finding, index }))
+			.sort((x, y) => order.indexOf(groupOf(x.finding)) - order.indexOf(groupOf(y.finding)));
 		const kinds = Object.keys(data.kindLabels) as FindingData['kind'][];
-		const numberOf = (kind: string): number => others.filter(({ finding }) => finding.kind === kind).length;
+		const numberOf = (kind: string): number => all.filter(({ finding }) => finding.kind === kind).length;
 
 		const kind = el(
 			'select',
 			{ id: 'filter-kind' },
-			el('option', { value: '' }, `All (${others.length})`),
+			el('option', { value: '' }, `All (${all.length})`),
 			kinds
 				.filter((value) => numberOf(value) > 0)
 				.map((value) => el('option', { value }, `${plainText(data.kindLabels[value])} (${numberOf(value)})`)),
@@ -521,13 +582,6 @@ export function renderReport(data: ReportData): void {
 		const status = el('p', { role: 'status', class: 'muted' });
 		const list = el('div', { class: 'findings' });
 
-		/** The findings come in this order. */
-		const groupOf = ({ doubt, consequenceOf }: FindingData): string => {
-			if (consequenceOf !== undefined) return 'Probably results of others';
-			return doubt ? 'Probably no bugs' : 'Look at these first';
-		};
-		const hasGroups = new Set(others.map(({ finding }) => groupOf(finding))).size > 1;
-
 		const searchText = ({ finding }: { finding: FindingData }): string =>
 			[...finding.title, ...finding.path]
 				.map((part) =>
@@ -538,7 +592,7 @@ export function renderReport(data: ReportData): void {
 
 		function update(): void {
 			const query = text.value.trim().toLowerCase();
-			const matches = others.filter(
+			const matches = all.filter(
 				(item) =>
 					(!kind.value || item.finding.kind === kind.value) &&
 					!(hideResults.checked && item.finding.consequenceOf !== undefined) &&
@@ -546,23 +600,30 @@ export function renderReport(data: ReportData): void {
 					(!query || searchText(item).includes(query)),
 			);
 			status.textContent =
-				matches.length === others.length
-					? `Showing all ${others.length}.`
-					: `Showing ${matches.length} of ${others.length}.`;
+				matches.length === all.length ? `Showing all ${all.length}.` : `Showing ${matches.length} of ${all.length}.`;
 			list.replaceChildren();
 			showMore(list, matches, 0);
 		}
 
-		function showMore(parent: HTMLElement, items: typeof others, start: number): void {
+		function showMore(parent: HTMLElement, items: typeof all, start: number): void {
 			const next = start + FINDINGS_AT_ONCE;
 			for (let position = start; position < Math.min(next, items.length); position++) {
 				const { finding, index } = items[position]!;
 				const group = groupOf(finding);
 				const previous = items[position - 1];
-				if (hasGroups && (!previous || groupOf(previous.finding) !== group)) {
-					parent.append(el('h3', { class: 'group' }, group));
+				if (!previous || groupOf(previous.finding) !== group) {
+					const { title, about } = groups[group];
+					const number = items.filter((item) => groupOf(item.finding) === group).length;
+					parent.append(
+						el(
+							'div',
+							{ class: 'group', id: `group-${group}` },
+							el('h3', {}, `${title} (${number})`),
+							el('p', { class: 'muted' }, about),
+						),
+					);
 				}
-				parent.append(findingItem(finding, index, hasGroups));
+				parent.append(findingItem(finding, index));
 			}
 			if (next >= items.length) return;
 			const more = button(`Show ${Math.min(FINDINGS_AT_ONCE, items.length - next)} more`, () => {
@@ -583,9 +644,9 @@ export function renderReport(data: ReportData): void {
 			{ class: 'filters', 'aria-label': 'Filter the differences' },
 			el('div', {}, el('label', { for: 'filter-kind' }, 'Show'), kind),
 			el('div', {}, el('label', { for: 'filter-text' }, 'Function or file'), text),
-			others.some(({ finding }) => finding.consequenceOf !== undefined) &&
-				el('label', { class: 'check' }, hideResults, 'Hide probable results of others'),
-			others.some(({ finding }) => finding.loop !== undefined) &&
+			all.some(({ finding }) => finding.consequenceOf !== undefined) &&
+				el('label', { class: 'check' }, hideResults, 'Hide likely side effects'),
+			all.some(({ finding }) => finding.loop !== undefined) &&
 				el('label', { class: 'check' }, hideLoops, 'Hide code that runs several times'),
 		);
 		form.addEventListener('submit', (event) => event.preventDefault());
@@ -601,12 +662,12 @@ export function renderReport(data: ReportData): void {
 			const item = document.getElementById(`finding-${index + 1}`);
 			if (item instanceof HTMLDetailsElement) {
 				item.open = true;
-				item.querySelector('summary')?.focus();
+				item.querySelector('summary')?.focus({ preventScroll: true });
 			}
 			item?.scrollIntoView();
 		};
 		update();
-		return el('div', {}, others.length > 3 && form, status, list);
+		return el('div', {}, all.length > 3 && form, status, list);
 	}
 
 	let showFinding: (index: number) => void = () => {};
@@ -809,6 +870,96 @@ export function renderReport(data: ReportData): void {
 		if (finding) showFinding(Number(finding[1]) - 1);
 	}
 
+	// --- The table of contents
+
+	/** Next to the report, or above it if there's no room. It marks what is on the screen. */
+	function installContents(): void {
+		const FINDINGS_IN_GROUP = 12;
+		const entry = (id: string, ...label: Child[]): HTMLAnchorElement => el('a', { href: `#${id}` }, label);
+		const findings = data.findings.map((finding, index) => ({ finding, index }));
+		const groupItems = (Object.keys(groups) as Group[]).flatMap((group) => {
+			const inGroup = findings.filter(({ finding }) => groupOf(finding) === group);
+			if (inGroup.length === 0) return [];
+			const left = inGroup.length - FINDINGS_IN_GROUP;
+			return el(
+				'li',
+				{},
+				entry(`group-${group}`, groups[group].title),
+				el(
+					'ol',
+					{},
+					inGroup.slice(0, FINDINGS_IN_GROUP).map(({ finding, index }) => {
+						const link = entry(
+							`finding-${index + 1}`,
+							el('span', { class: 'index' }, `#${index + 1}`),
+							' ',
+							finding.subject,
+						);
+						link.dataset.tip = plainText(capitalized(finding.title));
+						return el('li', {}, link);
+					}),
+					left > 0 && el('li', { class: 'muted' }, `and ${left.toLocaleString('en-US')} more`),
+				),
+			);
+		});
+		const current = el('span', { class: 'current' });
+		const list = el(
+			'ul',
+			{ id: 'contents' },
+			el('li', {}, entry('summary', 'Summary')),
+			sections.map(({ id, title }) => (id === 'differences' ? groupItems : el('li', {}, entry(id, title)))),
+		);
+		const toggle = button('Contents', () => setOpen(toggle.getAttribute('aria-expanded') !== 'true'));
+		const setOpen = (isOpen: boolean): void => toggle.setAttribute('aria-expanded', String(isOpen));
+		toggle.setAttribute('aria-controls', 'contents');
+		setOpen(false);
+		const nav = el('nav', { 'aria-label': 'Contents' }, el('div', { class: 'bar' }, toggle, current), list);
+		document.querySelector('main')!.before(nav);
+
+		const links = [...list.querySelectorAll('a')];
+		let marked: HTMLElement | undefined;
+		const update = (): void => {
+			isWaiting = false;
+			// A link leads to a place a bit below the top of the screen, or below the bar.
+			const line = toggle.parentElement!.offsetHeight + 24;
+			const isAtEnd = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+			const shown = links.filter((link) => {
+				const target = document.getElementById(link.hash.slice(1));
+				return target && target.getBoundingClientRect().top <= (isAtEnd ? innerHeight : line);
+			});
+			const link = shown.at(-1) ?? links[0]!;
+			if (link === marked) return;
+			marked?.removeAttribute('aria-current');
+			marked = link;
+			link.setAttribute('aria-current', 'location');
+			current.textContent = link.textContent;
+			// Only the list scrolls. `scrollIntoView()` could move the page.
+			const [box, own] = [list.getBoundingClientRect(), link.getBoundingClientRect()];
+			if (own.top < box.top) list.scrollTop -= box.top - own.top;
+			else if (own.bottom > box.bottom) list.scrollTop += own.bottom - box.bottom;
+		};
+		let isWaiting = false;
+		const updateSoon = (): void => {
+			if (isWaiting) return;
+			isWaiting = true;
+			requestAnimationFrame(update);
+		};
+		list.addEventListener('click', ({ target }) => {
+			if (target instanceof Element && target.closest('a')) setOpen(false);
+		});
+		// Safari doesn't focus a button after a click, so the key can go to the page.
+		document.addEventListener('keydown', ({ key }) => {
+			if (key !== 'Escape' || toggle.getAttribute('aria-expanded') !== 'true') return;
+			setOpen(false);
+			toggle.focus();
+		});
+		addEventListener('scroll', updateSoon, { passive: true });
+		addEventListener('resize', updateSoon);
+		// Differences open and close.
+		new ResizeObserver(updateSoon).observe(document.querySelector('main')!);
+		update();
+	}
+
 	// --- The page
 
 	const sections: { id: string; title: string; element: HTMLElement }[] = [];
@@ -827,11 +978,13 @@ export function renderReport(data: ReportData): void {
 	}
 
 	function modeSummary(name: 'a' | 'b'): HTMLElement {
-		const { name: shortName, label, url, browser, recordings, calls, functions } = data.modes[name];
+		const { name: longName, label, url, browser, recordings, calls, functions } = data.modes[name];
+		// Then the label is only the address.
+		const isDefault = longName === name.toUpperCase();
 		return el(
 			'div',
 			{ class: `side ${name}` },
-			el('h2', {}, version(name), shortName !== label && ` ${label}`),
+			el('h2', {}, fullName(name), isDefault && ` ${label}`),
 			el('p', {}, link(url)),
 			el(
 				'p',
@@ -842,16 +995,7 @@ export function renderReport(data: ReportData): void {
 		);
 	}
 
-	const [first] = data.findings;
-	if (first) {
-		section(
-			'finding-1',
-			data.verdict === 'diverged' ? 'First difference' : 'First difference, not confirmed',
-			// With this verdict, the headline of the page already says it.
-			data.verdict !== 'diverged' && el('p', { class: 'title' }, findingTitle(first)),
-			findingBody(first, 'h3'),
-		);
-	}
+	if (data.findings.length > 0) section('differences', `Differences (${data.findings.length})`, findingList());
 	if (data.trees) {
 		const trees = data.trees;
 		const details = el('details', {}, el('summary', {}, 'Show the calls of both versions'));
@@ -862,13 +1006,10 @@ export function renderReport(data: ReportData): void {
 		});
 		section(
 			'calls',
-			first ? 'Calls around the first difference' : 'Calls',
+			data.findings.length > 0 ? 'Calls around #1' : 'Calls',
 			el('p', { class: 'muted' }, 'Everything that ran, in order. A call is inside of the function that made it.'),
 			details,
 		);
-	}
-	if (data.findings.length > 1) {
-		section('differences', `Other differences (${data.findings.length - 1})`, findingList());
 	}
 	if (data.reorderings.length > 0) {
 		section(
@@ -970,31 +1111,34 @@ export function renderReport(data: ReportData): void {
 
 	const verdicts = { equivalent: 'No difference', diverged: 'Different', inconclusive: 'No clear answer' };
 	document.title = plainText(data.headline);
+	const about = [
+		data.recordedAt !== undefined &&
+			new Date(data.recordedAt).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' }),
+		data.tool,
+	].filter(Boolean);
 	document
 		.querySelector('header')!
 		.append(
-			el('p', { class: `verdict ${data.verdict}` }, verdicts[data.verdict]),
-			el('h1', {}, sentence(data.headline)),
-			...notesInHeader.map((note) => el('p', {}, note)),
-			el('p', {}, sentence(data.details)),
+			el('p', { class: 'kind' }, 'Execution comparison report'),
+			el('h1', {}, version('a'), ' and ', fullName('b')),
+			el('p', { class: 'muted' }, about.join(' \u00B7 ')),
 		);
-	document.querySelector('main')!.append(
+	const summary = el(
+		'section',
+		{ id: 'summary', 'aria-labelledby': 'summary-heading' },
+		el(
+			'h2',
+			{ id: 'summary-heading' },
+			'Summary ',
+			el('span', { class: `verdict ${data.verdict}` }, verdicts[data.verdict]),
+		),
+		el('p', { class: 'headline' }, sentence(data.headline)),
+		notesInHeader.map((note) => el('p', {}, note)),
+		el('p', {}, sentence(data.details)),
 		el('div', { class: 'sides' }, modeSummary('a'), modeSummary('b')),
-		...(sections.length > 2
-			? [
-					el(
-						'nav',
-						{ 'aria-label': 'On this page' },
-						el(
-							'ul',
-							{},
-							sections.map(({ id, title }) => el('li', {}, el('a', { href: `#${id}` }, title))),
-						),
-					),
-				]
-			: []),
-		...sections.map(({ element }) => element),
 	);
+	document.querySelector('main')!.append(summary, ...sections.map(({ element }) => element));
+	if (sections.length > 1) installContents();
 
 	installTooltips();
 	addEventListener('hashchange', followHash);

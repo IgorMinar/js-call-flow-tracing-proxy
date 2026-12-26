@@ -8,7 +8,7 @@ import type {
 	StepDifference,
 	ValueDifference,
 } from '../diff/types.ts';
-import { versionNames } from '../trace/default-label.ts';
+import { type VersionNames, versionNames } from '../trace/default-label.ts';
 import type { Recording } from '../trace/types.ts';
 import { type ExcerptLine, type ExcerptOptions, excerpt, findCalls, type SourceRange } from './excerpts.ts';
 import { RecordedSources, type SourceText, TOP_LEVEL } from './source-maps.ts';
@@ -63,7 +63,7 @@ const SCRIPT_PATH = /^\/[\w@.+~/-]+\.[cm]?[jt]sx?$/;
 export class ReportView {
 	readonly sources: RecordedSources;
 	/** What to call each version in a sentence: `A`, or the label from the user in quotes. */
-	readonly versions: { readonly a: string; readonly b: string };
+	readonly versions: VersionNames;
 	readonly #report: DiffReport;
 	readonly #recordings: readonly Recording[];
 	readonly #origins: Set<string>;
@@ -74,7 +74,8 @@ export class ReportView {
 	constructor(report: DiffReport, recordings: readonly Recording[]) {
 		this.sources = new RecordedSources(recordings);
 		const names = versionNames(report.a, report.b);
-		this.versions = { a: printable(names.a), b: printable(names.b) };
+		const short = { a: printable(names.short.a), b: printable(names.short.b) };
+		this.versions = { a: printable(names.a), b: printable(names.b), short };
 		this.#report = report;
 		this.#recordings = recordings;
 		this.#origins = new Set([report.a.url, report.b.url].map((url) => parseUrl(url)?.origin ?? ''));
@@ -280,6 +281,11 @@ export class ReportView {
 			.flatMap((found) => (found.length <= 3 ? found : []))
 			.sort((x, y) => x.offset - y.offset);
 		return calls.length > 0 ? { ...source, ranges: calls } : undefined;
+	}
+
+	/** When the first recording started. */
+	get recordedAt(): string | undefined {
+		return this.#recordings.map(({ info }) => info.startedAt).toSorted()[0];
 	}
 
 	/** Where to look for the reason of a finding, as part of a sentence. */

@@ -12,6 +12,7 @@ import { formatJson } from '../report/json.ts';
 import { enrichReport } from '../report/source-maps.ts';
 import { formatText } from '../report/text.ts';
 import { addValues, focusOf, type Observations } from '../report/explain.ts';
+import { parseLabel } from '../trace/default-label.ts';
 import { readRecording } from '../trace/recording.ts';
 import type { Recording } from '../trace/types.ts';
 import { UsageError, type OptionDefinition, type ParsedArguments } from './arguments.ts';
@@ -19,13 +20,18 @@ import type { Terminal } from './terminal.ts';
 import { matchesUrl } from './url-pattern.ts';
 
 export const LABEL_OPTIONS: readonly OptionDefinition[] = [
-	{ name: 'label-a', value: '<name>', description: 'What reports call the first version, such as before. Default: A' },
-	{ name: 'label-b', value: '<name>', description: 'What reports call the second version, such as after. Default: B' },
+	{
+		name: 'label-a',
+		value: '<name>',
+		description:
+			'What reports call the first version, such as before. It can have a shortcut for places with little room: "web fragment (wf)". Default: A',
+	},
+	{ name: 'label-b', value: '<name>', description: 'The same for the second version. Default: B' },
 ];
 
 export function readLabels(args: ParsedArguments): Labels {
 	const labels = { a: args.get('label-a'), b: args.get('label-b') };
-	if (labels.a !== undefined && labels.a === labels.b) {
+	if (labels.a !== undefined && labels.b !== undefined && parseLabel(labels.a).name === parseLabel(labels.b).name) {
 		throw new UsageError('Choose different names for --label-a and --label-b');
 	}
 	for (const [name, label] of Object.entries(labels)) {

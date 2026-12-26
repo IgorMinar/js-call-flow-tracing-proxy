@@ -79,12 +79,12 @@ describe.each([
 			'A and B diverge in Cart#render: A calls renderInDocument, but B calls renderInShadow.',
 		);
 		expect(await headings(page)).toEqual([
-			'A and B diverge in Cart#render: A calls renderInDocument, but B calls renderInShadow.',
+			'A and B',
+			'Summary Different',
 			'A shop.example',
 			'B shop.example',
-			'First difference',
-			'Calls around the first difference',
-			'Other differences (10)',
+			'Differences (11)',
+			'Calls around #1',
 			'Different order (2)',
 			'Different number of repeats (2)',
 			'Ignored (2)',
@@ -92,9 +92,13 @@ describe.each([
 			'Notes',
 			'Source files',
 		]);
+		expect(await page.locator('header').innerText()).toMatch(
+			/^Execution comparison report\n+A and B\n+.* 2026 at .* \u00B7 js-call-flow-tracing-proxy \d/,
+		);
+		expect(await page.locator('.headline').innerText()).toBe(await page.title());
 		expect(await page.locator('#finding-1 .change').allInnerTexts()).toEqual([
-			expect.stringMatching(/^\u2212\s*A calls renderInDocument$/),
-			expect.stringMatching(/^\+\s*B calls renderInShadow$/),
+			expect.stringMatching(/^\u2212\s*A {2}calls renderInDocument$/),
+			expect.stringMatching(/^\+\s*B {2}calls renderInShadow$/),
 		]);
 		expect(await page.locator('#finding-1 .delta').allInnerTexts()).toEqual(['renderInDocument', 'renderInShadow']);
 		expect(await page.locator('#finding-1 .source mark').allInnerTexts()).toEqual([
@@ -133,8 +137,8 @@ describe.each([
 		await page.locator('#finding-3 > summary').click();
 		await page.locator('#finding-3 .body').waitFor();
 		expect(await page.locator('#finding-3 .change').allInnerTexts()).toEqual([
-			expect.stringContaining('A calls trackView'),
-			expect.stringContaining("B doesn't call trackView"),
+			expect.stringContaining('A  calls trackView'),
+			expect.stringContaining("B  doesn't call trackView"),
 		]);
 		expect(await page.locator('#finding-3 .change.a a').getAttribute('data-tip')).toMatch(/^src\/analytics\.ts:3:8\n/);
 		expect(await page.locator('#finding-3 .change.b a').count()).toBe(0);
@@ -153,14 +157,16 @@ describe.each([
 
 	it('is short when nothing differs, and explains when there is no clear answer', async () => {
 		let page = await open(equivalentReport(), {});
-		expect(await headings(page)).toEqual(['A and B made the same calls.', 'A shop.example', 'B shop.example']);
+		expect(await headings(page)).toEqual(['A and B', 'Summary No difference', 'A shop.example', 'B shop.example']);
+		expect(await page.locator('.headline').innerText()).toBe('A and B made the same calls.');
+		expect(await page.getByRole('navigation').count()).toBe(0);
 		await page.close();
 		const unclear = inconclusiveReport();
 		page = await open({ ...unclear, notes: [...unclear.notes, 'Something else.'] }, {});
 		// The first reason is in the headline, and isn't repeated below it.
-		expect(await page.locator('h1').innerText()).toContain('There is only one recording of A.');
+		expect(await page.locator('.headline').innerText()).toContain('There is only one recording of A.');
 		expect((await page.locator('body').innerText()).match(/only one recording of A/g)).toHaveLength(1);
-		expect(await page.locator('header').innerText()).toContain('Something else.');
+		expect(await page.locator('#summary').innerText()).toContain('Something else.');
 		expect(problems).toEqual([]);
 	});
 
@@ -210,13 +216,21 @@ describe.each([
 	it('calls the versions by the labels that the user chose', async () => {
 		const report = divergedReport();
 		report.a.label = 'native';
-		report.b.label = 'as a web fragment';
+		report.b.label = 'web fragment (wf)';
 		const page = await open(report);
-		expect((await headings(page)).slice(0, 3)).toEqual([
-			'native and as a web fragment diverge in Cart#render: native calls renderInDocument, but as a web fragment calls renderInShadow.',
-			'native',
-			'as a web fragment',
+		expect((await headings(page)).slice(0, 3)).toEqual(['native and web fragment (wf)', 'Summary Different', 'native']);
+		expect(await page.locator('.headline').innerText()).toBe(
+			'native and web fragment diverge in Cart#render: native calls renderInDocument, but web fragment calls renderInShadow.',
+		);
+		// The text of both lines starts at the same place.
+		expect(await page.locator('#finding-1 .change').allTextContents()).toEqual([
+			'\u2212native  calls renderInDocument',
+			'+wf      calls renderInShadow',
 		]);
+		const [left, right] = await page
+			.locator('#finding-1 .delta')
+			.evaluateAll((all) => all.map((element) => element.getBoundingClientRect().left));
+		expect(left).toBeCloseTo(right!, 0);
 		await openAll(page);
 		expect(await page.locator('main').innerText()).not.toMatch(/\b(?:in|of|only) [AB]\b/);
 		expect(await page.getByLabel('Show', { exact: true }).textContent()).toContain('Additional calls in native (');
@@ -246,9 +260,9 @@ describe.each([
 		expect((await values!.innerText()).split(/\s*\n\s*/)).toEqual([
 			'event.target starts here What it is computed from is the same.',
 			'\u2212',
-			'A #document',
+			'A  #document',
 			'+',
-			'B several values:',
+			'B  several values:',
 			'<p>',
 			'<b>',
 		]);
@@ -285,33 +299,75 @@ describe.each([
 		const report = divergedReport();
 		report.findings[9]!.doubt = 'timing';
 		const page = await open(report);
-		expect(await page.locator('.group').allInnerTexts()).toEqual(
-			expect.arrayContaining(['Look at these first', 'Probably no bugs']),
-		);
+		expect(await page.locator('.group').allInnerTexts()).toEqual([
+			expect.stringMatching(/^Likely bugs \(9\)\n+Nothing suggests/),
+			expect.stringMatching(/^Likely not bugs \(1\)\n+There is another explanation/),
+			expect.stringMatching(/^Likely side effects \(1\)\n+Another difference/),
+		]);
 		expect(problems).toEqual([]);
 	});
 
 	it('filters the differences', async () => {
 		const page = await open(divergedReport());
 		const numbers = (): Promise<string[]> => page.locator('.finding .index').allInnerTexts();
-		expect(await numbers()).toEqual(['#2', '#3', '#4', '#5', '#6', '#7', '#8', '#9', '#10', '#11']);
+		expect(await numbers()).toEqual(['#1', '#2', '#4', '#5', '#6', '#7', '#8', '#9', '#10', '#11', '#3']);
 		await page.getByLabel('Show', { exact: true }).selectOption('Additional calls in B (1)');
 		expect(await numbers()).toEqual(['#4']);
-		expect(await page.locator('p[role=status]').innerText()).toBe('Showing 1 of 10.');
-		await page.getByLabel('Show', { exact: true }).selectOption('All (10)');
+		expect(await page.locator('p[role=status]').innerText()).toBe('Showing 1 of 11.');
+		await page.getByLabel('Show', { exact: true }).selectOption('All (11)');
 		await page.getByLabel('Hide code that runs several times').check();
-		await page.getByLabel('Hide probable results of others').check();
-		expect(await numbers()).toEqual(['#2', '#4', '#5', '#6', '#8', '#9', '#11']);
+		await page.getByLabel('Hide likely side effects').check();
+		expect(await numbers()).toEqual(['#1', '#2', '#4', '#5', '#6', '#8', '#9', '#11']);
 		await page.getByLabel('Function or file').fill('renderInShadow'.toUpperCase());
-		expect(await numbers()).toEqual(['#5']);
+		expect(await numbers()).toEqual(['#1', '#5']);
+		expect(problems).toEqual([]);
+	});
+
+	it('marks in the table of contents what is on the screen', async () => {
+		const page = await open(divergedReport());
+		const contents = page.getByRole('navigation', { name: 'Contents' });
+		const marked = contents.locator('[aria-current=location]');
+		expect(await marked.innerText()).toBe('Summary');
+		await contents.getByRole('link', { name: '#4 ' }).click();
+		await page.locator('#finding-4 .body').waitFor();
+		await contents.locator('[aria-current]', { hasText: '#4' }).waitFor();
+		await page.evaluate(() => document.querySelector('#finding-1')!.scrollIntoView());
+		await contents.locator('[aria-current]', { hasText: '#1 ' }).waitFor();
+		expect(await marked.count()).toBe(1);
+		await page.evaluate(() => scrollTo(0, 0));
+		await contents.locator('[aria-current]', { hasText: 'Summary' }).waitFor();
+		// It stays on the screen, next to the report.
+		const [nav, main] = [await contents.boundingBox(), await page.locator('main').boundingBox()];
+		expect(nav!.x + nav!.width).toBeLessThanOrEqual(main!.x);
+		expect(nav!.width).toBeLessThan(200);
+		expect(problems).toEqual([]);
+	});
+
+	it('has a table of contents that opens on a phone', async () => {
+		const page = await open(divergedReport(), undefined, PHONE);
+		const contents = page.getByRole('navigation', { name: 'Contents' });
+		const link = contents.getByRole('link', { name: '#3 ' });
+		const toggle = contents.getByRole('button', { name: 'Contents' });
+		expect(await link.isVisible()).toBe(false);
+		await toggle.click();
+		await page.keyboard.press('Escape');
+		expect(await link.isVisible()).toBe(false);
+		await toggle.click();
+		await link.click();
+		await page.locator('#finding-3 .body').waitFor();
+		expect(await link.isVisible()).toBe(false);
+		await contents.locator('.current', { hasText: '#3 trackView' }).waitFor();
+		// The bar doesn't cover it.
+		const [bar, finding] = [await contents.boundingBox(), await page.locator('#finding-3').boundingBox()];
+		expect(finding!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height);
 		expect(problems).toEqual([]);
 	});
 
 	it('opens differences and source code with the keyboard', async () => {
 		const page = await open(divergedReport());
-		await page.locator('.finding summary').nth(1).focus();
+		await page.locator('#finding-3 > summary').focus();
 		await page.keyboard.press('Enter');
-		const link = page.locator('.finding .body .place').first();
+		const link = page.locator('#finding-3 .body .place').first();
 		expect(await link.innerText()).toBe('Cart#render');
 		await link.focus();
 		await page.keyboard.press('Enter');
@@ -336,7 +392,7 @@ describe.each([
 		report.findings = [report.findings[0]!, { ...outcome, error: 'TypeError: <b>x</b> is null', consequenceOf: 0 }];
 		const page = await open(report);
 		await page.getByText('It probably leads to an error, #2: TypeError: <b>x</b> is null').waitFor();
-		await page.getByRole('link', { name: '#2', exact: true }).click();
+		await page.locator('#finding-1').getByRole('link', { name: '#2', exact: true }).click();
 		await page.locator('#finding-2').getByText('The error is TypeError: <b>x</b> is null').waitFor();
 		expect(problems).toEqual([]);
 	});
